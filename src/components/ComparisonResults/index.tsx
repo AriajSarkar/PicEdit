@@ -13,6 +13,8 @@ type CompressProps = {
 	items: CompressionItem[];
 	onRemove: (id: string) => void;
 	onDownload: (id: string) => void;
+	onShare?: (id: string) => void;
+	canShare?: boolean;
 	onCompress: (id: string) => void;
 	onRetry: (id: string) => void;
 	onCancel: (id: string) => void;
@@ -24,6 +26,8 @@ type ResizeProps = {
 	items: ResizeItem[];
 	onRemove: (id: string) => void;
 	onDownload: (id: string) => void;
+	onShare?: (id: string) => void;
+	canShare?: boolean;
 	onResize: (id: string) => void;
 	onRetry: (id: string) => void;
 	onCancel: (id: string) => void;
@@ -35,6 +39,8 @@ type ConvertProps = {
 	items: ConversionItem[];
 	onRemove: (id: string) => void;
 	onDownload: (id: string) => void;
+	onShare?: (id: string) => void;
+	canShare?: boolean;
 	onConvert: (id: string) => void;
 	onRetry: (id: string) => void;
 	onCancel: (id: string) => void;
@@ -63,12 +69,12 @@ export const ComparisonResults = memo(function ComparisonResults(
 
 	return (
 		<div className="space-y-3">
-			<div className="flex items-center justify-between">
+			<div className="flex flex-wrap items-center justify-between gap-2">
 				<h3 className="text-sm font-medium text-muted uppercase tracking-wider flex items-center gap-2">
 					<div className="w-1 h-4 rounded-full bg-accent/60" />
 					Images ({items.length})
 				</h3>
-				<div className="flex items-center gap-2">
+				<div className="flex flex-wrap items-center gap-2">
 					{processingCount > 0 && (
 						<span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs bg-accent/10 text-accent">
 							<span className="w-1.5 h-1.5 rounded-full bg-accent animate-pulse [animation-iteration-count:3]" />

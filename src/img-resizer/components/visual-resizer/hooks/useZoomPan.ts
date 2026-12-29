@@ -112,6 +112,16 @@ export function useZoomPan({
 	// ── Pinch-to-zoom (touch) ────────────────────────────────────────
 
 	const pinchRef = useRef<{ dist: number; zoom: number } | null>(null);
+	const zoomRef = useRef(zoom);
+	const disabledRef = useRef(disabled);
+
+	useEffect(() => {
+		zoomRef.current = zoom;
+	}, [zoom]);
+
+	useEffect(() => {
+		disabledRef.current = disabled;
+	}, [disabled]);
 
 	useEffect(() => {
 		const el = containerRef.current;
@@ -124,12 +134,17 @@ export function useZoomPan({
 		};
 
 		const onTouchStart = (e: TouchEvent) => {
+			if (disabledRef.current) return;
 			if (e.touches.length === 2) {
 				e.preventDefault();
-				pinchRef.current = { dist: touchDist(e.touches), zoom };
+				const dist = touchDist(e.touches);
+				if (dist > 0) {
+					pinchRef.current = { dist, zoom: zoomRef.current };
+				}
 			}
 		};
 		const onTouchMove = (e: TouchEvent) => {
+			if (disabledRef.current) return;
 			if (e.touches.length === 2 && pinchRef.current) {
 				e.preventDefault();
 				const newDist = touchDist(e.touches);
@@ -137,19 +152,23 @@ export function useZoomPan({
 				setZoom(clamp(+(pinchRef.current.zoom * ratio).toFixed(2), MIN_ZOOM, MAX_ZOOM));
 			}
 		};
-		const onTouchEnd = () => {
-			pinchRef.current = null;
+		const onTouchEnd = (e: TouchEvent) => {
+			if (e.touches.length < 2) {
+				pinchRef.current = null;
+			}
 		};
 
 		el.addEventListener('touchstart', onTouchStart, { passive: false });
 		el.addEventListener('touchmove', onTouchMove, { passive: false });
 		el.addEventListener('touchend', onTouchEnd);
+		el.addEventListener('touchcancel', onTouchEnd);
 		return () => {
 			el.removeEventListener('touchstart', onTouchStart);
 			el.removeEventListener('touchmove', onTouchMove);
 			el.removeEventListener('touchend', onTouchEnd);
+			el.removeEventListener('touchcancel', onTouchEnd);
 		};
-	}, [zoom]); // eslint-disable-line react-hooks/exhaustive-deps
+	}, [containerRef]);
 
 	// ── Mouse wheel zoom (toward cursor) ─────────────────────────────
 

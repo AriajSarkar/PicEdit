@@ -126,13 +126,14 @@ export async function encodeToFormat(
 		}
 
 		case 'pdf': {
-			const pdfQuality = Math.max(config.quality, 0.92);
+			const pdfQuality = Math.min(Math.max(config.quality || 0.85, 0.3), 0.95);
 			const jpegBlob = await outCanvas.convertToBlob({
 				type: 'image/jpeg',
 				quality: pdfQuality,
 			});
 			const jpegBuffer = await jpegBlob.arrayBuffer();
 			outputBuffer = buildPdf(jpegBuffer, width, height, config);
+			previewBuffer = jpegBuffer.slice(0);
 			mimeType = 'application/pdf';
 			break;
 		}

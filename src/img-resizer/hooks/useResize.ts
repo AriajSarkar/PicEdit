@@ -2,7 +2,7 @@
 
 import { useState, useCallback, useRef, useMemo, useEffect } from 'react';
 import type { ResizerConfig, ResizeItem } from '@/img-resizer/types';
-import { DEFAULT_RESIZER_CONFIG } from '@/img-resizer/types';
+import { DEFAULT_RESIZER_CONFIG, RESIZE_PRESETS } from '@/img-resizer/types';
 import { calculateOutputDimensions } from '@/img-resizer/lib/resizeUtils';
 import {
 	initResizeWorkers,
@@ -16,6 +16,71 @@ import {
 	downloadOne as downloadOneItem,
 	downloadAll as downloadAllItems,
 } from '@/lib/downloadUtils';
+import { usePersistedConfig } from '@/lib/settingsStorage';
+import {
+	useCanShareFiles,
+	shareOne as shareOneItem,
+	shareAll as shareAllItems,
+	type ShareResult,
+} from '@/lib/shareUtils';
+
+// ── Persistence ──────────────────────────────────────────────────────────────
+
+export const RESIZER_CONFIG_STORAGE_KEY = 'picedit:resizer-config:v1';
+
+const VALID_METHODS = new Set<ResizerConfig['method']>(['dimensions', 'percentage', 'preset']);
+const VALID_FITS = new Set<ResizerConfig['fit']>(['contain', 'cover', 'stretch']);
+const VALID_OUTPUT_FORMATS = new Set<ResizerConfig['outputFormat']>([
+	'preserve',
+	'jpeg',
+	'png',
+	'webp',
+]);
+const VALID_PRESET_IDS = new Set(RESIZE_PRESETS.map((p) => p.id));
+
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+	if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+	return Math.max(min, Math.min(max, Math.round(value)));
+}
+
+function clampFloat(value: unknown, min: number, max: number, fallback: number): number {
+	if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+	return Math.max(min, Math.min(max, value));
+}
+
+export function sanitizeResizerConfig(
+	raw: Partial<ResizerConfig>,
+	defaults: ResizerConfig,
+): ResizerConfig {
+	return {
+		method:
+			typeof raw.method === 'string' && VALID_METHODS.has(raw.method as ResizerConfig['method'])
+				? (raw.method as ResizerConfig['method'])
+				: defaults.method,
+		width: clampInt(raw.width, 1, 16384, defaults.width),
+		height: clampInt(raw.height, 1, 16384, defaults.height),
+		lockAspectRatio:
+			typeof raw.lockAspectRatio === 'boolean'
+				? raw.lockAspectRatio
+				: defaults.lockAspectRatio,
+		percentage: clampInt(raw.percentage, 1, 500, defaults.percentage),
+		presetId:
+			typeof raw.presetId === 'string' &&
+			(raw.presetId === '' || VALID_PRESET_IDS.has(raw.presetId))
+				? raw.presetId
+				: defaults.presetId,
+		fit:
+			typeof raw.fit === 'string' && VALID_FITS.has(raw.fit as ResizerConfig['fit'])
+				? (raw.fit as ResizerConfig['fit'])
+				: defaults.fit,
+		outputFormat:
+			typeof raw.outputFormat === 'string' &&
+			VALID_OUTPUT_FORMATS.has(raw.outputFormat as ResizerConfig['outputFormat'])
+				? (raw.outputFormat as ResizerConfig['outputFormat'])
+				: defaults.outputFormat,
+		quality: clampFloat(raw.quality, 0.1, 1, defaults.quality),
+	};
+}
 
 // ── Return type ──────────────────────────────────────────────────────────────
 
@@ -28,7 +93,9 @@ export type PerImageDims = Map<
 export interface UseResizeReturn {
 	items: ResizeItem[];
 	config: ResizerConfig;
-	setConfig: (config: ResizerConfig) => void;
+	setConfig: (config: ResizerConfig | ((prev: ResizerConfig) => ResizerConfig)) => void;
+	resetConfig: () => void;
+	isHydrated: boolean;
 	addFiles: (files: File[]) => void;
 	removeItem: (id: string) => void;
 	clearAll: () => void;
@@ -40,6 +107,9 @@ export interface UseResizeReturn {
 	cancelAll: () => void;
 	downloadOne: (id: string) => void;
 	downloadAll: () => Promise<void>;
+	canShare: boolean;
+	shareOne: (id: string) => Promise<ShareResult>;
+	shareAll: () => Promise<ShareResult>;
 	isProcessing: boolean;
 	processingIds: string[];
 	stats: {
@@ -66,7 +136,12 @@ export interface UseResizeReturn {
 // ── Hook ─────────────────────────────────────────────────────────────────────
 
 export function useResize(): UseResizeReturn {
-	const [config, setConfig] = useState<ResizerConfig>(DEFAULT_RESIZER_CONFIG);
+	const { config, setConfig, resetConfig, isHydrated } = usePersistedConfig<ResizerConfig>(
+		RESIZER_CONFIG_STORAGE_KEY,
+		DEFAULT_RESIZER_CONFIG,
+		sanitizeResizerConfig,
+	);
+	const canShare = useCanShareFiles();
 	const idCounter = useRef(0);
 
 	// ── Init resize worker pool on mount, cleanup on unmount ──────────
@@ -231,7 +306,7 @@ export function useResize(): UseResizeReturn {
 		[addItems],
 	);
 
-	// ── Downloads ─────────────────────────────────────────────────────────
+	// ── Downloads & Share ─────────────────────────────────────────────────
 	const downloadOne = useCallback((id: string) => {
 		downloadOneItem(itemsRef.current, id, 'resized');
 	}, []);
@@ -239,6 +314,20 @@ export function useResize(): UseResizeReturn {
 	const downloadAll = useCallback(async () => {
 		await downloadAllItems(itemsRef.current, 'resized', 'PicEdit-resized', downloadOne);
 	}, [downloadOne]);
+
+	const shareOne = useCallback(async (id: string): Promise<ShareResult> => {
+		const item = itemsRef.current.find((i) => i.id === id);
+		return shareOneItem(
+			itemsRef.current,
+			id,
+			'resized',
+			item ? `Resized: ${item.file.name}` : 'Resized image',
+		);
+	}, []);
+
+	const shareAll = useCallback(async (): Promise<ShareResult> => {
+		return shareAllItems(itemsRef.current, 'resized', 'PicEdit Resized Images');
+	}, []);
 
 	// ── Stats ─────────────────────────────────────────────────────────────
 	const stats = useMemo(() => {
@@ -289,6 +378,8 @@ export function useResize(): UseResizeReturn {
 		items,
 		config,
 		setConfig,
+		resetConfig,
+		isHydrated,
 		addFiles,
 		removeItem,
 		clearAll,
@@ -300,6 +391,9 @@ export function useResize(): UseResizeReturn {
 		cancelAll,
 		downloadOne,
 		downloadAll,
+		canShare,
+		shareOne,
+		shareAll,
 		isProcessing,
 		processingIds,
 		stats,

@@ -1,8 +1,8 @@
-#!/usr/bin/env node
+#!/usr/bin/env bun
 
 /**
  * Unified formatter — runs Prettier (TS/JS/CSS/JSON) and cargo fmt (Rust) in parallel.
- * Usage: node scripts/format.mjs [--check]
+ * Usage: bun scripts/format.mjs [--check]
  */
 
 import { execSync, exec } from 'child_process';
@@ -42,8 +42,8 @@ async function main() {
 
 	// ── Prettier ─────────────────────────────────────────────────────────
 	const prettierCmd = checkMode
-		? 'npx prettier --check "src/**/*.{ts,tsx,css,json}" "*.{json,mjs}" "scripts/**/*.mjs"'
-		: 'npx prettier --write "src/**/*.{ts,tsx,css,json}" "*.{json,mjs}" "scripts/**/*.mjs"';
+		? 'bunx prettier --check "src/**/*.{ts,tsx,css,json}" "*.{json,mjs}" "scripts/**/*.mjs"'
+		: 'bunx prettier --write "src/**/*.{ts,tsx,css,json}" "*.{json,mjs}" "scripts/**/*.mjs"';
 	tasks.push(run(prettierCmd, 'Prettier (TS/JS/CSS/JSON)'));
 
 	// ── Cargo fmt ────────────────────────────────────────────────────────

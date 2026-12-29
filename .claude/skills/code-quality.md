@@ -116,7 +116,7 @@ When a component folder gets crowded (6+ files at root level):
 ### Before Starting
 
 1. **Read the refactoring plan** if one exists (`REFACTORING_PLAN.md`)
-2. **Verify build works**: `pnpm build:next` before ANY changes
+2. **Verify build works**: `bun run build:next` before ANY changes
 3. **Understand import graph**: `grep` for all usages of functions you plan to move
 
 ### During Refactoring
@@ -129,7 +129,7 @@ When a component folder gets crowded (6+ files at root level):
 
 ### After Each Step
 
-1. **Check for TypeScript errors**: `pnpm build:next`
+1. **Check for TypeScript errors**: `bun run build:next`
 2. **Verify no circular imports**: watch for A→B→A chains
 3. **Confirm no dead code**: removed duplicates should have zero remaining usages
 
@@ -160,7 +160,7 @@ When a component folder gets crowded (6+ files at root level):
 - Use **canonical class names** — Tailwind v4 shorthand utilities, not `text-(--foreground)` when `text-foreground` works
 - All custom theme tokens are defined via `@theme inline` in `globals.css`
 - Use CSS variables via Tailwind utilities (`text-accent`, `bg-surface`, `border-border`), never hardcode hex values
-- Run `pnpm format` to auto-fix class ordering via `prettier-plugin-tailwindcss-canonical-classes`
+- Run `bun run format` to auto-fix class ordering via `prettier-plugin-tailwindcss-canonical-classes`
 
 ### Component Conventions
 

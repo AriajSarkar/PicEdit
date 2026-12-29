@@ -2,7 +2,11 @@
 
 import { useState, useCallback, useRef, useMemo, useEffect } from 'react';
 import type { TracerConfig, TracerItem } from '@/img-converter/types';
-import { DEFAULT_TRACER_CONFIG } from '@/img-converter/types';
+import {
+	DEFAULT_TRACER_CONFIG,
+	TRACER_CONFIG_STORAGE_KEY,
+	sanitizeTracerConfig,
+} from '@/img-converter/types';
 import {
 	initTracerWorkers,
 	traceImageInWorker,
@@ -12,13 +16,35 @@ import { formatBytes } from '@/lib/imageUtils';
 import { useBatchProcessor } from '@/hooks/useBatchProcessor';
 import { createThumbnailItems, cleanupItemUrls, cleanupAllItemUrls } from '@/lib/thumbnailUtils';
 import { createZip, downloadBlob } from '@/lib/zipUtil';
+import { usePersistedConfig } from '@/lib/settingsStorage';
+import {
+	useCanShareFiles,
+	shareOne as shareOneItem,
+	shareAll as shareAllItems,
+	type ShareResult,
+	type ShareableItem,
+} from '@/lib/shareUtils';
+import type { ShareFeedback } from '@/img-converter/hooks/useConversion';
+
+// ── Helpers ──────────────────────────────────────────────────────────────────
+
+function toShareableTracerItems(items: TracerItem[]): ShareableItem[] {
+	return items.map((item) => ({
+		id: item.id,
+		file: item.file,
+		status: item.status,
+		result: item.result ? { blob: item.result.blob, format: 'svg' } : undefined,
+	}));
+}
 
 // ── Return type ──────────────────────────────────────────────────────────────
 
 export interface UseTracerReturn {
 	items: TracerItem[];
 	config: TracerConfig;
-	setConfig: (config: TracerConfig) => void;
+	setConfig: (next: TracerConfig | ((prev: TracerConfig) => TracerConfig)) => void;
+	resetConfig: () => void;
+	isHydrated: boolean;
 	addFiles: (files: File[]) => void;
 	removeItem: (id: string) => void;
 	clearAll: () => void;
@@ -30,6 +56,11 @@ export interface UseTracerReturn {
 	cancelAll: () => void;
 	downloadOne: (id: string) => void;
 	downloadAll: () => Promise<void>;
+	canShare: boolean;
+	shareOne: (id: string) => Promise<void>;
+	shareAll: () => Promise<void>;
+	shareFeedback: ShareFeedback | null;
+	clearShareFeedback: () => void;
 	isProcessing: boolean;
 	stats: {
 		totalOriginal: number;
@@ -43,13 +74,64 @@ export interface UseTracerReturn {
 // ── Hook ─────────────────────────────────────────────────────────────────────
 
 export function useTracer(): UseTracerReturn {
-	const [config, setConfig] = useState<TracerConfig>(DEFAULT_TRACER_CONFIG);
+	const { config, setConfig, resetConfig, isHydrated } = usePersistedConfig<TracerConfig>(
+		TRACER_CONFIG_STORAGE_KEY,
+		DEFAULT_TRACER_CONFIG,
+		sanitizeTracerConfig,
+	);
+	const canShare = useCanShareFiles();
+	const [shareFeedback, setShareFeedback] = useState<ShareFeedback | null>(null);
 	const idCounter = useRef(0);
+	const feedbackTimerRef = useRef<number | null>(null);
+
+	const clearShareFeedback = useCallback(() => {
+		if (feedbackTimerRef.current !== null) {
+			window.clearTimeout(feedbackTimerRef.current);
+			feedbackTimerRef.current = null;
+		}
+		setShareFeedback(null);
+	}, []);
+
+	const showFeedback = useCallback((type: ShareFeedback['type'], text: string) => {
+		if (feedbackTimerRef.current !== null) {
+			window.clearTimeout(feedbackTimerRef.current);
+		}
+		setShareFeedback({ type, text });
+		const durationMs = type === 'error' ? 6000 : 4500;
+		feedbackTimerRef.current = window.setTimeout(() => {
+			setShareFeedback(null);
+			feedbackTimerRef.current = null;
+		}, durationMs);
+	}, []);
+
+	const handleShareResult = useCallback(
+		(result: ShareResult) => {
+			if (result.status === 'shared') {
+				showFeedback('success', 'SVG shared successfully.');
+			} else if (result.status === 'blocked') {
+				showFeedback('info', 'Tap Share again to open your share menu.');
+			} else if (result.status === 'unsupported') {
+				const msg =
+					result.message && result.message.includes('multiple files')
+						? result.message
+						: 'Direct sharing works on mobile (Android/iOS) over HTTPS — use Download here on PC.';
+				showFeedback('info', msg);
+			} else if (result.status === 'error') {
+				showFeedback('error', result.message || 'Could not share SVG.');
+			}
+		},
+		[showFeedback],
+	);
 
 	// ── Init worker pool on mount, cleanup on unmount ──────────
 	useEffect(() => {
 		initTracerWorkers();
-		return () => terminateTracerWorkers();
+		return () => {
+			if (feedbackTimerRef.current !== null) {
+				window.clearTimeout(feedbackTimerRef.current);
+			}
+			terminateTracerWorkers();
+		};
 	}, []);
 
 	const configRef = useRef(config);
@@ -158,7 +240,7 @@ export function useTracer(): UseTracerReturn {
 		a.href = url;
 		a.download = name;
 		a.click();
-		URL.revokeObjectURL(url);
+		window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 	}, []);
 
 	const downloadAll = useCallback(async () => {
@@ -183,6 +265,29 @@ export function useTracer(): UseTracerReturn {
 		downloadBlob(zip, `PicEdit-traced-${randomSuffix}.zip`);
 	}, [downloadOne]);
 
+	// ── Web Share ─────────────────────────────────────────────────────────
+	const shareOne = useCallback(
+		async (id: string) => {
+			const res = await shareOneItem(
+				toShareableTracerItems(itemsRef.current),
+				id,
+				'traced',
+				'PicEdit SVG Trace',
+			);
+			handleShareResult(res);
+		},
+		[handleShareResult],
+	);
+
+	const shareAll = useCallback(async () => {
+		const res = await shareAllItems(
+			toShareableTracerItems(itemsRef.current),
+			'traced',
+			'PicEdit SVG Traces',
+		);
+		handleShareResult(res);
+	}, [handleShareResult]);
+
 	// ── Stats ─────────────────────────────────────────────────────────────
 	const stats = useMemo(() => {
 		const done = items.filter((i) => i.status === 'done' && i.result);
@@ -201,6 +306,8 @@ export function useTracer(): UseTracerReturn {
 		items,
 		config,
 		setConfig,
+		resetConfig,
+		isHydrated,
 		addFiles,
 		removeItem,
 		clearAll,
@@ -212,6 +319,11 @@ export function useTracer(): UseTracerReturn {
 		cancelAll,
 		downloadOne,
 		downloadAll,
+		canShare,
+		shareOne,
+		shareAll,
+		shareFeedback,
+		clearShareFeedback,
 		isProcessing,
 		stats,
 	};

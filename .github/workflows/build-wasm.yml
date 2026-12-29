@@ -42,13 +42,11 @@ jobs:
       - name: Install wasm-pack
         run: curl https://rustwasm.github.io/wasm-pack/installer/init.sh -sSf | sh
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
 
       - name: Build WASM crates
-        run: node scripts/build-wasm.mjs
+        run: bun scripts/build-wasm.mjs
 
       - name: Commit WASM artifacts
         run: |

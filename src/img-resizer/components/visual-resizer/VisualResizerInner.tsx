@@ -237,7 +237,8 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 				ref={containerRef}
 				className="relative select-none outline-none overflow-hidden"
 				style={{
-					height: CANVAS_HEIGHT,
+					height: 'clamp(260px, 52dvh, 460px)',
+					touchAction: 'none',
 					cursor: canvasCursor,
 					background:
 						'repeating-conic-gradient(var(--bg-primary) 0% 25%, color-mix(in srgb, var(--bg-elevated) 60%, transparent) 0% 50%) 0 0 / 14px 14px',
@@ -312,6 +313,7 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 							top: br.y + BRACKET_ARM,
 							width: Math.max(0, br.w - BRACKET_ARM * 2),
 							height: Math.max(0, br.h - BRACKET_ARM * 2),
+							touchAction: 'none',
 							cursor: 'move',
 						}}
 						onPointerDown={framePointerDown}

@@ -7,12 +7,12 @@
 ## Quick Reference
 
 ```bash
-pnpm install            # dependencies
-pnpm dev                # http://localhost:3000
-pnpm build              # build:wasm → build:next → /out
-pnpm build:next         # skip WASM (uses pre-built from public/wasm/)
-pnpm lint               # eslint
-pnpm format             # prettier (tabs)
+bun install             # dependencies
+bun run dev             # http://localhost:3000
+bun run build           # build:wasm → build:next → /out
+bun run build:next      # skip WASM (uses pre-built from public/wasm/)
+bun run lint            # eslint
+bun run format          # prettier (tabs)
 ```
 
 Static SPA — Next.js 16, React 19, Tailwind v4, Rust/WASM. No SSR, no API routes.

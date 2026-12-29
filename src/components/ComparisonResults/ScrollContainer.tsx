@@ -2,8 +2,8 @@
 
 import { memo, useRef, useState, useEffect, useCallback, type ReactNode } from 'react';
 
-const MAX_VISIBLE = 4;
-const ITEM_HEIGHT = 72;
+const MAX_VISIBLE = 5;
+const ITEM_HEIGHT = 84;
 const ITEM_GAP = 8;
 
 type ScrollContainerProps = {
@@ -83,9 +83,6 @@ export const ScrollContainer = memo(function ScrollContainer({
 				style={{
 					maxHeight: `${maxHeight}px`,
 					scrollbarGutter: 'stable',
-					willChange: 'scroll-position',
-					contain: 'strict',
-					height: `${maxHeight}px`,
 					overscrollBehaviorY: 'contain',
 				}}
 			>

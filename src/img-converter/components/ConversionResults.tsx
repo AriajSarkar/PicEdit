@@ -10,6 +10,8 @@ interface ConversionResultsProps {
 	onConvert: (id: string) => void;
 	onRetry: (id: string) => void;
 	onCancel: (id: string) => void;
+	onShare?: (id: string) => void;
+	canShare?: boolean;
 }
 
 export function ConversionResults(props: ConversionResultsProps) {

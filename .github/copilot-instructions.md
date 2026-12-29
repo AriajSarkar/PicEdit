@@ -25,7 +25,7 @@ wasm/                            → Rust workspace (5 crates) → built to publ
 
 ## Tech Stack
 
-- **Next.js 16.1.6**, React 19, TypeScript 5, pnpm 10
+- **Next.js 16.1.6**, React 19, TypeScript 5, Bun
 - **Tailwind CSS v4** — NO `tailwind.config.js`. Theme via `@theme inline` in `globals.css`
 - **Motion** — import from `'motion/react'` (NOT `'framer-motion'`)
 - **Rust/WASM** — 5 crates (`pre-refinement`, `post-refinement`, `server`, `compressor`, `resizer`) in `wasm/` workspace
@@ -34,13 +34,13 @@ wasm/                            → Rust workspace (5 crates) → built to publ
 ## Build & Dev
 
 ```bash
-pnpm install            # dependencies
-pnpm dev                # http://localhost:3000
-pnpm build              # build:wasm → build:next → /out
-pnpm build:next         # skip WASM (uses pre-built from public/wasm/)
-pnpm build:wasm         # auto-installs wasm-pack if cargo available
-pnpm lint               # eslint (flat config)
-pnpm format             # prettier (tabs)
+bun install             # dependencies
+bun run dev             # http://localhost:3000
+bun run build           # build:wasm → build:next → /out
+bun run build:next      # skip WASM (uses pre-built from public/wasm/)
+bun run build:wasm      # auto-installs wasm-pack if cargo available
+bun run lint            # eslint (flat config)
+bun run format          # prettier (tabs)
 ```
 
 `build-wasm.mjs` auto-installs `wasm-pack` via `cargo install` if missing. Falls back to pre-built `public/wasm/` artifacts when no Rust toolchain exists (Vercel). Always exits 0. The `compressor` crate is optional — app uses Canvas fallback.

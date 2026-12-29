@@ -74,7 +74,8 @@ export const TOOLS: ToolDef[] = [
 	},
 	{
 		name: 'Format Converter',
-		description: 'Convert between JPEG, PNG, WebP, AVIF, BMP, TIFF, ICO, and PDF. Rust WASM encoding. Batch supported.',
+		description:
+			'Convert JPEG, PNG, WebP, AVIF, BMP, TIFF & ICO, or turn images into shareable PDFs with page ordering and direct Share.',
 		href: '/img-converter',
 		badge: 'Ready',
 		gradient: 'from-emerald-500 via-green-500 to-teal-500',

@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { Outfit, Fira_Code } from 'next/font/google';
 import './globals.css';
 
@@ -17,6 +17,14 @@ const firaCode = Fira_Code({
 });
 
 const siteUrl = 'https://ariajsarkar.github.io/PicEdit';
+const basePath = process.env.NEXT_PUBLIC_BASE_PATH || '';
+
+export const viewport: Viewport = {
+	themeColor: '#e07a5f',
+	width: 'device-width',
+	initialScale: 1,
+	viewportFit: 'cover',
+};
 
 export const metadata: Metadata = {
 	title: {
@@ -86,15 +94,25 @@ export const metadata: Metadata = {
 		},
 	},
 
-	// Icons — single SVG works everywhere (favicon, PWA, Apple)
+	// Icons — raster PNGs + SVG for favicon, Chrome WebAPK, and Apple Touch
 	icons: {
-		icon: { url: '/icon.svg', type: 'image/svg+xml' },
-		shortcut: '/icon.svg',
-		apple: '/icon.svg',
+		icon: [
+			{ url: `${basePath}/icon.svg`, type: 'image/svg+xml' },
+			{ url: `${basePath}/icons/icon-192.png`, sizes: '192x192', type: 'image/png' },
+			{ url: `${basePath}/icons/icon-512.png`, sizes: '512x512', type: 'image/png' },
+		],
+		shortcut: `${basePath}/icons/icon-192.png`,
+		apple: [
+			{
+				url: `${basePath}/icons/apple-touch-icon.png`,
+				sizes: '180x180',
+				type: 'image/png',
+			},
+		],
 	},
 
 	// Manifest for PWA
-	manifest: '/manifest.json',
+	manifest: `${basePath}/manifest.json`,
 
 	// Verification (add your own IDs later)
 	// verification: {
@@ -147,10 +165,7 @@ export default function RootLayout({
 					}}
 				/>
 				{/* Enable Cross-Origin Isolation for WASM threads */}
-				<script
-					src={`${process.env.NEXT_PUBLIC_BASE_PATH || ''}/coi-serviceworker.js`}
-					async
-				></script>
+				<script src={`${basePath}/coi-serviceworker.js`} async></script>
 			</head>
 			<body className={`${outfit.variable} ${firaCode.variable} antialiased`}>
 				{children}

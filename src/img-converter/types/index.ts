@@ -71,6 +71,139 @@ export const DEFAULT_CONVERTER_CONFIG: ConverterConfig = {
 	pdfOrientation: 'auto',
 };
 
+// ── Persistence keys & sanitizers ───────────────────────────────────────────
+
+export const CONVERTER_CONFIG_STORAGE_KEY = 'picedit:converter-config:v1';
+export const TRACER_CONFIG_STORAGE_KEY = 'picedit:tracer-config:v1';
+export const CONVERTER_PAGE_MODE_STORAGE_KEY = 'picedit:converter-mode:v1';
+
+const VALID_OUTPUT_FORMATS: readonly ConvertOutputFormat[] = [
+	'jpeg',
+	'png',
+	'webp',
+	'avif',
+	'bmp',
+	'tiff',
+	'ico',
+	'pdf',
+];
+const VALID_PDF_DPIS: readonly PdfDpi[] = [72, 150, 300, 600];
+const VALID_PDF_PAGE_SIZES: readonly PdfPageSize[] = ['fit', 'a4', 'letter', 'a3', 'legal'];
+const VALID_PDF_FIT_MODES: readonly PdfFitMode[] = ['contain', 'fill', 'stretch'];
+const VALID_PDF_ORIENTATIONS: readonly PdfOrientation[] = ['auto', 'portrait', 'landscape'];
+const VALID_TRACER_PRESETS: readonly TracerPreset[] = ['photo', 'poster', 'bw', 'custom'];
+const VALID_COLOR_MODES: readonly ColorMode[] = ['color', 'binary'];
+const VALID_HIERARCHICAL_MODES: readonly Hierarchical[] = ['stacked', 'cutout'];
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+	if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+	return Math.min(Math.max(value, min), max);
+}
+
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+	if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+	return Math.min(Math.max(Math.round(value), min), max);
+}
+
+export function sanitizeConverterConfig(
+	raw: Partial<ConverterConfig>,
+	defaults: ConverterConfig,
+): ConverterConfig {
+	const outputFormat = VALID_OUTPUT_FORMATS.includes(raw.outputFormat as ConvertOutputFormat)
+		? (raw.outputFormat as ConvertOutputFormat)
+		: defaults.outputFormat;
+
+	const quality = clampNumber(raw.quality, 0.01, 1, defaults.quality);
+
+	const backgroundColor =
+		typeof raw.backgroundColor === 'string' && HEX_COLOR_RE.test(raw.backgroundColor)
+			? raw.backgroundColor.toLowerCase()
+			: defaults.backgroundColor;
+
+	const preserveTransparency =
+		typeof raw.preserveTransparency === 'boolean'
+			? raw.preserveTransparency
+			: defaults.preserveTransparency;
+
+	const grayscale = typeof raw.grayscale === 'boolean' ? raw.grayscale : defaults.grayscale;
+
+	let icoSizes = [...defaults.icoSizes];
+	if (Array.isArray(raw.icoSizes)) {
+		const validSizes = Array.from(
+			new Set(
+				raw.icoSizes
+					.filter((s): s is number => typeof s === 'number' && Number.isFinite(s))
+					.map((s) => Math.round(s))
+					.filter((s) => s >= 1 && s <= 1024),
+			),
+		).sort((a, b) => a - b);
+		if (validSizes.length > 0) icoSizes = validSizes;
+	}
+
+	const pdfDpi = VALID_PDF_DPIS.includes(raw.pdfDpi as PdfDpi)
+		? (raw.pdfDpi as PdfDpi)
+		: defaults.pdfDpi;
+
+	const pdfPageSize = VALID_PDF_PAGE_SIZES.includes(raw.pdfPageSize as PdfPageSize)
+		? (raw.pdfPageSize as PdfPageSize)
+		: defaults.pdfPageSize;
+
+	const pdfFitMode = VALID_PDF_FIT_MODES.includes(raw.pdfFitMode as PdfFitMode)
+		? (raw.pdfFitMode as PdfFitMode)
+		: defaults.pdfFitMode;
+
+	const pdfOrientation = VALID_PDF_ORIENTATIONS.includes(raw.pdfOrientation as PdfOrientation)
+		? (raw.pdfOrientation as PdfOrientation)
+		: defaults.pdfOrientation;
+
+	return {
+		outputFormat,
+		quality,
+		backgroundColor,
+		preserveTransparency,
+		grayscale,
+		icoSizes,
+		pdfDpi,
+		pdfPageSize,
+		pdfFitMode,
+		pdfOrientation,
+	};
+}
+
+export function sanitizeTracerConfig(
+	raw: Partial<TracerConfig>,
+	defaults: TracerConfig,
+): TracerConfig {
+	const preset = VALID_TRACER_PRESETS.includes(raw.preset as TracerPreset)
+		? (raw.preset as TracerPreset)
+		: defaults.preset;
+
+	const colorMode = VALID_COLOR_MODES.includes(raw.colorMode as ColorMode)
+		? (raw.colorMode as ColorMode)
+		: defaults.colorMode;
+
+	const hierarchical = VALID_HIERARCHICAL_MODES.includes(raw.hierarchical as Hierarchical)
+		? (raw.hierarchical as Hierarchical)
+		: defaults.hierarchical;
+
+	const rawLength = clampNumber(raw.lengthThreshold, 0, 30, defaults.lengthThreshold);
+
+	return {
+		preset,
+		colorMode,
+		hierarchical,
+		filterSpeckle: clampInt(raw.filterSpeckle, 0, 128, defaults.filterSpeckle),
+		colorPrecision: clampInt(raw.colorPrecision, 1, 8, defaults.colorPrecision),
+		layerDifference: clampInt(raw.layerDifference, 0, 128, defaults.layerDifference),
+		cornerThreshold: clampInt(raw.cornerThreshold, 0, 180, defaults.cornerThreshold),
+		lengthThreshold: Math.round(rawLength * 2) / 2,
+		spliceThreshold: clampInt(raw.spliceThreshold, 0, 180, defaults.spliceThreshold),
+		maxIterations: clampInt(raw.maxIterations, 1, 30, defaults.maxIterations),
+		pathPrecision: clampInt(raw.pathPrecision, 0, 8, defaults.pathPrecision),
+	};
+}
+
 // ── Conversion result ───────────────────────────────────────────────────────
 
 export interface ConvertedResult {

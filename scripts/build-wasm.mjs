@@ -15,7 +15,7 @@
 import { execSync } from 'child_process';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { mkdirSync, existsSync, unlinkSync } from 'fs';
+import { mkdirSync, existsSync, unlinkSync, readdirSync, copyFileSync } from 'fs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const root = resolve(__dirname, '..');
@@ -65,6 +65,29 @@ function cleanWasmPackJunk(outDir) {
 	}
 }
 
+/** Detect optional wasm-pack flags supported by the installed version. */
+function getWasmPackFlags() {
+	try {
+		const help = execSync('wasm-pack build --help', { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+		const flags = [];
+		if (help.includes('--no-gitignore')) flags.push('--no-gitignore');
+		if (help.includes('--no-pack')) flags.push('--no-pack');
+		return flags.join(' ');
+	} catch {
+		return '';
+	}
+}
+
+/** Copy only runtime WASM artifacts from staging pkg dir into public/wasm/<crate>. */
+function copyWasmArtifacts(srcDir, destDir) {
+	mkdirSync(destDir, { recursive: true });
+	for (const entry of readdirSync(srcDir)) {
+		if (entry.endsWith('.wasm') || entry.endsWith('.js') || entry.endsWith('.d.ts')) {
+			copyFileSync(resolve(srcDir, entry), resolve(destDir, entry));
+		}
+	}
+}
+
 // ── Main ────────────────────────────────────────────────────────────────────
 
 const crates = ['pre-refinement', 'post-refinement', 'server', 'compressor', 'resizer', 'converter'];
@@ -102,11 +125,13 @@ try {
 	/* already installed or rustup not available */
 }
 
-// 3. Build each crate
+// 3. Build each crate into gitignored wasm/<crate>/pkg, then copy only runtime artifacts
+const extraFlags = getWasmPackFlags();
 let hasError = false;
 
 for (const crate of crates) {
 	const crateDir = resolve(root, 'wasm', crate);
+	const stageDir = resolve(crateDir, 'pkg');
 	const outDir = resolve(root, 'public', 'wasm', crate);
 
 	if (!existsSync(crateDir)) {
@@ -114,15 +139,16 @@ for (const crate of crates) {
 		continue;
 	}
 
-	mkdirSync(outDir, { recursive: true });
-
 	const mode = isRelease ? '--release' : '--dev';
-	const cmd = `wasm-pack build --target web --out-dir "${outDir}" ${mode}`;
+	const cmd = ['wasm-pack build --target web --out-dir', `"${stageDir}"`, mode, extraFlags]
+		.filter(Boolean)
+		.join(' ');
 
 	console.log(`\n[wasm] Building ${crate} (${isRelease ? 'release' : 'dev'})...`);
 
 	try {
 		execSync(cmd, { cwd: crateDir, stdio: 'inherit' });
+		copyWasmArtifacts(stageDir, outDir);
 		cleanWasmPackJunk(outDir);
 		console.log(`[wasm] ✓ ${crate}`);
 	} catch (err) {

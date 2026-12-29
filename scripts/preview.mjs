@@ -2,7 +2,7 @@
  * Preview the production build locally.
  *
  * When built with PAGES_BASE_PATH="/PicEdit" (GitHub Pages), all asset URLs
- * start with /PicEdit/. Plain `npx serve out` serves at "/" which breaks them.
+ * start with /PicEdit/. Plain `bunx serve out` serves at "/" which breaks them.
  *
  * This script detects whether the build used a basePath:
  *   - If yes → creates a temp directory with a /PicEdit junction so `serve`
@@ -18,7 +18,7 @@ import os from 'os';
 const outDir = path.resolve('out');
 
 if (!fs.existsSync(outDir)) {
-	console.error("No 'out' directory found. Run `pnpm build` first.");
+	console.error("No 'out' directory found. Run `bun run build` first.");
 	process.exit(1);
 }
 
@@ -87,7 +87,7 @@ if (basePath) {
 		console.log(`  Preview ready — open http://localhost:3000${basePath}`);
 		console.log('');
 
-		execSync(`npx serve@latest "${tmpDir}" -l 3000`, { stdio: 'inherit' });
+		execSync(`bunx serve@latest "${tmpDir}" -l 3000`, { stdio: 'inherit' });
 	} finally {
 		try {
 			if (process.platform === 'win32') {
@@ -111,5 +111,5 @@ if (basePath) {
 	console.log('  Preview ready — open http://localhost:3000');
 	console.log('');
 
-	execSync(`npx serve@latest "${outDir}" -l 3000`, { stdio: 'inherit' });
+	execSync(`bunx serve@latest "${outDir}" -l 3000`, { stdio: 'inherit' });
 }

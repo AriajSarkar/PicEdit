@@ -21,13 +21,18 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 	const compressionItem = !isResize && !isConvert ? (item as CompressionItem) : null;
 	const conversionItem = isConvert ? (item as ConversionItem) : null;
 
+	const convertPreviewUrl =
+		isConvert &&
+		conversionItem?.result?.dataUrl &&
+		!conversionItem.result.dataUrl.startsWith('data:application/pdf')
+			? conversionItem.result.dataUrl
+			: undefined;
+
 	const thumbnailSrc =
 		(isResize
 			? resizeItem!.result?.dataUrl || resizeItem!.thumbnail || resizeItem!.preview
 			: isConvert
-				? conversionItem!.result?.dataUrl ||
-					conversionItem!.thumbnail ||
-					conversionItem!.preview
+				? convertPreviewUrl || conversionItem!.thumbnail || conversionItem!.preview
 				: compressionItem!.result?.dataUrl ||
 					compressionItem!.thumbnail ||
 					compressionItem!.preview) ||
@@ -41,176 +46,181 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 			animate={{ opacity: 1, x: 0 }}
 			exit={{ opacity: 0, x: 20 }}
 			transition={{ duration: 0.2 }}
-			className="flex items-center gap-3 p-3 rounded-xl bg-elevated border border-border group"
-			style={{ contentVisibility: 'auto', containIntrinsicSize: '0 72px' }}
+			className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3 p-3 rounded-xl bg-elevated border border-border group"
+			style={{ contentVisibility: 'auto', containIntrinsicSize: '0 84px' }}
 		>
-			<div className="w-12 h-12 rounded-lg overflow-hidden shrink-0 bg-white/5">
-				<img
-					src={thumbnailSrc}
-					alt={item.file.name}
-					className="w-full h-full object-cover"
-					loading="lazy"
-					decoding="async"
-				/>
-			</div>
+			<div className="flex items-center gap-3 flex-1 min-w-0">
+				<div className="w-12 h-12 rounded-lg overflow-hidden shrink-0 bg-white/5">
+					<img
+						src={thumbnailSrc}
+						alt={item.file.name}
+						className="w-full h-full object-cover"
+						loading="lazy"
+						decoding="async"
+					/>
+				</div>
 
-			<div className="flex-1 min-w-0">
-				<p className="text-sm text-foreground truncate font-medium">{item.file.name}</p>
+				<div className="flex-1 min-w-0">
+					<p className="text-sm text-foreground truncate font-medium">{item.file.name}</p>
 
-				{item.status === 'processing' && (
-					<div className="mt-1">
-						<div className="flex items-center justify-between text-xs text-muted mb-1">
-							<span>{item.stage}</span>
-							<span>{item.progress}%</span>
+					{item.status === 'processing' && (
+						<div className="mt-1">
+							<div className="flex items-center justify-between gap-2 text-xs text-muted mb-1">
+								<span className="truncate">{item.stage}</span>
+								<span className="shrink-0 tabular-nums">{item.progress}%</span>
+							</div>
+							<div className="w-full h-1 rounded-full bg-white/5 overflow-hidden">
+								<motion.div
+									className="h-full bg-accent rounded-full"
+									initial={{ width: 0 }}
+									animate={{ width: `${item.progress}%` }}
+								/>
+							</div>
 						</div>
-						<div className="w-full h-1 rounded-full bg-white/5 overflow-hidden">
-							<motion.div
-								className="h-full bg-accent rounded-full"
-								initial={{ width: 0 }}
-								animate={{ width: `${item.progress}%` }}
-							/>
-						</div>
-					</div>
-				)}
+					)}
 
-				{!isResize && item.status === 'done' && compressionItem?.result && (
-					<div className="flex items-center gap-2 mt-0.5">
-						<span className="text-xs text-muted">
-							{formatBytes(compressionItem.result.originalSize)}
-						</span>
-						<svg
-							className="w-3 h-3 text-accent"
-							fill="none"
-							viewBox="0 0 24 24"
-							stroke="currentColor"
-						>
-							<path
-								strokeLinecap="round"
-								strokeLinejoin="round"
-								strokeWidth={2}
-								d="M13 7l5 5m0 0l-5 5m5-5H6"
-							/>
-						</svg>
-						<span
-							className={`text-xs font-medium ${compressionItem.result.compressionRatio >= 0 ? 'text-green-400' : 'text-amber-400'}`}
-						>
-							{formatBytes(compressionItem.result.compressedSize)}
-						</span>
-						<span
-							className={`text-xs ${compressionItem.result.compressionRatio >= 0 ? 'text-green-400/70' : 'text-amber-400/70'}`}
-						>
-							({compressionItem.result.compressionRatio >= 0 ? '-' : '+'}
-							{Math.abs(compressionItem.result.compressionRatio).toFixed(1)}%)
-						</span>
-						{compressionItem.result.ssim !== undefined &&
-							compressionItem.result.ssim > 0 && (
-								<span className="text-xs text-muted ml-1">
-									SSIM: {compressionItem.result.ssim.toFixed(4)}
+					{!isResize && !isConvert && item.status === 'done' && compressionItem?.result && (
+						<div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
+							<span className="text-xs text-muted">
+								{formatBytes(compressionItem.result.originalSize)}
+							</span>
+							<svg
+								className="w-3 h-3 text-accent shrink-0"
+								fill="none"
+								viewBox="0 0 24 24"
+								stroke="currentColor"
+							>
+								<path
+									strokeLinecap="round"
+									strokeLinejoin="round"
+									strokeWidth={2}
+									d="M13 7l5 5m0 0l-5 5m5-5H6"
+								/>
+							</svg>
+							<span
+								className={`text-xs font-medium ${compressionItem.result.compressionRatio >= 0 ? 'text-green-400' : 'text-amber-400'}`}
+							>
+								{formatBytes(compressionItem.result.compressedSize)}
+							</span>
+							<span
+								className={`text-xs ${compressionItem.result.compressionRatio >= 0 ? 'text-green-400/70' : 'text-amber-400/70'}`}
+							>
+								({compressionItem.result.compressionRatio >= 0 ? '-' : '+'}
+								{Math.abs(compressionItem.result.compressionRatio).toFixed(1)}%)
+							</span>
+							{compressionItem.result.ssim !== undefined &&
+								compressionItem.result.ssim > 0 && (
+									<span className="text-xs text-muted">
+										SSIM: {compressionItem.result.ssim.toFixed(4)}
+									</span>
+								)}
+						</div>
+					)}
+
+					{isResize && item.status === 'done' && resizeItem?.result && resizeDims && (
+						<div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
+							<span className="text-xs text-muted">
+								{resizeItem.originalWidth}x{resizeItem.originalHeight}
+							</span>
+							<svg
+								className="w-3 h-3 text-accent shrink-0"
+								fill="none"
+								viewBox="0 0 24 24"
+								stroke="currentColor"
+							>
+								<path
+									strokeLinecap="round"
+									strokeLinejoin="round"
+									strokeWidth={2}
+									d="M13 7l5 5m0 0l-5 5m5-5H6"
+								/>
+							</svg>
+							<span className="text-xs font-medium text-accent">
+								{resizeDims.width}x{resizeDims.height}
+							</span>
+							<span className="text-xs text-muted">
+								{formatBytes(resizeItem.result.newSize)}
+							</span>
+						</div>
+					)}
+
+					{isConvert && item.status === 'done' && conversionItem?.result && (
+						<div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 mt-0.5">
+							<span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono bg-white/5 text-muted uppercase">
+								{conversionItem.result.originalFormat}
+							</span>
+							<svg
+								className="w-3 h-3 text-accent shrink-0"
+								fill="none"
+								viewBox="0 0 24 24"
+								stroke="currentColor"
+							>
+								<path
+									strokeLinecap="round"
+									strokeLinejoin="round"
+									strokeWidth={2}
+									d="M13 7l5 5m0 0l-5 5m5-5H6"
+								/>
+							</svg>
+							<span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono bg-accent/10 text-accent uppercase">
+								{conversionItem.result.outputFormat}
+							</span>
+							<span className="text-xs text-muted">
+								{formatBytes(conversionItem.result.originalSize)}
+							</span>
+							<span className="text-xs text-muted">→</span>
+							<span
+								className={`text-xs font-medium ${conversionItem.result.compressionRatio >= 0 ? 'text-green-400' : 'text-amber-400'}`}
+							>
+								{formatBytes(conversionItem.result.convertedSize)}
+							</span>
+						</div>
+					)}
+
+					{item.status === 'error' && (
+						<p className="text-xs text-red-400 mt-0.5 wrap-break-word">{item.error}</p>
+					)}
+
+					{!isResize && !isConvert && item.status === 'pending' && (
+						<p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted mt-0.5">
+							<span>{formatBytes(item.file.size)}</span>
+							{props.getEstimate && (
+								<span className="text-accent/70">
+									-&gt; ~{formatBytes(props.getEstimate(compressionItem!))} estimated
 								</span>
 							)}
-					</div>
-				)}
+							<span>- Ready to compress</span>
+						</p>
+					)}
 
-				{isResize && item.status === 'done' && resizeItem?.result && resizeDims && (
-					<div className="flex items-center gap-2 mt-0.5">
-						<span className="text-xs text-muted">
-							{resizeItem.originalWidth}x{resizeItem.originalHeight}
-						</span>
-						<svg
-							className="w-3 h-3 text-accent"
-							fill="none"
-							viewBox="0 0 24 24"
-							stroke="currentColor"
-						>
-							<path
-								strokeLinecap="round"
-								strokeLinejoin="round"
-								strokeWidth={2}
-								d="M13 7l5 5m0 0l-5 5m5-5H6"
-							/>
-						</svg>
-						<span className="text-xs font-medium text-accent">
-							{resizeDims.width}x{resizeDims.height}
-						</span>
-						<span className="text-xs text-muted">
-							{formatBytes(resizeItem.result.newSize)}
-						</span>
-					</div>
-				)}
+					{isConvert && item.status === 'pending' && (
+						<p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted mt-0.5">
+							<span>{formatBytes(item.file.size)}</span>
+							<span>- Ready to convert</span>
+						</p>
+					)}
 
-				{isConvert && item.status === 'done' && conversionItem?.result && (
-					<div className="flex items-center gap-2 mt-0.5">
-						<span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono bg-white/5 text-muted uppercase">
-							{conversionItem.result.originalFormat}
-						</span>
-						<svg
-							className="w-3 h-3 text-accent"
-							fill="none"
-							viewBox="0 0 24 24"
-							stroke="currentColor"
-						>
-							<path
-								strokeLinecap="round"
-								strokeLinejoin="round"
-								strokeWidth={2}
-								d="M13 7l5 5m0 0l-5 5m5-5H6"
-							/>
-						</svg>
-						<span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono bg-accent/10 text-accent uppercase">
-							{conversionItem.result.outputFormat}
-						</span>
-						<span className="text-xs text-muted">
-							{formatBytes(conversionItem.result.originalSize)}
-						</span>
-						<span className="text-xs text-muted">→</span>
-						<span
-							className={`text-xs font-medium ${conversionItem.result.compressionRatio >= 0 ? 'text-green-400' : 'text-amber-400'}`}
-						>
-							{formatBytes(conversionItem.result.convertedSize)}
-						</span>
-					</div>
-				)}
-
-				{item.status === 'error' && (
-					<p className="text-xs text-red-400 mt-0.5">{item.error}</p>
-				)}
-
-				{!isResize && !isConvert && item.status === 'pending' && (
-					<p className="text-xs text-muted mt-0.5">
-						{formatBytes(item.file.size)}
-						{props.getEstimate && (
-							<span className="text-accent/70 ml-2">
-								-&gt; ~{formatBytes(props.getEstimate(compressionItem!))} estimated
+					{isResize && item.status === 'pending' && resizeDims && (
+						<p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted mt-0.5">
+							<span>
+								{resizeItem!.originalWidth}x{resizeItem!.originalHeight}
 							</span>
-						)}{' '}
-						- Ready to compress
-					</p>
-				)}
-
-				{isConvert && item.status === 'pending' && (
-					<p className="text-xs text-muted mt-0.5">
-						{formatBytes(item.file.size)} - Ready to convert
-					</p>
-				)}
-
-				{isResize && item.status === 'pending' && resizeDims && (
-					<p className="text-xs text-muted mt-0.5">
-						{resizeItem!.originalWidth}x{resizeItem!.originalHeight}
-						<span className="text-accent/70 ml-2">
-							-&gt; {resizeDims.width}x{resizeDims.height}
-						</span>{' '}
-						- Ready to resize
-					</p>
-				)}
+							<span className="text-accent/70">
+								-&gt; {resizeDims.width}x{resizeDims.height}
+							</span>
+							<span>- Ready to resize</span>
+						</p>
+					)}
+				</div>
 			</div>
 
-			<div className="flex items-center gap-1 shrink-0">
+			<div className="flex items-center justify-end gap-1.5 sm:gap-1 shrink-0 border-t border-white/5 pt-2 sm:border-t-0 sm:pt-0">
 				{item.status === 'pending' && !isResize && !isConvert && (
 					<button
 						type="button"
 						aria-label={`Compress ${item.file.name}`}
 						onClick={() => props.onCompress(item.id)}
-						className="p-1.5 rounded-lg hover:bg-accent/10 text-accent transition-colors"
+						className="inline-flex items-center justify-center min-w-10 min-h-10 sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-lg hover:bg-accent/10 text-accent transition-colors"
 						title="Compress"
 					>
 						<svg
@@ -234,7 +244,7 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 						type="button"
 						aria-label={`Convert ${item.file.name}`}
 						onClick={() => props.onConvert(item.id)}
-						className="p-1.5 rounded-lg hover:bg-accent/10 text-accent transition-colors"
+						className="inline-flex items-center justify-center min-w-10 min-h-10 sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-lg hover:bg-accent/10 text-accent transition-colors"
 						title="Convert"
 					>
 						<svg
@@ -258,7 +268,7 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 						type="button"
 						aria-label={`Resize ${item.file.name}`}
 						onClick={() => props.onResize(item.id)}
-						className="p-1.5 rounded-lg hover:bg-accent/10 text-accent transition-colors"
+						className="inline-flex items-center justify-center min-w-10 min-h-10 sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-lg hover:bg-accent/10 text-accent transition-colors"
 						title="Resize"
 					>
 						<svg
@@ -282,7 +292,7 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 						type="button"
 						aria-label={`Cancel processing ${item.file.name}`}
 						onClick={() => props.onCancel(item.id)}
-						className="p-1.5 rounded-lg hover:bg-red-500/10 text-red-400 transition-colors"
+						className="inline-flex items-center justify-center min-w-10 min-h-10 sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-lg hover:bg-red-500/10 text-red-400 transition-colors"
 						title="Cancel"
 					>
 						<svg
@@ -304,7 +314,7 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 							type="button"
 							aria-label={`${isResize ? 'Re-resize' : 'Retry'} ${item.file.name}`}
 							onClick={() => props.onRetry(item.id)}
-							className="p-1.5 rounded-lg hover:bg-amber-500/10 text-amber-400 transition-colors"
+							className="inline-flex items-center justify-center min-w-10 min-h-10 sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-lg hover:bg-amber-500/10 text-amber-400 transition-colors"
 							title={isResize ? 'Re-resize' : 'Retry with current settings'}
 						>
 							<svg
@@ -325,7 +335,7 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 							type="button"
 							aria-label={`Download ${item.file.name}`}
 							onClick={() => props.onDownload(item.id)}
-							className="p-1.5 rounded-lg hover:bg-green-500/10 text-green-400 transition-colors"
+							className="inline-flex items-center justify-center min-w-10 min-h-10 sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-lg hover:bg-green-500/10 text-green-400 transition-colors"
 							title="Download"
 						>
 							<svg
@@ -342,6 +352,29 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 								/>
 							</svg>
 						</button>
+						{props.onShare && (
+							<button
+								type="button"
+								aria-label={`Share ${item.file.name}`}
+								onClick={() => props.onShare!(item.id)}
+								className="inline-flex items-center justify-center min-w-10 min-h-10 sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-lg hover:bg-accent/10 text-accent transition-colors"
+								title={props.canShare ? 'Share' : 'Share (mobile HTTPS)'}
+							>
+								<svg
+									className="w-4 h-4"
+									fill="none"
+									viewBox="0 0 24 24"
+									stroke="currentColor"
+									strokeWidth={2}
+								>
+									<path
+										strokeLinecap="round"
+										strokeLinejoin="round"
+										d="M8.684 13.342C8.886 12.938 9 12.482 9 12c0-.482-.114-.938-.316-1.342m0 2.684a3 3 0 110-2.684m0 2.684l6.632 3.316m-6.632-6l6.632-3.316m0 0a3 3 0 105.367-2.684 3 3 0 00-5.367 2.684zm0 9.316a3 3 0 105.368 2.684 3 3 0 00-5.368-2.684z"
+									/>
+								</svg>
+							</button>
+						)}
 					</>
 				)}
 
@@ -350,7 +383,7 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 						type="button"
 						aria-label={`Retry ${item.file.name}`}
 						onClick={() => props.onRetry(item.id)}
-						className="p-1.5 rounded-lg hover:bg-amber-500/10 text-amber-400 transition-colors"
+						className="inline-flex items-center justify-center min-w-10 min-h-10 sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-lg hover:bg-amber-500/10 text-amber-400 transition-colors"
 						title="Retry"
 					>
 						<svg
@@ -373,7 +406,7 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 					type="button"
 					aria-label={`Remove ${item.file.name}`}
 					onClick={() => props.onRemove(item.id)}
-					className="p-1.5 rounded-lg hover:bg-red-500/10 text-muted hover:text-red-400 transition-colors opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100"
+					className="inline-flex items-center justify-center min-w-10 min-h-10 sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-lg hover:bg-red-500/10 text-muted hover:text-red-400 transition-colors opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100"
 					title="Remove"
 				>
 					<svg

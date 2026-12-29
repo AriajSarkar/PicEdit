@@ -4,7 +4,7 @@ out/
 build/
 public/wasm/
 public/workers/
-pnpm-lock.yaml
+bun.lock
 wasm/target/
 *.wasm
 .claude/

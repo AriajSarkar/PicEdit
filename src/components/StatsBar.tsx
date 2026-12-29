@@ -131,10 +131,14 @@ export const SummaryStatsBar = memo(function SummaryStatsBar({
 				{columns.map((col, i) => (
 					<div key={i}>
 						<p className="text-xs text-muted mb-0.5">{col.label}</p>
-						<p className={`text-sm font-mono ${col.color || 'text-foreground'}`}>
-							{col.value}
+						<p
+							className={`flex flex-wrap items-baseline gap-x-1 text-sm font-mono ${col.color || 'text-foreground'}`}
+						>
+							<span className="whitespace-nowrap">{col.value}</span>
 							{col.suffix && (
-								<span className={`${col.suffixColor || col.color || 'text-muted'} ml-1`}>
+								<span
+									className={`whitespace-nowrap ${col.suffixColor || col.color || 'text-muted'}`}
+								>
 									{col.suffix}
 								</span>
 							)}

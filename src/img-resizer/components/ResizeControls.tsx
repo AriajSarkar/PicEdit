@@ -1,13 +1,21 @@
 'use client';
 
-import { memo, useState, useMemo, useCallback, useRef, useEffect } from 'react';
+import { memo, useState, useMemo, useCallback, useRef, useEffect, useId } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import type { ResizerConfig, ResizeMethod, ResizeFit } from '@/img-resizer/types';
 import { RESIZE_PRESETS } from '@/img-resizer/types';
 
+const MIN_DIMENSION = 1;
+const MAX_DIMENSION = 16384;
+
+function clampDimension(value: number): number {
+	return Math.max(MIN_DIMENSION, Math.min(MAX_DIMENSION, Math.round(value)));
+}
+
 interface ResizeControlsProps {
 	config: ResizerConfig;
 	onChange: (config: ResizerConfig) => void;
+	onReset?: () => void;
 	disabled?: boolean;
 	/** Source image dimensions for aspect-ratio calculations */
 	sourceWidth?: number;
@@ -43,11 +51,20 @@ const QUICK_PERCENTS = [25, 50, 75, 100, 150, 200];
 export const ResizeControls = memo(function ResizeControls({
 	config,
 	onChange,
+	onReset,
 	disabled = false,
 	sourceWidth = 0,
 	sourceHeight = 0,
 }: ResizeControlsProps) {
-	const [expandedCategory, setExpandedCategory] = useState<string | null>(null);
+	const widthInputId = useId();
+	const heightInputId = useId();
+	const customPercentId = useId();
+	const outputFormatId = useId();
+	const qualityId = useId();
+
+	// Draft strings allow clearing width/height fields before typing a new value
+	const [draftWidth, setDraftWidth] = useState<string | null>(null);
+	const [draftHeight, setDraftHeight] = useState<string | null>(null);
 
 	// Refs for stable callbacks — avoids re-creating handlers on every config change
 	const configRef = useRef(config);
@@ -74,7 +91,7 @@ export const ResizeControls = memo(function ResizeControls({
 	const handlePercentageChange = useCallback(
 		(e: React.ChangeEvent<HTMLInputElement>) => {
 			cancelAnimationFrame(rafRef.current);
-			const v = parseInt(e.target.value);
+			const v = parseInt(e.target.value, 10);
 			rafRef.current = requestAnimationFrame(() => update({ percentage: v }));
 		},
 		[update],
@@ -82,7 +99,7 @@ export const ResizeControls = memo(function ResizeControls({
 	const handleQualityChange = useCallback(
 		(e: React.ChangeEvent<HTMLInputElement>) => {
 			cancelAnimationFrame(rafRef.current);
-			const v = parseInt(e.target.value) / 100;
+			const v = parseInt(e.target.value, 10) / 100;
 			rafRef.current = requestAnimationFrame(() => update({ quality: v }));
 		},
 		[update],
@@ -100,13 +117,33 @@ export const ResizeControls = memo(function ResizeControls({
 		return Array.from(cats.entries());
 	}, []);
 
+	// Automatically expand the category of the selected preset unless the user toggled it
+	const selectedPresetCategory = useMemo(() => {
+		if (!config.presetId) return null;
+		return RESIZE_PRESETS.find((p) => p.id === config.presetId)?.category ?? null;
+	}, [config.presetId]);
+
+	const [expandedState, setExpandedState] = useState<{
+		category: string | null;
+		forPresetId: string;
+	}>(() => ({
+		category: selectedPresetCategory,
+		forPresetId: config.presetId,
+	}));
+
+	const expandedCategory =
+		expandedState.forPresetId === config.presetId
+			? expandedState.category
+			: selectedPresetCategory;
+
 	// Calculate locked dimension when aspect ratio is locked
-	const handleWidthChange = useCallback(
-		(w: number) => {
+	const commitWidth = useCallback(
+		(raw: number) => {
+			const w = clampDimension(raw);
 			const { sourceWidth: sw, sourceHeight: sh } = sourceRef.current;
 			if (configRef.current.lockAspectRatio && sw > 0 && sh > 0) {
 				const ratio = sh / sw;
-				update({ width: w, height: Math.max(1, Math.round(w * ratio)) });
+				update({ width: w, height: clampDimension(w * ratio) });
 			} else {
 				update({ width: w });
 			}
@@ -114,12 +151,13 @@ export const ResizeControls = memo(function ResizeControls({
 		[update],
 	);
 
-	const handleHeightChange = useCallback(
-		(h: number) => {
+	const commitHeight = useCallback(
+		(raw: number) => {
+			const h = clampDimension(raw);
 			const { sourceWidth: sw, sourceHeight: sh } = sourceRef.current;
 			if (configRef.current.lockAspectRatio && sw > 0 && sh > 0) {
 				const ratio = sw / sh;
-				update({ height: h, width: Math.max(1, Math.round(h * ratio)) });
+				update({ height: h, width: clampDimension(h * ratio) });
 			} else {
 				update({ height: h });
 			}
@@ -127,20 +165,88 @@ export const ResizeControls = memo(function ResizeControls({
 		[update],
 	);
 
+	const handleWidthInput = useCallback(
+		(e: React.ChangeEvent<HTMLInputElement>) => {
+			const cleaned = e.target.value.replace(/\D/g, '');
+			setDraftWidth(cleaned);
+			if (cleaned === '') return;
+			const parsed = parseInt(cleaned, 10);
+			if (Number.isFinite(parsed) && parsed >= MIN_DIMENSION) {
+				commitWidth(parsed);
+			}
+		},
+		[commitWidth],
+	);
+
+	const handleWidthBlur = useCallback(() => {
+		if (draftWidth !== null && draftWidth !== '') {
+			const parsed = parseInt(draftWidth, 10);
+			if (Number.isFinite(parsed)) {
+				commitWidth(Math.max(MIN_DIMENSION, parsed));
+			}
+		}
+		setDraftWidth(null);
+	}, [draftWidth, commitWidth]);
+
+	const handleHeightInput = useCallback(
+		(e: React.ChangeEvent<HTMLInputElement>) => {
+			const cleaned = e.target.value.replace(/\D/g, '');
+			setDraftHeight(cleaned);
+			if (cleaned === '') return;
+			const parsed = parseInt(cleaned, 10);
+			if (Number.isFinite(parsed) && parsed >= MIN_DIMENSION) {
+				commitHeight(parsed);
+			}
+		},
+		[commitHeight],
+	);
+
+	const handleHeightBlur = useCallback(() => {
+		if (draftHeight !== null && draftHeight !== '') {
+			const parsed = parseInt(draftHeight, 10);
+			if (Number.isFinite(parsed)) {
+				commitHeight(Math.max(MIN_DIMENSION, parsed));
+			}
+		}
+		setDraftHeight(null);
+	}, [draftHeight, commitHeight]);
+
+	const handleInputKeyDown = useCallback((e: React.KeyboardEvent<HTMLInputElement>) => {
+		if (e.key === 'Enter') {
+			e.currentTarget.blur();
+		}
+	}, []);
+
+	const handleSwapDimensions = useCallback(() => {
+		setDraftWidth(null);
+		setDraftHeight(null);
+		const { width, height } = configRef.current;
+		update({ width: height, height: width });
+	}, [update]);
+
+	const handleReset = useCallback(() => {
+		setDraftWidth(null);
+		setDraftHeight(null);
+		setExpandedState({ category: null, forPresetId: '' });
+		onReset?.();
+	}, [onReset]);
+
 	return (
 		<div className="space-y-5">
 			{/* Method Tabs */}
 			<div className="space-y-2">
-				<label className="text-xs font-medium text-muted uppercase tracking-wider">
+				<span className="block text-xs font-medium text-muted uppercase tracking-wider">
 					Resize Method
-				</label>
+				</span>
 				<div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-background">
 					{METHOD_TABS.map((tab) => (
 						<button
+							type="button"
 							key={tab.id}
 							onClick={() => update({ method: tab.id })}
 							disabled={disabled}
-							className={`relative px-2.5 py-2 rounded-lg text-xs font-medium transition-all flex items-center justify-center gap-1.5 ${
+							aria-pressed={config.method === tab.id}
+							className={`relative min-h-11 px-1.5 min-[380px]:px-2.5 py-2 rounded-lg text-[11px] min-[380px]:text-xs font-medium transition-all flex flex-col min-[380px]:flex-row items-center justify-center gap-1 min-[380px]:gap-1.5 leading-tight ${
 								config.method === tab.id
 									? 'text-foreground'
 									: 'text-muted hover:text-foreground'
@@ -154,7 +260,7 @@ export const ResizeControls = memo(function ResizeControls({
 								/>
 							)}
 							<svg
-								className="w-3.5 h-3.5 relative z-10"
+								className="w-3.5 h-3.5 relative z-10 shrink-0"
 								fill="none"
 								viewBox="0 0 24 24"
 								stroke="currentColor"
@@ -162,7 +268,7 @@ export const ResizeControls = memo(function ResizeControls({
 							>
 								<path strokeLinecap="round" strokeLinejoin="round" d={tab.icon} />
 							</svg>
-							<span className="relative z-10">{tab.label}</span>
+							<span className="relative z-10 truncate max-w-full">{tab.label}</span>
 						</button>
 					))}
 				</div>
@@ -181,28 +287,38 @@ export const ResizeControls = memo(function ResizeControls({
 					>
 						<div className="flex items-end gap-2">
 							{/* Width */}
-							<div className="flex-1 space-y-1">
-								<label className="text-xs text-muted">Width (px)</label>
+							<div className="flex-1 min-w-0 space-y-1">
+								<label htmlFor={widthInputId} className="block text-xs text-muted">
+									Width (px)
+								</label>
 								<input
-									type="number"
-									value={config.width}
-									onChange={(e) =>
-										handleWidthChange(
-											Math.max(1, parseInt(e.target.value) || 1),
-										)
-									}
+									id={widthInputId}
+									type="text"
+									inputMode="numeric"
+									pattern="[0-9]*"
+									value={draftWidth ?? String(config.width)}
+									onFocus={() => setDraftWidth(String(config.width))}
+									onChange={handleWidthInput}
+									onBlur={handleWidthBlur}
+									onKeyDown={handleInputKeyDown}
 									disabled={disabled}
-									min={1}
-									max={16384}
-									className="w-full px-3 py-2 rounded-lg bg-background border border-border text-sm text-foreground focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/30 disabled:opacity-50 font-mono"
+									aria-label="Width in pixels"
+									className="w-full min-h-11 px-2.5 sm:px-3 py-2 rounded-lg bg-background border border-border text-base sm:text-sm text-foreground focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/30 disabled:opacity-50 font-mono"
 								/>
 							</div>
 
 							{/* Aspect ratio lock toggle */}
 							<button
+								type="button"
 								onClick={() => update({ lockAspectRatio: !config.lockAspectRatio })}
 								disabled={disabled}
-								className={`p-2.5 rounded-lg border transition-all mb-px ${
+								aria-label={
+									config.lockAspectRatio
+										? 'Unlock aspect ratio'
+										: 'Lock aspect ratio'
+								}
+								aria-pressed={config.lockAspectRatio}
+								className={`min-h-11 min-w-11 shrink-0 rounded-lg border transition-all flex items-center justify-center ${
 									config.lockAspectRatio
 										? 'bg-accent/10 border-accent/30 text-accent'
 										: 'bg-background border-border text-muted'
@@ -237,34 +353,66 @@ export const ResizeControls = memo(function ResizeControls({
 							</button>
 
 							{/* Height */}
-							<div className="flex-1 space-y-1">
-								<label className="text-xs text-muted">Height (px)</label>
+							<div className="flex-1 min-w-0 space-y-1">
+								<label htmlFor={heightInputId} className="block text-xs text-muted">
+									Height (px)
+								</label>
 								<input
-									type="number"
-									value={config.height}
-									onChange={(e) =>
-										handleHeightChange(
-											Math.max(1, parseInt(e.target.value) || 1),
-										)
-									}
+									id={heightInputId}
+									type="text"
+									inputMode="numeric"
+									pattern="[0-9]*"
+									value={draftHeight ?? String(config.height)}
+									onFocus={() => setDraftHeight(String(config.height))}
+									onChange={handleHeightInput}
+									onBlur={handleHeightBlur}
+									onKeyDown={handleInputKeyDown}
 									disabled={disabled}
-									min={1}
-									max={16384}
-									className="w-full px-3 py-2 rounded-lg bg-background border border-border text-sm text-foreground focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/30 disabled:opacity-50 font-mono"
+									aria-label="Height in pixels"
+									className="w-full min-h-11 px-2.5 sm:px-3 py-2 rounded-lg bg-background border border-border text-base sm:text-sm text-foreground focus:outline-none focus:border-accent focus:ring-1 focus:ring-accent/30 disabled:opacity-50 font-mono"
 								/>
 							</div>
 						</div>
 
+						{/* Quick swap W <-> H */}
+						<button
+							type="button"
+							onClick={handleSwapDimensions}
+							disabled={disabled}
+							aria-label="Swap width and height"
+							className="w-full min-h-11 sm:min-h-9 px-3 py-1.5 rounded-lg bg-background border border-border text-xs text-muted hover:text-foreground hover:border-accent/30 transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+						>
+							<svg
+								className="w-3.5 h-3.5 text-accent shrink-0"
+								fill="none"
+								viewBox="0 0 24 24"
+								stroke="currentColor"
+								strokeWidth={2}
+							>
+								<path
+									strokeLinecap="round"
+									strokeLinejoin="round"
+									d="M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5"
+								/>
+							</svg>
+							<span>Swap W ↔ H</span>
+							<span className="font-mono text-[11px] text-muted/80">
+								{config.height}×{config.width}
+							</span>
+						</button>
+
 						{/* Fit mode */}
 						<div className="space-y-1.5">
-							<label className="text-xs text-muted">Fit Mode</label>
+							<span className="block text-xs text-muted">Fit Mode</span>
 							<div className="grid grid-cols-3 gap-1.5">
 								{FIT_OPTIONS.map((opt) => (
 									<button
+										type="button"
 										key={opt.id}
 										onClick={() => update({ fit: opt.id })}
 										disabled={disabled}
-										className={`px-2 py-2 rounded-lg text-xs transition-all border ${
+										aria-pressed={config.fit === opt.id}
+										className={`min-h-11 px-2 py-2 rounded-lg text-xs transition-all border ${
 											config.fit === opt.id
 												? 'bg-accent/10 border-accent/30 text-accent'
 												: 'bg-background border-border text-muted hover:text-foreground'
@@ -295,10 +443,12 @@ export const ResizeControls = memo(function ResizeControls({
 						<div className="grid grid-cols-3 gap-1.5">
 							{QUICK_PERCENTS.map((p) => (
 								<button
+									type="button"
 									key={p}
 									onClick={() => update({ percentage: p })}
 									disabled={disabled}
-									className={`px-2 py-2 rounded-lg text-xs font-mono font-medium transition-all border ${
+									aria-pressed={config.percentage === p}
+									className={`min-h-11 px-2 py-2 rounded-lg text-xs font-mono font-medium transition-all border ${
 										config.percentage === p
 											? 'bg-accent/10 border-accent/30 text-accent'
 											: 'bg-background border-border text-muted hover:text-foreground'
@@ -312,17 +462,20 @@ export const ResizeControls = memo(function ResizeControls({
 						{/* Custom slider */}
 						<div className="space-y-1.5">
 							<div className="flex items-center justify-between">
-								<label className="text-xs text-muted">Custom</label>
+								<label htmlFor={customPercentId} className="text-xs text-muted">
+									Custom
+								</label>
 								<span className="text-xs font-mono text-accent">
 									{config.percentage}%
 								</span>
 							</div>
 							<input
+								id={customPercentId}
 								type="range"
 								min={1}
 								max={500}
 								value={config.percentage}
-							onChange={handlePercentageChange}
+								onChange={handlePercentageChange}
 								disabled={disabled}
 								className="w-full"
 							/>
@@ -347,12 +500,16 @@ export const ResizeControls = memo(function ResizeControls({
 						{presetCategories.map(([category, presets]) => (
 							<div key={category}>
 								<button
+									type="button"
 									onClick={() =>
-										setExpandedCategory(
-											expandedCategory === category ? null : category,
-										)
+										setExpandedState({
+											category:
+												expandedCategory === category ? null : category,
+											forPresetId: config.presetId,
+										})
 									}
-									className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-background hover:bg-surface-hover transition-colors"
+									aria-expanded={expandedCategory === category}
+									className="w-full min-h-11 sm:min-h-9 flex items-center justify-between px-3 py-2 rounded-lg bg-background hover:bg-surface-hover transition-colors"
 								>
 									<span className="text-xs font-medium text-foreground">
 										{category}
@@ -384,12 +541,14 @@ export const ResizeControls = memo(function ResizeControls({
 											<div className="grid grid-cols-2 gap-1 pt-1 pl-1">
 												{presets.map((preset) => (
 													<button
+														type="button"
 														key={preset.id}
 														onClick={() =>
 															update({ presetId: preset.id })
 														}
 														disabled={disabled}
-														className={`px-2.5 py-2 rounded-lg text-left transition-all border ${
+														aria-pressed={config.presetId === preset.id}
+														className={`min-h-11 px-2.5 py-2 rounded-lg text-left transition-all border ${
 															config.presetId === preset.id
 																? 'bg-accent/10 border-accent/30'
 																: 'bg-elevated border-transparent hover:border-border'
@@ -414,14 +573,16 @@ export const ResizeControls = memo(function ResizeControls({
 
 						{/* Fit mode for presets */}
 						<div className="space-y-1.5 pt-2 border-t border-border">
-							<label className="text-xs text-muted">Fit Mode</label>
+							<span className="block text-xs text-muted">Fit Mode</span>
 							<div className="grid grid-cols-3 gap-1.5">
 								{FIT_OPTIONS.map((opt) => (
 									<button
+										type="button"
 										key={opt.id}
 										onClick={() => update({ fit: opt.id })}
 										disabled={disabled}
-										className={`px-2 py-1.5 rounded-lg text-xs transition-all border ${
+										aria-pressed={config.fit === opt.id}
+										className={`min-h-11 sm:min-h-9 px-2 py-1.5 rounded-lg text-xs transition-all border ${
 											config.fit === opt.id
 												? 'bg-accent/10 border-accent/30 text-accent'
 												: 'bg-background border-border text-muted hover:text-foreground'
@@ -441,16 +602,20 @@ export const ResizeControls = memo(function ResizeControls({
 
 			{/* Output Format */}
 			<div className="space-y-1.5">
-				<label className="text-xs font-medium text-muted uppercase tracking-wider">
+				<label
+					htmlFor={outputFormatId}
+					className="block text-xs font-medium text-muted uppercase tracking-wider"
+				>
 					Output Format
 				</label>
 				<select
+					id={outputFormatId}
 					value={config.outputFormat}
 					onChange={(e) =>
 						update({ outputFormat: e.target.value as ResizerConfig['outputFormat'] })
 					}
 					disabled={disabled}
-					className="w-full"
+					className="w-full min-h-11"
 				>
 					<option value="preserve">Same as original</option>
 					<option value="jpeg">JPEG</option>
@@ -463,12 +628,15 @@ export const ResizeControls = memo(function ResizeControls({
 			{config.outputFormat !== 'png' && (
 				<div className="space-y-1.5">
 					<div className="flex items-center justify-between">
-						<label className="text-xs text-muted">Quality</label>
+						<label htmlFor={qualityId} className="text-xs text-muted">
+							Quality
+						</label>
 						<span className="text-xs font-mono text-accent">
 							{Math.round(config.quality * 100)}%
 						</span>
 					</div>
 					<input
+						id={qualityId}
 						type="range"
 						min={10}
 						max={100}
@@ -477,6 +645,34 @@ export const ResizeControls = memo(function ResizeControls({
 						disabled={disabled}
 						className="w-full"
 					/>
+				</div>
+			)}
+
+			{/* Reset defaults */}
+			{onReset && (
+				<div className="pt-2 border-t border-border">
+					<button
+						type="button"
+						onClick={handleReset}
+						disabled={disabled}
+						aria-label="Reset resize settings to defaults"
+						className="w-full min-h-11 sm:min-h-9 px-3 py-1.5 rounded-lg text-xs text-muted hover:text-foreground hover:bg-white/5 border border-transparent hover:border-border transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
+					>
+						<svg
+							className="w-3.5 h-3.5"
+							fill="none"
+							viewBox="0 0 24 24"
+							stroke="currentColor"
+							strokeWidth={2}
+						>
+							<path
+								strokeLinecap="round"
+								strokeLinejoin="round"
+								d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99"
+							/>
+						</svg>
+						Reset defaults
+					</button>
 				</div>
 			)}
 		</div>

@@ -117,7 +117,8 @@ export const FileUploader = memo(function FileUploader({
 			style={{ minHeight }}
 			className={`
         relative flex flex-col items-center justify-center group
-        w-full rounded-2xl border-2 border-dashed
+        w-full overflow-hidden rounded-2xl border-2 border-dashed
+        py-8 px-2 sm:py-10 sm:px-4
         transition-all duration-200 cursor-pointer
         focus:outline-none focus:ring-2 focus:ring-accent/50
         ${
@@ -145,11 +146,11 @@ export const FileUploader = memo(function FileUploader({
 			/>
 
 			{children || (
-				<div className="flex flex-col items-center gap-4 px-6 text-center">
+				<div className="flex flex-col items-center gap-3 sm:gap-4 px-3 sm:px-6 w-full max-w-full text-center">
 					{/* Icon */}
-					<div className="p-4 rounded-2xl bg-accent/10 shadow-lg shadow-accent/5 transition-transform group-hover:scale-105">
+					<div className="p-3.5 sm:p-4 rounded-2xl bg-accent/10 shadow-lg shadow-accent/5 transition-transform group-hover:scale-105">
 						<svg
-							className="w-10 h-10 text-accent"
+							className="w-9 h-9 sm:w-10 sm:h-10 text-accent"
 							fill="none"
 							viewBox="0 0 24 24"
 							stroke="currentColor"
@@ -163,17 +164,17 @@ export const FileUploader = memo(function FileUploader({
 						</svg>
 					</div>
 
-					<div>
-						<p className="text-foreground font-medium text-lg">{title}</p>
-						<p className="text-muted text-sm mt-1">{subtitle}</p>
+					<div className="max-w-full">
+						<p className="text-foreground font-medium text-base sm:text-lg">{title}</p>
+						<p className="text-muted text-xs sm:text-sm max-w-sm mx-auto mt-1">{subtitle}</p>
 					</div>
 
 					{formats.length > 0 && (
-						<div className="flex items-center gap-2 text-xs text-muted">
+						<div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 max-w-full text-xs text-muted">
 							{formats.map((fmt) => (
 								<span
 									key={fmt}
-									className="px-2.5 py-1 rounded-md bg-white/5 border border-white/6 hover:border-accent/20 transition-colors"
+									className="px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md bg-white/5 border border-white/6 hover:border-accent/20 transition-colors"
 								>
 									{fmt}
 								</span>

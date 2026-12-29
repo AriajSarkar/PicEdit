@@ -71,22 +71,22 @@ export const VisualResizerModal = memo(function VisualResizerModal({
 						animate={{ opacity: 1, scale: 1, y: 0 }}
 						exit={{ opacity: 0, scale: 0.95, y: 16 }}
 						transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-						className="relative z-10 w-[95vw] max-w-5xl max-h-[92vh] flex flex-col"
+						className="relative z-10 w-[96vw] sm:w-[95vw] max-w-5xl max-h-[94dvh] flex flex-col"
 					>
 						<h2 id={titleId} className="sr-only">
 							Visual Resizer
 						</h2>
 						{/* Close button */}
-						<div className="flex justify-end mb-2">
+						<div className="flex justify-end mb-2 shrink-0">
 							<button
 								type="button"
 								aria-label="Close visual resizer"
 								onClick={onClose}
-								className="group flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-elevated/80 border border-border backdrop-blur-md text-muted hover:text-foreground hover:border-accent/30 transition-all"
+								className="group flex items-center justify-center gap-1.5 min-h-11 min-w-11 sm:min-h-0 sm:min-w-0 px-3 py-2 sm:py-1.5 rounded-lg bg-elevated/80 border border-border backdrop-blur-md text-muted hover:text-foreground hover:border-accent/30 transition-all"
 								title="Close (Esc)"
 							>
 								<svg
-									className="w-3.5 h-3.5"
+									className="w-4 h-4 sm:w-3.5 sm:h-3.5"
 									fill="none"
 									viewBox="0 0 24 24"
 									stroke="currentColor"
@@ -98,14 +98,14 @@ export const VisualResizerModal = memo(function VisualResizerModal({
 										d="M6 18L18 6M6 6l12 12"
 									/>
 								</svg>
-								<span className="text-[10px] font-mono opacity-60 group-hover:opacity-100 transition-opacity">
+								<span className="hidden sm:inline text-[10px] font-mono opacity-60 group-hover:opacity-100 transition-opacity">
 									ESC
 								</span>
 							</button>
 						</div>
 
 						{/* Resizer fills available space */}
-						<div className="flex-1 min-h-0">
+						<div className="flex-1 min-h-0 overflow-y-auto overscroll-contain rounded-2xl">
 							<VisualResizer {...resizerProps} />
 						</div>
 					</motion.div>

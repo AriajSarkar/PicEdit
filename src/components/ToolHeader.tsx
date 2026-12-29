@@ -35,7 +35,7 @@ interface NavItem {
 const ALL_TOOLS: NavItem[] = [
 	{ href: '/bg-remover', label: 'BG Remover', shortLabel: 'BG' },
 	{ href: '/img-compressor', label: 'Compressor', shortLabel: 'Comp' },
-	{ href: '/img-resizer', label: 'Resizer' },
+	{ href: '/img-resizer', label: 'Resizer', shortLabel: 'Resize' },
 	{ href: '/img-converter', label: 'Converter', shortLabel: 'Conv' },
 ];
 
@@ -56,32 +56,42 @@ export const ToolHeader = memo(function ToolHeader({
 	const navLinks = ALL_TOOLS.filter((t) => t.href !== currentHref);
 
 	return (
-		<header className="glass sticky top-0 z-50 border-b border-white/4">
-			<div className="max-w-7xl mx-auto px-4 h-14 flex items-center justify-between">
+		<header className="glass sticky top-0 z-50 border-b border-white/4 pt-[env(safe-area-inset-top)]">
+			<div className="max-w-7xl mx-auto px-2.5 sm:px-4 min-h-14 flex flex-wrap lg:flex-nowrap items-center justify-between gap-x-1 sm:gap-x-3">
 				{/* Logo */}
-				<Link href="/" className="flex items-center gap-2.5 group">
-					<div className="w-8 h-8 rounded-lg bg-linear-to-br from-accent to-amber-600 flex items-center justify-center shadow-lg shadow-accent/20">
+				<Link
+					href="/"
+					className="order-1 flex items-center gap-1.5 sm:gap-2.5 group shrink-0 min-h-11"
+				>
+					<div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-linear-to-br from-accent to-amber-600 flex items-center justify-center shadow-lg shadow-accent/20 shrink-0">
 						{LOGO_SVG}
 					</div>
-					<div className="flex items-baseline gap-1.5">
-						<span className="font-semibold text-foreground text-lg group-hover:text-accent transition-colors">
+					<div className="flex items-baseline gap-1.5 min-w-0">
+						<span className="font-semibold text-foreground text-sm min-[380px]:text-base sm:text-lg group-hover:text-accent transition-colors whitespace-nowrap">
 							PicEdit
 						</span>
-						<span className="text-xs text-muted font-medium">{toolLabel}</span>
+						<span className="hidden sm:inline text-xs text-muted font-medium whitespace-nowrap">
+							{toolLabel}
+						</span>
 					</div>
 				</Link>
 
-				{/* Right side */}
-				<div className="flex items-center gap-2">
-					{children}
+				{/* Optional tool-specific controls (inline on lg+, own clean row below on mobile/tablet) */}
+				{children && (
+					<div className="order-3 lg:order-2 w-full lg:w-auto flex items-center justify-between lg:justify-end gap-2 pb-2 lg:pb-0 lg:ml-auto lg:mr-1 overflow-x-auto">
+						{children}
+					</div>
+				)}
 
+				{/* Right side nav + GitHub */}
+				<div className="order-2 lg:order-3 flex items-center gap-0.5 sm:gap-1 shrink-0 min-w-0">
 					{/* Desktop nav */}
-					<nav className="hidden sm:flex items-center gap-1">
+					<nav className="hidden sm:flex items-center gap-1 shrink-0">
 						{navLinks.map((link) => (
 							<Link
 								key={link.href}
 								href={link.href}
-								className="px-3 py-1.5 rounded-lg text-sm text-muted hover:text-foreground hover:bg-white/5 transition-all"
+								className="px-3 py-1.5 rounded-lg text-sm text-muted hover:text-foreground hover:bg-white/5 transition-all whitespace-nowrap"
 							>
 								{link.label}
 							</Link>
@@ -89,12 +99,15 @@ export const ToolHeader = memo(function ToolHeader({
 					</nav>
 
 					{/* Mobile nav (abbreviated) */}
-					<nav className="flex sm:hidden items-center gap-0.5">
+					<nav
+						aria-label="Tools navigation"
+						className="flex sm:hidden items-center gap-0.5 shrink-0 min-w-0"
+					>
 						{navLinks.map((link) => (
 							<Link
 								key={link.href}
 								href={link.href}
-								className="px-2 py-2.5 rounded-lg text-xs font-medium text-muted hover:text-foreground hover:bg-white/5 transition-all min-h-11 flex items-center"
+								className="px-1.5 min-[380px]:px-2 rounded-lg text-[11px] min-[380px]:text-xs font-medium text-muted hover:text-foreground hover:bg-white/5 transition-all min-h-11 flex items-center whitespace-nowrap shrink-0"
 							>
 								{link.shortLabel ?? link.label}
 							</Link>
@@ -105,7 +118,7 @@ export const ToolHeader = memo(function ToolHeader({
 						href="https://github.com/AriajSarkar/PicEdit"
 						target="_blank"
 						rel="noopener noreferrer"
-						className="p-3 sm:p-2 rounded-lg text-muted hover:text-foreground hover:bg-white/5 transition-all"
+						className="w-11 h-11 sm:w-auto sm:h-auto sm:p-2 rounded-lg text-muted hover:text-foreground hover:bg-white/5 transition-all flex items-center justify-center shrink-0"
 						aria-label="GitHub repository"
 					>
 						{GITHUB_SVG}

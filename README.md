@@ -22,7 +22,7 @@ It currently includes:
 - **Tailwind CSS v4**
 - **Motion** (`motion/react`)
 - **Rust + wasm-pack** (workspace crates in `wasm/`)
-- **pnpm** package manager
+- **Bun** package manager
 
 ## Project Structure
 
@@ -43,19 +43,19 @@ scripts/build-wasm.mjs      # Universal WASM build script
 ### Prerequisites
 
 - Node.js 20+
-- pnpm 10+
+- Bun 1.2+
 - (Optional) Rust toolchain + Cargo if you want to rebuild WASM locally
 
 ### Install
 
 ```bash
-pnpm install
+bun install
 ```
 
 ### Run Dev Server
 
 ```bash
-pnpm dev
+bun run dev
 ```
 
 App runs at `http://localhost:3000`.
@@ -63,11 +63,11 @@ App runs at `http://localhost:3000`.
 ## Build Commands
 
 ```bash
-pnpm build         # build:wasm then build:next
-pnpm build:wasm    # build all WASM crates
-pnpm build:next    # Next.js static export build only
-pnpm lint          # ESLint
-pnpm preview       # local static preview for /out
+bun run build         # build:wasm then build:next
+bun run build:wasm    # build all WASM crates
+bun run build:next    # Next.js static export build only
+bun run lint          # ESLint
+bun run preview       # local static preview for /out
 ```
 
 ## WASM Build Behavior

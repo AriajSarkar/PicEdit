@@ -1,9 +1,10 @@
 {
+	"id": "./",
 	"name": "PicEdit - Free Online Image Tools",
 	"short_name": "PicEdit",
-	"description": "Free online image editing tools. Remove backgrounds with AI, compress, resize, and convert images. 100% private — all processing in your browser.",
-	"start_url": ".",
-	"scope": ".",
+	"description": "Free online image editing tools. Remove backgrounds with AI, compress, resize, and convert images or build PDFs. 100% private — all processing in your browser.",
+	"start_url": "./",
+	"scope": "./",
 	"display": "standalone",
 	"orientation": "any",
 	"background_color": "#09090b",
@@ -14,31 +15,101 @@
 	"prefer_related_applications": false,
 	"icons": [
 		{
-			"src": "icon.svg",
-			"sizes": "any",
-			"type": "image/svg+xml",
+			"src": "icons/icon-192.png",
+			"sizes": "192x192",
+			"type": "image/png",
 			"purpose": "any"
+		},
+		{
+			"src": "icons/icon-512.png",
+			"sizes": "512x512",
+			"type": "image/png",
+			"purpose": "any"
+		},
+		{
+			"src": "icons/icon-maskable-192.png",
+			"sizes": "192x192",
+			"type": "image/png",
+			"purpose": "maskable"
+		},
+		{
+			"src": "icons/icon-maskable-512.png",
+			"sizes": "512x512",
+			"type": "image/png",
+			"purpose": "maskable"
 		},
 		{
 			"src": "icon.svg",
 			"sizes": "any",
 			"type": "image/svg+xml",
-			"purpose": "maskable"
+			"purpose": "any"
 		}
 	],
-	"screenshots": [],
 	"shortcuts": [
 		{
-			"name": "Remove Background",
-			"short_name": "BG Remover",
-			"url": "bg-remover",
-			"description": "AI-powered background removal"
+			"name": "Images to PDF",
+			"short_name": "To PDF",
+			"url": "img-converter?mode=pdf",
+			"description": "Turn photos into a shareable PDF",
+			"icons": [
+				{
+					"src": "icons/icon-192.png",
+					"sizes": "192x192",
+					"type": "image/png"
+				}
+			]
+		},
+		{
+			"name": "Format Converter",
+			"short_name": "Converter",
+			"url": "img-converter",
+			"description": "Convert images between formats",
+			"icons": [
+				{
+					"src": "icons/icon-192.png",
+					"sizes": "192x192",
+					"type": "image/png"
+				}
+			]
+		},
+		{
+			"name": "Image Resizer",
+			"short_name": "Resizer",
+			"url": "img-resizer",
+			"description": "Resize images to any dimension",
+			"icons": [
+				{
+					"src": "icons/icon-192.png",
+					"sizes": "192x192",
+					"type": "image/png"
+				}
+			]
 		},
 		{
 			"name": "Compress Images",
 			"short_name": "Compressor",
 			"url": "img-compressor",
-			"description": "WASM-powered image compression"
+			"description": "WASM-powered image compression",
+			"icons": [
+				{
+					"src": "icons/icon-192.png",
+					"sizes": "192x192",
+					"type": "image/png"
+				}
+			]
+		},
+		{
+			"name": "Remove Background",
+			"short_name": "BG Remover",
+			"url": "bg-remover",
+			"description": "AI-powered background removal",
+			"icons": [
+				{
+					"src": "icons/icon-192.png",
+					"sizes": "192x192",
+					"type": "image/png"
+				}
+			]
 		}
 	]
 }

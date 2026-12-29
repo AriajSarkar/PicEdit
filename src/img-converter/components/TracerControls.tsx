@@ -7,6 +7,7 @@ import { TRACER_PRESETS } from '@/img-converter/types';
 interface TracerControlsProps {
 	config: TracerConfig;
 	onChange: (config: TracerConfig) => void;
+	onReset?: () => void;
 	disabled?: boolean;
 }
 
@@ -100,6 +101,7 @@ const SLIDERS: SliderDef[] = [
 export const TracerControls = memo(function TracerControls({
 	config,
 	onChange,
+	onReset,
 	disabled,
 }: TracerControlsProps) {
 	const [showAdvanced, setShowAdvanced] = useState(false);
@@ -138,31 +140,36 @@ export const TracerControls = memo(function TracerControls({
 					Tracing Preset
 				</label>
 				<div className="grid grid-cols-2 gap-2">
-					{PRESET_INFO.map((p) => (
-						<button
-							key={p.key}
-							onClick={() => applyPreset(p.key)}
-							disabled={disabled}
-							className={`
-								py-2.5 px-3 rounded-lg text-sm font-medium transition-all text-left
-								${
-									config.preset === p.key
-										? 'bg-accent text-white shadow-lg shadow-accent/25'
-										: 'bg-elevated text-muted hover:text-foreground border border-border'
-								}
-								disabled:opacity-50
-							`}
-						>
-							<span className="block">{p.label}</span>
-							<span
-								className={`block text-[10px] mt-0.5 ${
-									config.preset === p.key ? 'text-white/70' : 'text-muted'
-								}`}
+					{PRESET_INFO.map((p) => {
+						const isActive = config.preset === p.key;
+						return (
+							<button
+								key={p.key}
+								type="button"
+								aria-pressed={isActive}
+								onClick={() => applyPreset(p.key)}
+								disabled={disabled}
+								className={`
+									min-h-11 py-2.5 px-2.5 rounded-lg text-sm font-medium transition-all text-left
+									${
+										isActive
+											? 'bg-accent text-white shadow-lg shadow-accent/25'
+											: 'bg-elevated text-muted hover:text-foreground border border-border'
+									}
+									disabled:opacity-50
+								`}
 							>
-								{p.desc}
-							</span>
-						</button>
-					))}
+								<span className="block leading-tight">{p.label}</span>
+								<span
+									className={`block text-[10px] mt-0.5 leading-snug ${
+										isActive ? 'text-white/75' : 'text-muted'
+									}`}
+								>
+									{p.desc}
+								</span>
+							</button>
+						);
+					})}
 				</div>
 			</div>
 
@@ -175,25 +182,30 @@ export const TracerControls = memo(function TracerControls({
 					{[
 						{ key: 'color' as ColorMode, label: 'Color', icon: '🎨' },
 						{ key: 'binary' as ColorMode, label: 'B&W', icon: '◑' },
-					].map((m) => (
-						<button
-							key={m.key}
-							onClick={() => update({ colorMode: m.key })}
-							disabled={disabled}
-							className={`
-								py-2 px-3 rounded-lg text-sm font-medium transition-all flex items-center gap-2
-								${
-									config.colorMode === m.key
-										? 'bg-accent/15 text-accent border border-accent/30'
-										: 'bg-elevated text-muted hover:text-foreground border border-border'
-								}
-								disabled:opacity-50
-							`}
-						>
-							<span>{m.icon}</span>
-							{m.label}
-						</button>
-					))}
+					].map((m) => {
+						const isActive = config.colorMode === m.key;
+						return (
+							<button
+								key={m.key}
+								type="button"
+								aria-pressed={isActive}
+								onClick={() => update({ colorMode: m.key })}
+								disabled={disabled}
+								className={`
+									min-h-11 py-2 px-3 rounded-lg text-sm font-medium transition-all flex items-center justify-center gap-2
+									${
+										isActive
+											? 'bg-accent/15 text-accent border border-accent/30'
+											: 'bg-elevated text-muted hover:text-foreground border border-border'
+									}
+									disabled:opacity-50
+								`}
+							>
+								<span aria-hidden="true">{m.icon}</span>
+								{m.label}
+							</button>
+						);
+					})}
 				</div>
 			</div>
 
@@ -214,33 +226,36 @@ export const TracerControls = memo(function TracerControls({
 							label: 'Cutout',
 							desc: 'Overlapping shapes',
 						},
-					].map((h) => (
-						<button
-							key={h.key}
-							onClick={() => update({ hierarchical: h.key })}
-							disabled={disabled}
-							className={`
-								py-2 px-3 rounded-lg text-sm font-medium transition-all text-left
-								${
-									config.hierarchical === h.key
-										? 'bg-accent/15 text-accent border border-accent/30'
-										: 'bg-elevated text-muted hover:text-foreground border border-border'
-								}
-								disabled:opacity-50
-							`}
-						>
-							<span className="block">{h.label}</span>
-							<span
-								className={`block text-[10px] mt-0.5 ${
-									config.hierarchical === h.key
-										? 'text-accent/60'
-										: 'text-muted'
-								}`}
+					].map((h) => {
+						const isActive = config.hierarchical === h.key;
+						return (
+							<button
+								key={h.key}
+								type="button"
+								aria-pressed={isActive}
+								onClick={() => update({ hierarchical: h.key })}
+								disabled={disabled}
+								className={`
+									min-h-11 py-2 px-2.5 rounded-lg text-sm font-medium transition-all text-left
+									${
+										isActive
+											? 'bg-accent/15 text-accent border border-accent/30'
+											: 'bg-elevated text-muted hover:text-foreground border border-border'
+									}
+									disabled:opacity-50
+								`}
 							>
-								{h.desc}
-							</span>
-						</button>
-					))}
+								<span className="block leading-tight">{h.label}</span>
+								<span
+									className={`block text-[10px] mt-0.5 leading-snug ${
+										isActive ? 'text-accent/70' : 'text-muted'
+									}`}
+								>
+									{h.desc}
+								</span>
+							</button>
+						);
+					})}
 				</div>
 			</div>
 
@@ -248,11 +263,12 @@ export const TracerControls = memo(function TracerControls({
 			{config.preset !== 'custom' && (
 				<button
 					type="button"
+					aria-expanded={showAdvanced}
 					onClick={() => setShowAdvanced((v) => !v)}
-					className="flex items-center gap-1.5 text-xs text-muted hover:text-accent transition-colors w-full"
+					className="min-h-11 flex items-center gap-2 text-xs font-medium text-muted hover:text-accent transition-colors w-full px-1 rounded-lg"
 				>
 					<svg
-						className={`w-3 h-3 transition-transform ${showAdvanced ? 'rotate-90' : ''}`}
+						className={`w-3.5 h-3.5 transition-transform ${showAdvanced ? 'rotate-90' : ''}`}
 						fill="none"
 						viewBox="0 0 24 24"
 						stroke="currentColor"
@@ -275,10 +291,11 @@ export const TracerControls = memo(function TracerControls({
 				<div className="space-y-4 pt-1">
 					{SLIDERS.map((s) => {
 						const val = config[s.key] as number;
+						const inputId = `tracer-slider-${s.key}`;
 						return (
 							<div key={s.key}>
-								<div className="flex items-center justify-between mb-1.5">
-									<label className="text-xs font-medium text-foreground">
+								<div className="flex items-center justify-between mb-1">
+									<label htmlFor={inputId} className="text-xs font-medium text-foreground">
 										{s.label}
 									</label>
 									<span className="text-xs text-accent font-mono tabular-nums">
@@ -286,20 +303,23 @@ export const TracerControls = memo(function TracerControls({
 										{s.unit || ''}
 									</span>
 								</div>
-								<input
-									type="range"
-									min={s.min}
-									max={s.max}
-									step={s.step}
-									value={val}
-									onChange={(e) =>
-										update({
-											[s.key]: Number(e.target.value),
-										} as unknown as Partial<TracerConfig>)
-									}
-									disabled={disabled}
-									className="w-full accent-accent"
-								/>
+								<div className="py-1.5">
+									<input
+										id={inputId}
+										type="range"
+										min={s.min}
+										max={s.max}
+										step={s.step}
+										value={val}
+										onChange={(e) =>
+											update({
+												[s.key]: Number(e.target.value),
+											} as unknown as Partial<TracerConfig>)
+										}
+										disabled={disabled}
+										className="w-full accent-accent"
+									/>
+								</div>
 								{s.desc && (
 									<p className="text-[10px] text-muted mt-0.5">
 										{s.desc}
@@ -320,6 +340,34 @@ export const TracerControls = memo(function TracerControls({
 					SVGs are resolution-independent and infinitely scalable.
 				</p>
 			</div>
+
+			{/* Reset defaults */}
+			{onReset && (
+				<button
+					type="button"
+					onClick={onReset}
+					disabled={disabled}
+					aria-label="Reset tracer settings to defaults"
+					className="w-full min-h-10 py-2 px-3 rounded-lg text-xs font-medium text-muted hover:text-foreground border border-border hover:border-border-light bg-elevated/60 hover:bg-elevated transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
+				>
+					<svg
+						className="w-3.5 h-3.5"
+						fill="none"
+						viewBox="0 0 24 24"
+						stroke="currentColor"
+						strokeWidth={2}
+						aria-hidden="true"
+						focusable={false}
+					>
+						<path
+							strokeLinecap="round"
+							strokeLinejoin="round"
+							d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+						/>
+					</svg>
+					Reset defaults
+				</button>
+			)}
 		</div>
 	);
 });

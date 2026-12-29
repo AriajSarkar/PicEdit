@@ -92,7 +92,7 @@ self.onmessage = async (e: MessageEvent) => {
 		try {
 			self.postMessage({ id, type: 'progress', stage: 'Preparing PDF', percent: 5 });
 
-			const pdfQuality = Math.max(config.quality, 0.92);
+			const pdfQuality = Math.min(Math.max(config.quality || 0.85, 0.3), 0.95);
 			const imagePages: { jpegBytes: Uint8Array; pixelW: number; pixelH: number }[] = [];
 
 			for (let i = 0; i < files.length; i++) {
