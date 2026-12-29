@@ -5,10 +5,10 @@ export const chunked_download: (a: number, b: number, c: number, d: number, e: n
 export const clear_cache: (a: number, b: number, c: number, d: number) => number;
 export const get_cached: (a: number, b: number, c: number, d: number, e: number, f: number) => number;
 export const is_cached: (a: number, b: number, c: number, d: number, e: number, f: number) => number;
-export const __wasm_bindgen_func_elem_64: (a: number, b: number) => void;
-export const __wasm_bindgen_func_elem_951: (a: number, b: number) => void;
-export const __wasm_bindgen_func_elem_248: (a: number, b: number, c: number, d: number) => void;
-export const __wasm_bindgen_func_elem_65: (a: number, b: number, c: number) => void;
+export const __wasm_bindgen_func_elem_971: (a: number, b: number) => void;
+export const __wasm_bindgen_func_elem_94: (a: number, b: number) => void;
+export const __wasm_bindgen_func_elem_252: (a: number, b: number, c: number, d: number) => void;
+export const __wasm_bindgen_func_elem_96: (a: number, b: number, c: number) => void;
 export const __wbindgen_export: (a: number, b: number) => number;
 export const __wbindgen_export2: (a: number, b: number, c: number, d: number) => number;
 export const __wbindgen_export3: (a: number) => void;
