@@ -1,6 +1,53 @@
 /* @ts-self-types="./compressor.d.ts" */
 
 /**
+ * Analyze image and return compression recommendations as a JSON string.
+ * Returns: { "unique_colors": N, "has_alpha": bool, "is_grayscale": bool,
+ *            "recommended_max_colors": N, "alpha_coverage": f32 }
+ * @param {Uint8Array} rgba
+ * @param {number} width
+ * @param {number} height
+ * @returns {string}
+ */
+export function analyze_image(rgba, width, height) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArray8ToWasm0(rgba, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.analyze_image(retptr, ptr0, len0, width, height);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        deferred2_0 = r0;
+        deferred2_1 = r1;
+        return getStringFromWasm0(r0, r1);
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+        wasm.__wbindgen_export2(deferred2_0, deferred2_1, 1);
+    }
+}
+
+/**
+ * Calculate Multi-Scale SSIM (MS-SSIM) between two images.
+ * More accurate than single-scale SSIM for perceptual quality assessment.
+ * Returns value in [0, 1] where 1 = identical.
+ * @param {Uint8Array} img_a
+ * @param {Uint8Array} img_b
+ * @param {number} width
+ * @param {number} height
+ * @returns {number}
+ */
+export function calculate_ms_ssim(img_a, img_b, width, height) {
+    const ptr0 = passArray8ToWasm0(img_a, wasm.__wbindgen_export);
+    const len0 = WASM_VECTOR_LEN;
+    const ptr1 = passArray8ToWasm0(img_b, wasm.__wbindgen_export);
+    const len1 = WASM_VECTOR_LEN;
+    const ret = wasm.calculate_ms_ssim(ptr0, len0, ptr1, len1, width, height);
+    return ret;
+}
+
+/**
  * Calculate Structural Similarity Index (SSIM) between two images.
  * Returns value in [0, 1] where 1 = identical.
  * Uses luminance channel for fast computation.
@@ -17,6 +64,71 @@ export function calculate_ssim(img_a, img_b, width, height) {
     const len1 = WASM_VECTOR_LEN;
     const ret = wasm.calculate_ssim(ptr0, len0, ptr1, len1, width, height);
     return ret;
+}
+
+/**
+ * Compute per-block quality heatmap.
+ * Returns flat Vec<f32>: SSIM score per block_size×block_size tile, row-major.
+ * Use to identify worst-quality regions for adaptive compression decisions.
+ * @param {Uint8Array} img_a
+ * @param {Uint8Array} img_b
+ * @param {number} width
+ * @param {number} height
+ * @param {number} block_size
+ * @returns {Float32Array}
+ */
+export function calculate_ssim_heatmap(img_a, img_b, width, height, block_size) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArray8ToWasm0(img_a, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArray8ToWasm0(img_b, wasm.__wbindgen_export);
+        const len1 = WASM_VECTOR_LEN;
+        wasm.calculate_ssim_heatmap(retptr, ptr0, len0, ptr1, len1, width, height, block_size);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v3 = getArrayF32FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export2(r0, r1 * 4, 4);
+        return v3;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
+}
+
+/**
+ * Full PNG compression pipeline — owns the entire bitstream.
+ *
+ * Pipeline:
+ *   1. Optional bilateral denoise (removes noise that inflates file size)
+ *   2. Optional color quantization (palette reduction for screenshots/icons)
+ *   3. 4-strategy optimal filter selection per row
+ *   4. Native deflate via miniz_oxide (level 6)
+ *   5. PNG file wrapping (IHDR + IDAT + IEND + CRC)
+ *
+ * `max_colors`: 0 = skip quantization, 2-256 = palette size
+ * `strength`: 0.0-1.0 denoise aggressiveness (0 = skip denoise)
+ * Returns complete PNG file bytes ready to save/download.
+ * @param {Uint8Array} rgba
+ * @param {number} width
+ * @param {number} height
+ * @param {number} strength
+ * @param {number} max_colors
+ * @returns {Uint8Array}
+ */
+export function compress_png(rgba, width, height, strength, max_colors) {
+    try {
+        const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+        const ptr0 = passArray8ToWasm0(rgba, wasm.__wbindgen_export);
+        const len0 = WASM_VECTOR_LEN;
+        wasm.compress_png(retptr, ptr0, len0, width, height, strength, max_colors);
+        var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+        var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+        var v2 = getArrayU8FromWasm0(r0, r1).slice();
+        wasm.__wbindgen_export2(r0, r1 * 1, 1);
+        return v2;
+    } finally {
+        wasm.__wbindgen_add_to_stack_pointer(16);
+    }
 }
 
 /**
@@ -106,6 +218,11 @@ function __wbg_get_imports() {
     };
 }
 
+function getArrayF32FromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return getFloat32ArrayMemory0().subarray(ptr / 4, ptr / 4 + len);
+}
+
 function getArrayU8FromWasm0(ptr, len) {
     ptr = ptr >>> 0;
     return getUint8ArrayMemory0().subarray(ptr / 1, ptr / 1 + len);
@@ -117,6 +234,19 @@ function getDataViewMemory0() {
         cachedDataViewMemory0 = new DataView(wasm.memory.buffer);
     }
     return cachedDataViewMemory0;
+}
+
+let cachedFloat32ArrayMemory0 = null;
+function getFloat32ArrayMemory0() {
+    if (cachedFloat32ArrayMemory0 === null || cachedFloat32ArrayMemory0.byteLength === 0) {
+        cachedFloat32ArrayMemory0 = new Float32Array(wasm.memory.buffer);
+    }
+    return cachedFloat32ArrayMemory0;
+}
+
+function getStringFromWasm0(ptr, len) {
+    ptr = ptr >>> 0;
+    return decodeText(ptr, len);
 }
 
 let cachedUint8ArrayMemory0 = null;
@@ -134,6 +264,20 @@ function passArray8ToWasm0(arg, malloc) {
     return ptr;
 }
 
+let cachedTextDecoder = new TextDecoder('utf-8', { ignoreBOM: true, fatal: true });
+cachedTextDecoder.decode();
+const MAX_SAFARI_DECODE_BYTES = 2146435072;
+let numBytesDecoded = 0;
+function decodeText(ptr, len) {
+    numBytesDecoded += len;
+    if (numBytesDecoded >= MAX_SAFARI_DECODE_BYTES) {
+        cachedTextDecoder = new TextDecoder('utf-8', { ignoreBOM: true, fatal: true });
+        cachedTextDecoder.decode();
+        numBytesDecoded = len;
+    }
+    return cachedTextDecoder.decode(getUint8ArrayMemory0().subarray(ptr, ptr + len));
+}
+
 let WASM_VECTOR_LEN = 0;
 
 let wasmModule, wasm;
@@ -141,6 +285,7 @@ function __wbg_finalize_init(instance, module) {
     wasm = instance.exports;
     wasmModule = module;
     cachedDataViewMemory0 = null;
+    cachedFloat32ArrayMemory0 = null;
     cachedUint8ArrayMemory0 = null;
     return wasm;
 }

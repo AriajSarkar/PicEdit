@@ -99,6 +99,59 @@ self.onmessage = async (e: MessageEvent) => {
 				break;
 			}
 
+			case 'compress-png': {
+				// Full native PNG pipeline: denoise → quantize → filter → deflate → PNG bytes
+				const { id, rgba, width, height, strength, maxColors } = msg;
+				const input = new Uint8Array(rgba);
+				const pngBytes: Uint8Array = wasmModule.compress_png(
+					input,
+					width,
+					height,
+					strength ?? 0.0,
+					maxColors ?? 0,
+				);
+				const buffer = pngBytes.buffer;
+				self.postMessage(
+					{ id, type: 'compress-png-result', png: buffer, width, height },
+					// @ts-expect-error transferable
+					[buffer],
+				);
+				break;
+			}
+
+			case 'analyze': {
+				// Analyze image: returns JSON with compression recommendations
+				const { id, rgba, width, height } = msg;
+				const input = new Uint8Array(rgba);
+				const json: string = wasmModule.analyze_image(input, width, height);
+				self.postMessage({ id, type: 'analyze-result', json });
+				break;
+			}
+
+			case 'ms-ssim': {
+				const { id, imgA, imgB, width, height } = msg;
+				const a = new Uint8Array(imgA);
+				const b = new Uint8Array(imgB);
+				const msssim: number = wasmModule.calculate_ms_ssim(a, b, width, height);
+				self.postMessage({ id, type: 'ms-ssim-result', msssim });
+				break;
+			}
+
+			case 'ssim-heatmap': {
+				const { id, imgA, imgB, width, height, blockSize } = msg;
+				const a = new Uint8Array(imgA);
+				const b = new Uint8Array(imgB);
+				const heatmap: Float32Array = wasmModule.calculate_ssim_heatmap(
+					a,
+					b,
+					width,
+					height,
+					blockSize ?? 8,
+				);
+				self.postMessage({ id, type: 'ssim-heatmap-result', heatmap });
+				break;
+			}
+
 			default:
 				self.postMessage({
 					id: msg.id,

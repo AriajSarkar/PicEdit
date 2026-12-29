@@ -144,51 +144,63 @@ async function processCompress(id: number, file: File, config: CompressorConfig)
 
 		let imageData = ctx.getImageData(0, 0, width, height);
 
-		// Step 4: WASM perceptual optimization (if enabled and WASM available)
+		// Step 4: WASM pipeline (if enabled and WASM available)
+		// For PNG: full native pipeline (denoise → quantize → filter → deflate → PNG bytes)
+		// For lossy formats: perceptual optimize then canvas encode
+		let wasmPngBytes: Uint8Array | null = null;
+
 		if (config.enableWasmOptimize && wasmModule) {
 			try {
-				postProgress('Optimizing', 50);
-				const input = new Uint8Array(imageData.data.buffer);
-				const optimized: Uint8Array = wasmModule.optimize_for_compression(
-					input,
-					width,
-					height,
-					config.optimizeStrength,
-				);
-
-				// Step 4b: Quantize colors for PNG if requested
-				let finalData = optimized;
-				if (config.format === 'png' && config.maxColors > 0) {
-					postProgress('Quantizing colors', 65);
-					finalData = wasmModule.quantize_colors(
-						finalData,
+				if (config.format === 'png') {
+					// ── Native Rust PNG path ──────────────────────────────────────
+					// Owns the entire bitstream: no canvas.convertToBlob involved
+					postProgress('Optimizing & encoding PNG', 50);
+					const input = new Uint8Array(imageData.data.buffer);
+					const result: Uint8Array = wasmModule.compress_png(
+						input,
 						width,
 						height,
-						config.maxColors,
+						config.optimizeStrength,
+						config.maxColors > 0 ? config.maxColors : 0,
 					);
+					if (result && result.byteLength > 0) {
+						wasmPngBytes = result;
+					}
+				} else {
+					// ── Lossy format path: preprocess then canvas encode ──────────
+					postProgress('Optimizing', 50);
+					const input = new Uint8Array(imageData.data.buffer);
+					const optimized: Uint8Array = wasmModule.optimize_for_compression(
+						input,
+						width,
+						height,
+						config.optimizeStrength,
+					);
+					const copy = new Uint8ClampedArray(optimized.length);
+					copy.set(optimized);
+					const newImageData = new ImageData(copy, width, height);
+					ctx.putImageData(newImageData, 0, 0);
+					imageData = newImageData;
 				}
-
-				// Put back to canvas
-				const copy = new Uint8ClampedArray(finalData.length);
-				copy.set(finalData);
-				const newImageData = new ImageData(copy, width, height);
-				ctx.putImageData(newImageData, 0, 0);
-				imageData = newImageData;
 			} catch (err) {
-				// WASM optimization failed — proceed with canvas-only path
 				console.warn('[compression-worker] WASM optimization failed:', err);
+				wasmPngBytes = null;
 			}
 		}
 
 		// Step 5: Encode to target format
 		postProgress('Encoding', 80);
-		const mimeType = getMimeType(config.format);
-		const quality = config.format === 'png' ? undefined : config.quality;
 
 		let blob: Blob;
-		if (config.targetSize > 0 && config.format !== 'png') {
-			blob = await binarySearchQuality(canvas, mimeType, config.targetSize);
+		if (wasmPngBytes && wasmPngBytes.byteLength > 0) {
+			// Use native Rust PNG bytes directly — no canvas involved.
+			// .slice() copies into a plain ArrayBuffer to satisfy Blob constructor types.
+			blob = new Blob([wasmPngBytes.slice(0)], { type: 'image/png' });
+		} else if (config.format !== 'png' && config.targetSize > 0) {
+			blob = await binarySearchQuality(canvas, getMimeType(config.format), config.targetSize);
 		} else {
+			const mimeType = getMimeType(config.format);
+			const quality = config.format === 'png' ? undefined : config.quality;
 			blob = await canvas.convertToBlob({ type: mimeType, quality });
 		}
 
