@@ -208,15 +208,15 @@ export const ResizeRow = memo(function ResizeRow({
 				{onOpenVisual && item.originalWidth > 0 && (
 					<button
 						type="button"
-						aria-label={`Visual resize ${item.file.name}`}
+						aria-label={`Visual crop ${item.file.name}`}
 						onClick={(e) => {
 							e.stopPropagation();
 							onOpenVisual(item.id);
 						}}
 						className={`${ICON_BTN_BASE} text-secondary hover:text-accent-text hover:bg-accent/10`}
-						title="Open in Visual Resizer"
+						title="Edit crop frame in Visual Resizer"
 					>
-						<RowIcon d="M3.75 3.75v4.5m0-4.5h4.5m-4.5 0L9 9M3.75 20.25v-4.5m0 4.5h4.5m-4.5 0L9 15M20.25 3.75h-4.5m4.5 0v4.5m0-4.5L15 9m5.25 11.25h-4.5m4.5 0v-4.5m0 4.5L15 15" />
+						<RowIcon d="M6.5 2.5v13A2 2 0 008.5 17.5h13M2.5 6.5h13A2 2 0 0117.5 8.5v13" />
 					</button>
 				)}
 
@@ -229,9 +229,9 @@ export const ResizeRow = memo(function ResizeRow({
 							onResize(item.id);
 						}}
 						className={`${ICON_BTN_BASE} hover:bg-accent/10 text-accent-text`}
-						title="Resize"
+						title="Run resize"
 					>
-						<RowIcon d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
+						<RowIcon d="M5.25 5.653c0-.856.917-1.398 1.667-.986l11.54 6.348a1.125 1.125 0 010 1.971l-11.54 6.347a1.125 1.125 0 01-1.667-.985V5.653z" />
 					</button>
 				)}
 

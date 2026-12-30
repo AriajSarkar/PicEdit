@@ -42,6 +42,7 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 	safeZone,
 	onResize,
 	onFocalChange,
+	onToggleAspectLock,
 	disabled,
 	items,
 	selectedIndex,
@@ -385,6 +386,8 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 			itemCount={items.length}
 			selectedIndex={selectedIndex}
 			onClose={onClose}
+			onToggleAspectLock={onToggleAspectLock}
+			aspectLockForced={lockCropOutputSize}
 			liveRefs={toolbarLiveRefs}
 		/>
 	);

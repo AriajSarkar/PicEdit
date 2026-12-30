@@ -185,6 +185,16 @@ export function ResizerWorkspace() {
 		[clampedIdx, setFocalPoint],
 	);
 
+	const handleToggleVisualAspectLock = useCallback(() => {
+		const item = itemsRef.current[clampedIdx];
+		if (!item) return;
+		const resolved = resolveItemResizerConfig(
+			configRef.current,
+			itemOverridesRef.current.get(item.id),
+		);
+		setItemOverride(item.id, { lockAspectRatio: !resolved.lockAspectRatio });
+	}, [clampedIdx, setItemOverride]);
+
 	const handleSelectItem = useCallback(
 		(id: string) => {
 			const isDeselect = selectedItemIdRef.current === id;
@@ -334,6 +344,7 @@ export function ResizerWorkspace() {
 							config={visualItemConfig}
 							onResize={handleVisualResize}
 							onFocalChange={handleFocalChange}
+							onToggleAspectLock={handleToggleVisualAspectLock}
 							disabled={isProcessing}
 							perImageDims={perImageDims}
 							viewStateCache={viewStateCache}

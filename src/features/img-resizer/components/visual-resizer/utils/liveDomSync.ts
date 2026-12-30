@@ -154,7 +154,7 @@ export function computeVisualFrame(p: VisualFrameParams): VisualFrame {
 	const pctW = p.originalWidth > 0 ? ((p.targetW / p.originalWidth) * 100).toFixed(0) : '—';
 	const pctH = p.originalHeight > 0 ? ((p.targetH / p.originalHeight) * 100).toFixed(0) : '—';
 	const isUpscale = p.cropModeActive
-		? p.lockCropOutputSize && (p.targetW > p.crop.w || p.targetH > p.crop.h)
+		? p.targetW > p.crop.w || p.targetH > p.crop.h
 		: p.targetW > p.originalWidth || p.targetH > p.originalHeight;
 
 	const widthLabel =

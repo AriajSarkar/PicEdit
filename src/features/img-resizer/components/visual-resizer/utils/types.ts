@@ -49,6 +49,7 @@ export interface VisualResizerProps {
 	config: ResizerConfig;
 	onResize: (w: number, h: number, crop?: CropRect, focalPoint?: FocalPoint) => void;
 	onFocalChange?: (focal: FocalPoint | null) => void;
+	onToggleAspectLock?: () => void;
 	disabled?: boolean;
 	perImageDims?: PerImageDims;
 	viewStateCache?: ViewStateCache;
@@ -70,6 +71,7 @@ export interface InnerProps {
 	safeZone: SafeZoneType;
 	onResize: (w: number, h: number, crop?: CropRect, focalPoint?: FocalPoint) => void;
 	onFocalChange?: ((focal: FocalPoint | null) => void) | undefined;
+	onToggleAspectLock?: (() => void) | undefined;
 	disabled: boolean;
 	items: ResizeItem[];
 	selectedIndex: number;
@@ -97,6 +99,8 @@ export interface ToolbarProps {
 	itemCount: number;
 	selectedIndex: number;
 	onClose?: (() => void) | undefined;
+	onToggleAspectLock?: (() => void) | undefined;
+	aspectLockForced?: boolean | undefined;
 	liveRefs?: ToolbarLiveRefs | undefined;
 }
 

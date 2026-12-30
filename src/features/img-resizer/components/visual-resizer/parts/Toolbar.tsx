@@ -15,6 +15,8 @@ export const Toolbar = memo(function Toolbar({
 	itemCount,
 	selectedIndex,
 	onClose,
+	onToggleAspectLock,
+	aspectLockForced = false,
 	liveRefs,
 }: ToolbarProps) {
 	const modeTitle = cropRect ? 'Crop Frame' : 'Visual Resize';
@@ -99,24 +101,40 @@ export const Toolbar = memo(function Toolbar({
 					{pctW}%
 				</div>
 
-				<div
-					className={`hidden h-6 w-6 shrink-0 items-center justify-center rounded sm:flex ${
-						config.lockAspectRatio
-							? 'text-accent-text bg-accent-soft'
-							: 'text-muted bg-background/40'
+				<button
+					type="button"
+					onClick={onToggleAspectLock}
+					disabled={!onToggleAspectLock || aspectLockForced}
+					aria-pressed={aspectLockForced || config.lockAspectRatio}
+					className={`flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg border transition-colors disabled:cursor-not-allowed disabled:opacity-60 sm:h-7 sm:min-h-0 sm:w-7 sm:min-w-0 sm:rounded ${
+						aspectLockForced || config.lockAspectRatio
+							? 'text-accent-text border-accent/30 bg-accent-soft hover:bg-accent/20'
+							: 'text-secondary border-border bg-background/60 hover:text-foreground hover:border-border-light'
 					}`}
-					title={config.lockAspectRatio ? 'Aspect ratio locked' : 'Free resize'}
-					aria-label={config.lockAspectRatio ? 'Aspect ratio locked' : 'Free resize'}
+					title={
+						aspectLockForced
+							? 'Locked by Preset/Cover fit (switch Fit to Contain for free crop)'
+							: config.lockAspectRatio
+								? 'Aspect ratio locked — click for free crop'
+								: 'Free crop — click to lock aspect ratio'
+					}
+					aria-label={
+						aspectLockForced
+							? 'Aspect ratio locked by preset or cover fit'
+							: config.lockAspectRatio
+								? 'Unlock aspect ratio'
+								: 'Lock aspect ratio'
+					}
 				>
 					<svg
-						className="h-3 w-3"
+						className="h-3.5 w-3.5 sm:h-3 sm:w-3"
 						fill="none"
 						viewBox="0 0 24 24"
 						stroke="currentColor"
 						strokeWidth={2.5}
 						aria-hidden="true"
 					>
-						{config.lockAspectRatio ? (
+						{aspectLockForced || config.lockAspectRatio ? (
 							<path
 								strokeLinecap="round"
 								strokeLinejoin="round"
@@ -130,7 +148,7 @@ export const Toolbar = memo(function Toolbar({
 							/>
 						)}
 					</svg>
-				</div>
+				</button>
 
 				{onClose && (
 					<>

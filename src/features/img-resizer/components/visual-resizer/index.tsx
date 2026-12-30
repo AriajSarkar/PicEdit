@@ -15,6 +15,7 @@ export const VisualResizer = memo(function VisualResizer({
 	config,
 	onResize,
 	onFocalChange,
+	onToggleAspectLock,
 	disabled = false,
 	perImageDims,
 	viewStateCache,
@@ -47,6 +48,7 @@ export const VisualResizer = memo(function VisualResizer({
 			safeZone={safeZone}
 			onResize={onResize}
 			onFocalChange={onFocalChange}
+			onToggleAspectLock={onToggleAspectLock}
 			disabled={disabled}
 			items={items}
 			selectedIndex={selectedIndex}
