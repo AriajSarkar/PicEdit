@@ -67,16 +67,23 @@ export const ModeBar = memo(function ModeBar({
 						const meta = MODE_INFO[id];
 						const active = mode === id;
 						const cached = meta.isAi && cachedModes[id];
+						const requiresWebGpu =
+							Boolean(meta.webGpuRecommended) &&
+							(device === 'cpu' || webGpuStatus === 'unavailable');
 						const licensePart = meta.license ? ` · ${meta.license}` : '';
 						return (
 							<button
 								type="button"
 								key={id}
-								disabled={disabled}
+								disabled={disabled || requiresWebGpu}
 								onClick={() => onModeChange(id)}
 								aria-pressed={active}
-								title={`${meta.name} · ${meta.size}${licensePart}${cached ? ' (cached)' : ''} — ${meta.description}`}
-								className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors disabled:opacity-50 sm:min-h-8 sm:px-3 ${
+								title={
+									requiresWebGpu
+										? `${meta.name} requires WebGPU — open in Chrome or Edge with WebGPU enabled`
+										: `${meta.name} · ${meta.size}${licensePart}${cached ? ' (cached)' : ''} — ${meta.description}`
+								}
+								className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-8 sm:px-3 ${
 									active
 										? 'from-accent to-accent-hover bg-linear-to-r text-white'
 										: 'text-muted hover:text-foreground'
@@ -87,10 +94,10 @@ export const ModeBar = memo(function ModeBar({
 									<span
 										className={`font-mono text-[10px] font-medium ${active ? 'text-white/85' : 'text-secondary'}`}
 									>
-										{meta.size}
+										{requiresWebGpu ? 'WebGPU' : meta.size}
 									</span>
 								)}
-								{cached && <span aria-label="Cached">✓</span>}
+								{cached && !requiresWebGpu && <span aria-label="Cached">✓</span>}
 							</button>
 						);
 					})}

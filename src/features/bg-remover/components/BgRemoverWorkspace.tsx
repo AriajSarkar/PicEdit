@@ -485,7 +485,7 @@ export function BgRemoverWorkspace() {
 							cachedModes={cachedModes}
 							webGpuStatus={webGpuStatus}
 							executionProvider={lastExecutionProvider}
-							autoDecision={model === 'auto' ? lastAutoDecision : null}
+							autoDecision={lastAutoDecision}
 							disabled={isProcessing}
 						/>
 						<div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">

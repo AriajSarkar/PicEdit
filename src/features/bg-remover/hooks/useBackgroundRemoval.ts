@@ -409,6 +409,19 @@ export function useBackgroundRemoval() {
 					autoDecision = formatAutoDecision(effectiveMode);
 					setLastAutoDecision(autoDecision);
 					setLastResolvedMode(effectiveMode);
+				} else if (mode === 'birefnet_lite') {
+					const webGpuAvailable =
+						device === 'gpu' ? await resolveWebGpuAvailable() : false;
+					if (!webGpuAvailable) {
+						effectiveMode = cachedModesRef.current.modnet ? 'modnet' : 'u2netp';
+						autoDecision = `Ultra requires WebGPU — switched to ${formatAutoDecision(effectiveMode).replace(/^Auto → /, '')}`;
+						setLastAutoDecision(autoDecision);
+						setLastResolvedMode(effectiveMode);
+					} else {
+						effectiveMode = mode;
+						setLastAutoDecision(null);
+						setLastResolvedMode(mode);
+					}
 				} else {
 					effectiveMode = mode;
 					setLastAutoDecision(null);

@@ -106,15 +106,22 @@ export const ModePicker = memo(function ModePicker({
 					const meta = MODE_INFO[id];
 					const active = mode === id;
 					const cached = cachedModes[id];
+					const requiresWebGpu =
+						Boolean(meta.webGpuRecommended) &&
+						(device === 'cpu' || webGpuStatus === 'unavailable');
 					return (
 						<button
 							type="button"
 							key={id}
-							disabled={disabled}
+							disabled={disabled || requiresWebGpu}
 							onClick={() => onModeChange(id)}
 							aria-pressed={active}
-							title={meta.description}
-							className={`flex min-h-14 flex-col items-start justify-between rounded-xl border px-3 py-2 text-left transition-colors disabled:opacity-50 ${
+							title={
+								requiresWebGpu
+									? `${meta.name} requires WebGPU — open in Chrome or Edge with WebGPU enabled`
+									: meta.description
+							}
+							className={`flex min-h-14 flex-col items-start justify-between rounded-xl border px-3 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
 								active
 									? 'bg-accent/15 border-accent/40 text-foreground'
 									: 'bg-elevated border-border text-secondary hover:border-border-light hover:text-foreground'
@@ -126,7 +133,7 @@ export const ModePicker = memo(function ModePicker({
 								>
 									{meta.name}
 								</span>
-								{meta.isAi && cached && (
+								{meta.isAi && cached && !requiresWebGpu && (
 									<span
 										className="text-success text-[10px] font-medium"
 										aria-label="Cached locally"
@@ -139,7 +146,9 @@ export const ModePicker = memo(function ModePicker({
 								{id === 'auto'
 									? '0 MB → AI'
 									: meta.isAi
-										? `${meta.size}${meta.license ? ` · ${meta.license}` : ''}`
+										? requiresWebGpu
+											? 'WebGPU only'
+											: `${meta.size}${meta.license ? ` · ${meta.license}` : ''}`
 										: `${meta.size} · Local`}
 							</span>
 						</button>
