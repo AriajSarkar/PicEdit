@@ -21,6 +21,7 @@ export interface VisualLiveContext {
 	originalHeight: number;
 	zoom: number;
 	cropModeActive: boolean;
+	lockCropOutputSize: boolean;
 	focalPoint: FocalPoint | null;
 }
 
@@ -93,6 +94,7 @@ export function useVisualLiveRefs(ctx: VisualLiveContext): UseVisualLiveRefsRetu
 			panX: snap.panX,
 			panY: snap.panY,
 			cropModeActive: live.cropModeActive,
+			lockCropOutputSize: live.lockCropOutputSize,
 			targetW: snap.targetW,
 			targetH: snap.targetH,
 			crop: snap.crop,

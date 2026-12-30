@@ -70,8 +70,9 @@ export function moveCropRect(
 }
 
 /**
- * Resize a source-pixel crop rectangle by handle drag while preserving `aspect`
- * (`targetW / targetH`) and staying strictly inside `(origW, origH)`.
+ * Resize a source-pixel crop rectangle by handle drag while staying strictly
+ * inside `(origW, origH)`. Locks `aspect` when `lockAspect` is true; otherwise
+ * resizes the dragged edge(s) independently with opposite-edge anchoring.
  */
 export function resizeCropRect(
 	start: CropRect,
@@ -82,13 +83,39 @@ export function resizeCropRect(
 	origW: number,
 	origH: number,
 	aspect: number,
+	lockAspect = true,
 ): CropRect {
-	if (scale <= 0 || aspect <= 0) return start;
+	if (scale <= 0 || (lockAspect && aspect <= 0)) return start;
 	const minH = Math.min(origH, Math.max(16, Math.round(origH * 0.08)));
-	const minW = Math.min(origW, Math.max(16, Math.round(minH * aspect)));
-
 	const dx = dxCanvas / scale;
 	const dy = dyCanvas / scale;
+
+	if (!lockAspect) {
+		const minW = Math.min(origW, Math.max(16, Math.round(origW * 0.08)));
+		let x = start.x;
+		let y = start.y;
+		let w = start.w;
+		let h = start.h;
+
+		if (handle.includes('w')) {
+			const maxW = start.x + start.w;
+			w = clamp(start.w - dx, Math.min(minW, maxW), maxW);
+			x = start.x + start.w - w;
+		} else if (handle.includes('e')) {
+			w = clamp(start.w + dx, Math.min(minW, origW - start.x), origW - start.x);
+		}
+		if (handle.includes('n')) {
+			const maxH = start.y + start.h;
+			h = clamp(start.h - dy, Math.min(minH, maxH), maxH);
+			y = start.y + start.h - h;
+		} else if (handle.includes('s')) {
+			h = clamp(start.h + dy, Math.min(minH, origH - start.y), origH - start.y);
+		}
+
+		return clampCropRect({ x, y, w, h }, origW, origH);
+	}
+
+	const minW = Math.min(origW, Math.max(16, Math.round(minH * aspect)));
 	const cx = start.x + start.w / 2;
 	const cy = start.y + start.h / 2;
 

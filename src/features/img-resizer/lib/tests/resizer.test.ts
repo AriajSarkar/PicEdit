@@ -15,6 +15,7 @@ import {
 } from '../resizeUtils';
 import {
 	resizeBoxRect,
+	resizeCropRect,
 	resizePreviewScale,
 	MIN_VISUAL_BOX,
 } from '../../components/visual-resizer/utils/geometry';
@@ -247,5 +248,31 @@ describe('resizePreviewScale (bounded non-crop preview)', () => {
 		const base = resizePreviewScale(800, 600, 1080, 1440, 1080, 1440, 1, true);
 		const upscaled = resizePreviewScale(800, 600, 1080, 1440, 2160, 2880, 1, true);
 		expect(upscaled).toBe(base);
+	});
+});
+
+describe('resizeCropRect (free vs aspect-locked crop frame)', () => {
+	const full = { x: 0, y: 0, w: 1080, h: 1440 };
+
+	it('resizes dragged edge independently when unlocked while anchoring opposite edge', () => {
+		const narrower = resizeCropRect(full, 'e', -200, 0, 1, 1080, 1440, 0.75, false);
+		expect(narrower).toEqual({ x: 0, y: 0, w: 880, h: 1440 });
+		const fromTopLeft = resizeCropRect(
+			{ x: 100, y: 200, w: 600, h: 800 },
+			'nw',
+			100,
+			150,
+			1,
+			1080,
+			1440,
+			0.75,
+			false,
+		);
+		expect(fromTopLeft).toEqual({ x: 200, y: 350, w: 500, h: 650 });
+	});
+
+	it('clamps free crop strictly inside source image bounds', () => {
+		const clamped = resizeCropRect(full, 'se', 500, 500, 1, 1080, 1440, 0.75, false);
+		expect(clamped).toEqual(full);
 	});
 });

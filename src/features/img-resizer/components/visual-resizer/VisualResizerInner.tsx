@@ -3,7 +3,7 @@
 import { memo, useRef, useState, useEffect, useMemo, useCallback } from 'react';
 import { motion } from 'motion/react';
 import type { FocalPoint } from '@/features/img-resizer/types';
-import { computeCropRectFromFocus, isCropFrameMode } from '@/features/img-resizer/lib/dimensions';
+import { computeCropRectFromFocus } from '@/features/img-resizer/lib/dimensions';
 import { clamp, resizePreviewScale } from './utils/geometry';
 import { computeVisualFrame } from './utils/liveDomSync';
 import { Toolbar } from './parts/Toolbar';
@@ -59,7 +59,11 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 	const [pinMode, setPinMode] = useState(false);
 	const [focalPoint, setFocalPoint] = useState<FocalPoint | null>(initialFocal ?? null);
 
-	const cropModeActive = isCropFrameMode(config);
+	// Always keep the uploaded image fixed and move the square frame over it
+	// (except Carousel panorama slicer). Preset/cover keeps fixed output W×H;
+	// free Size/% exports the exact cropped W×H selected by the frame.
+	const cropModeActive = config.method !== 'carousel';
+	const lockCropOutputSize = config.fit === 'cover' || config.method === 'preset';
 
 	const {
 		zoom,
@@ -124,6 +128,7 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 		originalHeight,
 		zoom,
 		cropModeActive,
+		lockCropOutputSize,
 		focalPoint,
 	});
 
@@ -131,7 +136,6 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 		isDragging,
 		interactionMode,
 		activeHandle,
-		hoveredHandle,
 		liveW,
 		liveH,
 		liveCrop,
@@ -139,11 +143,11 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 		framePointerDown,
 		canvasPointerDown,
 		handleKeyDown: interactionKeyDown,
-		setHoveredHandle,
 		setCropDirectly,
 	} = useResizeInteraction({
 		config,
 		cropModeActive,
+		lockCropOutputSize,
 		effectiveW,
 		effectiveH,
 		originalWidth,
@@ -198,6 +202,7 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 				panX,
 				panY,
 				cropModeActive,
+				lockCropOutputSize,
 				targetW: liveW,
 				targetH: liveH,
 				crop: liveCrop,
@@ -214,6 +219,7 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 			panX,
 			panY,
 			cropModeActive,
+			lockCropOutputSize,
 			liveW,
 			liveH,
 			liveCrop,
@@ -474,10 +480,8 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 						br={br}
 						disabled={disabled}
 						isDragging={isDragging}
-						hoveredHandle={hoveredHandle}
 						activeHandle={activeHandle}
 						onPointerDown={handlePointerDown}
-						onHoverHandle={setHoveredHandle}
 						onHandleRef={handleHandleRef}
 					/>
 				)}

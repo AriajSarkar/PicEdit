@@ -35,6 +35,7 @@ export interface LiveInteractionSnapshot {
 export interface UseResizeInteractionOptions {
 	config: ResizerConfig;
 	cropModeActive: boolean;
+	lockCropOutputSize: boolean;
 	effectiveW: number;
 	effectiveH: number;
 	originalWidth: number;
@@ -55,7 +56,6 @@ export interface UseResizeInteractionReturn {
 	isDragging: boolean;
 	interactionMode: InteractionMode;
 	activeHandle: HandleId | null;
-	hoveredHandle: HandleId | null;
 	liveW: number;
 	liveH: number;
 	liveCrop: CropRect;
@@ -63,7 +63,6 @@ export interface UseResizeInteractionReturn {
 	framePointerDown: (e: ReactPointerEvent) => void;
 	canvasPointerDown: (e: ReactPointerEvent) => void;
 	handleKeyDown: (e: React.KeyboardEvent) => void;
-	setHoveredHandle: React.Dispatch<React.SetStateAction<HandleId | null>>;
 	setCropDirectly: (crop: CropRect) => void;
 }
 
@@ -75,6 +74,7 @@ export interface UseResizeInteractionReturn {
 export function useResizeInteraction({
 	config,
 	cropModeActive,
+	lockCropOutputSize,
 	effectiveW,
 	effectiveH,
 	originalWidth,
@@ -98,13 +98,13 @@ export function useResizeInteraction({
 	const [isDragging, setIsDragging] = useState(false);
 	const [interactionMode, setInteractionMode] = useState<InteractionMode>('idle');
 	const [activeHandle, setActiveHandle] = useState<HandleId | null>(null);
-	const [hoveredHandle, setHoveredHandle] = useState<HandleId | null>(null);
 	const [liveCrop, setLiveCrop] = useState<CropRect>(() =>
 		clampCropRect(defaultCrop, originalWidth, originalHeight),
 	);
 
 	const configRef = useRef(config);
 	const cropModeRef = useRef(cropModeActive);
+	const lockCropOutputRef = useRef(lockCropOutputSize);
 	const onResizeRef = useRef(onResize);
 	const onLiveFrameRef = useRef(onLiveFrame);
 	const liveRef = useRef({ w: effectiveW, h: effectiveH });
@@ -116,6 +116,7 @@ export function useResizeInteraction({
 	useEffect(() => {
 		configRef.current = config;
 		cropModeRef.current = cropModeActive;
+		lockCropOutputRef.current = lockCropOutputSize;
 		onResizeRef.current = onResize;
 		onLiveFrameRef.current = onLiveFrame;
 		scaleRef.current = scale;
@@ -128,6 +129,7 @@ export function useResizeInteraction({
 	}, [
 		config,
 		cropModeActive,
+		lockCropOutputSize,
 		onResize,
 		onLiveFrame,
 		effectiveW,
@@ -251,8 +253,11 @@ export function useResizeInteraction({
 		const s = d.startScale;
 
 		if (d.mode === 'resize' && cropModeRef.current && d.handle) {
-			const aspect = d.startW / Math.max(1, d.startH);
-			cropRef.current = resizeCropRect(
+			const lockAspect = lockCropOutputRef.current || configRef.current.lockAspectRatio;
+			const aspect = lockCropOutputRef.current
+				? d.startW / Math.max(1, d.startH)
+				: d.startCrop.w / Math.max(1, d.startCrop.h);
+			const nextCrop = resizeCropRect(
 				d.startCrop,
 				d.handle,
 				dx,
@@ -261,7 +266,12 @@ export function useResizeInteraction({
 				origRef.current.w,
 				origRef.current.h,
 				aspect,
+				lockAspect,
 			);
+			cropRef.current = nextCrop;
+			if (!lockCropOutputRef.current) {
+				liveRef.current = { w: nextCrop.w, h: nextCrop.h };
+			}
 			emitLiveFrame(d);
 			return;
 		}
@@ -431,7 +441,6 @@ export function useResizeInteraction({
 		isDragging,
 		interactionMode,
 		activeHandle,
-		hoveredHandle,
 		liveW: effectiveW,
 		liveH: effectiveH,
 		liveCrop,
@@ -439,7 +448,6 @@ export function useResizeInteraction({
 		framePointerDown,
 		canvasPointerDown,
 		handleKeyDown,
-		setHoveredHandle,
 		setCropDirectly,
 	};
 }

@@ -91,6 +91,7 @@ export interface VisualFrameParams {
 	panX: number;
 	panY: number;
 	cropModeActive: boolean;
+	lockCropOutputSize: boolean;
 	targetW: number;
 	targetH: number;
 	crop: CropRect;
@@ -153,11 +154,17 @@ export function computeVisualFrame(p: VisualFrameParams): VisualFrame {
 	const pctW = p.originalWidth > 0 ? ((p.targetW / p.originalWidth) * 100).toFixed(0) : '—';
 	const pctH = p.originalHeight > 0 ? ((p.targetH / p.originalHeight) * 100).toFixed(0) : '—';
 	const isUpscale = p.cropModeActive
-		? p.targetW > p.crop.w || p.targetH > p.crop.h
+		? p.lockCropOutputSize && (p.targetW > p.crop.w || p.targetH > p.crop.h)
 		: p.targetW > p.originalWidth || p.targetH > p.originalHeight;
 
-	const widthLabel = p.cropModeActive ? `${p.crop.w}px src` : `${p.targetW}px`;
-	const heightLabel = p.cropModeActive ? `${p.crop.h}px src` : `${p.targetH}px`;
+	const widthLabel =
+		p.cropModeActive && p.lockCropOutputSize
+			? `${p.crop.w}px src`
+			: `${p.cropModeActive ? p.crop.w : p.targetW}px`;
+	const heightLabel =
+		p.cropModeActive && p.lockCropOutputSize
+			? `${p.crop.h}px src`
+			: `${p.cropModeActive ? p.crop.h : p.targetH}px`;
 	const edgeLabels = computeEdgeLabels(br, p.cw, p.ch, widthLabel, heightLabel);
 
 	return {

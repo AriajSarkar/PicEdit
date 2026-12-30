@@ -1,6 +1,6 @@
 'use client';
 
-import { memo } from 'react';
+import { memo, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import {
 	CORNERS,
@@ -21,10 +21,8 @@ interface OverlayHandlesProps {
 	br: Rect;
 	disabled: boolean;
 	isDragging: boolean;
-	hoveredHandle: HandleId | null;
 	activeHandle: HandleId | null;
 	onPointerDown: (handle: HandleId, e: ReactPointerEvent) => void;
-	onHoverHandle: (handle: HandleId | null) => void;
 	onHandleRef: (slot: HandleSlot, id: HandleId, el: HTMLDivElement | null) => void;
 }
 
@@ -32,12 +30,11 @@ export const OverlayHandles = memo(function OverlayHandles({
 	br,
 	disabled,
 	isDragging,
-	hoveredHandle,
 	activeHandle,
 	onPointerDown,
-	onHoverHandle,
 	onHandleRef,
 }: OverlayHandlesProps) {
+	const [hoveredHandle, setHoveredHandle] = useState<HandleId | null>(null);
 	if (disabled) return null;
 
 	return (
@@ -86,8 +83,8 @@ export const OverlayHandles = memo(function OverlayHandles({
 							cursor: CURSOR[id],
 						}}
 						onPointerDown={(e) => onPointerDown(id, e)}
-						onPointerEnter={() => !isDragging && onHoverHandle(id)}
-						onPointerLeave={() => !isDragging && onHoverHandle(null)}
+						onPointerEnter={() => !isDragging && setHoveredHandle(id)}
+						onPointerLeave={() => !isDragging && setHoveredHandle(null)}
 					>
 						<div
 							className="absolute transition-all duration-75"
@@ -176,8 +173,8 @@ export const OverlayHandles = memo(function OverlayHandles({
 								pointerEvents: 'auto',
 							}}
 							onPointerDown={(e) => onPointerDown(id, e)}
-							onPointerEnter={() => !isDragging && onHoverHandle(id)}
-							onPointerLeave={() => !isDragging && onHoverHandle(null)}
+							onPointerEnter={() => !isDragging && setHoveredHandle(id)}
+							onPointerLeave={() => !isDragging && setHoveredHandle(null)}
 						/>
 					</div>
 				);

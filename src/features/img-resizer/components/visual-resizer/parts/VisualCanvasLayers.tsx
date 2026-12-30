@@ -63,8 +63,8 @@ export const VisualCanvasLayers = memo(function VisualCanvasLayers({
 						top: ir.y,
 						width: ir.w,
 						height: ir.h,
-						opacity: 0.25,
-						filter: 'grayscale(0.35)',
+						opacity: 0.32,
+						filter: 'grayscale(0.25)',
 					}}
 					draggable={false}
 				/>
