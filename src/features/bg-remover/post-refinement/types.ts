@@ -82,9 +82,9 @@ export interface SoftAlphaBgParams {
 export const DEFAULT_POST_PROCESSING_CONFIG: PostProcessingConfig = {
 	enabled: true,
 	guideRadius: 8,
-	guideEps: 0.01,
+	guideEps: 0.0005,
 	edgeThreshold: 12,
-	featherRadius: 1,
+	featherRadius: 0,
 };
 
 export const DEFAULT_POST_PROCESS_V2_CONFIG: PostProcessV2Config = {

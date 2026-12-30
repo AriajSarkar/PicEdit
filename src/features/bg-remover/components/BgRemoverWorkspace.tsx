@@ -132,6 +132,7 @@ export function BgRemoverWorkspace() {
 		lastAutoDecision,
 		lastResolvedMode,
 		lastExecutionProvider,
+		lastError,
 		clearAutoDecision,
 		progressStore,
 		isProcessing,
@@ -469,7 +470,13 @@ export function BgRemoverWorkspace() {
 					</div>
 				) : (
 					<div className="space-y-4">
-						<FeedbackBanner feedback={shareFeedback} onDismiss={clearShareFeedback} />
+						<FeedbackBanner
+							feedback={
+								shareFeedback ??
+								(lastError ? { type: 'error', text: lastError } : null)
+							}
+							onDismiss={shareFeedback ? clearShareFeedback : clearAutoDecision}
+						/>
 						<ModeBar
 							mode={model}
 							onModeChange={setModel}

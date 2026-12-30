@@ -3,11 +3,11 @@
 /// Solves the coupled `(F, B)` smoothness cost over a coarse-to-fine pyramid so
 /// each pixel solves a closed-form 2x2 linear system derived from `I = alpha * F + (1 - alpha) * B`.
 /// Eliminates white and colored backdrop halos along semi-transparent hair, fur, and glass.
-const OMEGA: f32 = 0.1;
-const EPS_R: f32 = 5e-3;
+const OMEGA: f32 = 1.0;
+const EPS_R: f32 = 1e-4;
 const COARSE_THRESHOLD: usize = 32;
 const COARSE_ITERS: usize = 10;
-const FINE_ITERS: usize = 4;
+const FINE_ITERS: usize = 6;
 const DIAG_WEIGHT: f32 = 0.707_106_77; // 1 / sqrt(2)
 
 struct Level {

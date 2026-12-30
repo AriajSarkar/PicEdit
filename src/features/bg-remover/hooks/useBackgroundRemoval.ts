@@ -164,6 +164,7 @@ export function useBackgroundRemoval() {
 	const [lastResolvedMode, setLastResolvedMode] = useState<ResolvedRemovalMode | null>(null);
 	const [lastExecutionProvider, setLastExecutionProvider] =
 		useState<ModelExecutionProvider | null>(null);
+	const [lastError, setLastError] = useState<string | null>(null);
 
 	const cachedModesRef = useRef<Record<RemovalMode, boolean>>(INITIAL_CACHE_MAP);
 	const webGpuStatusRef = useRef<WebGpuStatus>('checking');
@@ -359,6 +360,7 @@ export function useBackgroundRemoval() {
 			const softAlphaCfg = options?.softAlpha ?? DEFAULT_SOFT_ALPHA_CONFIG;
 			const refinementCfg = options?.refinement ?? DEFAULT_REFINEMENT_CONFIG;
 			const lockMask = options?.lockMask ?? null;
+			setLastError(null);
 			setIsProcessing(true);
 
 			try {
@@ -580,6 +582,8 @@ export function useBackgroundRemoval() {
 					return null;
 				}
 				const msg = error instanceof Error ? error.message : 'Processing failed';
+				console.error('[bg-remover] processing failed:', error);
+				setLastError(msg);
 				updateProgress({ stage: 'error', progress: 0, message: msg });
 				return null;
 			} finally {
@@ -704,6 +708,7 @@ export function useBackgroundRemoval() {
 		setLastAutoDecision(null);
 		setLastResolvedMode(null);
 		setLastExecutionProvider(null);
+		setLastError(null);
 	}, []);
 
 	return {
@@ -720,6 +725,7 @@ export function useBackgroundRemoval() {
 		lastAutoDecision,
 		lastResolvedMode,
 		lastExecutionProvider,
+		lastError,
 		clearAutoDecision,
 		progressStore,
 		isProcessing,

@@ -54,6 +54,7 @@ export function useCompareStage({ initialWidth, initialHeight, viewMode }: UseCo
 	const stageSizeRef = useRef<Size>(stageSize);
 	const viewModeRef = useRef<CompareViewMode>(viewMode);
 	const hasInitFitRef = useRef(false);
+	const isFitRef = useRef(true);
 	const spaceHeldRef = useRef(false);
 	const rafRef = useRef(0);
 	const zoomTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -131,8 +132,9 @@ export function useCompareStage({ initialWidth, initialHeight, viewMode }: UseCo
 			stageSizeRef.current = nextStage;
 			setStageSize(nextStage);
 			if (nextStage.w <= 0 || nextStage.h <= 0 || natSizeRef.current.w <= 0) return;
-			if (!hasInitFitRef.current) {
+			if (!hasInitFitRef.current || isFitRef.current) {
 				hasInitFitRef.current = true;
+				isFitRef.current = true;
 				transformRef.current = computeFitTransform(nextStage, natSizeRef.current);
 				setCommittedZoom(transformRef.current.scale);
 			} else {
@@ -146,6 +148,7 @@ export function useCompareStage({ initialWidth, initialHeight, viewMode }: UseCo
 			const rect = el.getBoundingClientRect();
 			if (rect.width <= 0 || rect.height <= 0 || natSizeRef.current.w <= 0) return;
 			e.preventDefault();
+			isFitRef.current = false;
 			const anchor = { x: e.clientX - rect.left, y: e.clientY - rect.top };
 			const t = transformRef.current;
 			applyTransform(
@@ -217,6 +220,7 @@ export function useCompareStage({ initialWidth, initialHeight, viewMode }: UseCo
 
 	const zoomAtCenter = useCallback(
 		(targetScale: number) => {
+			isFitRef.current = false;
 			const st = stageSizeRef.current;
 			const anchor = { x: st.w / 2, y: st.h / 2 };
 			applyTransform(
@@ -226,10 +230,10 @@ export function useCompareStage({ initialWidth, initialHeight, viewMode }: UseCo
 		},
 		[applyTransform],
 	);
-	const handleResetFit = useCallback(
-		() => applyTransform(computeFitTransform(stageSizeRef.current, natSizeRef.current), true),
-		[applyTransform],
-	);
+	const handleResetFit = useCallback(() => {
+		isFitRef.current = true;
+		applyTransform(computeFitTransform(stageSizeRef.current, natSizeRef.current), true);
+	}, [applyTransform]);
 	const handleStepZoom = useCallback(
 		(dir: 1 | -1) =>
 			zoomAtCenter(
@@ -253,6 +257,7 @@ export function useCompareStage({ initialWidth, initialHeight, viewMode }: UseCo
 			const t = transformRef.current;
 			const anchor = { x: e.clientX - rect.left, y: e.clientY - rect.top };
 			const atFit = Math.abs(t.scale - computeFitScale(st, img)) <= 0.01;
+			isFitRef.current = !atFit;
 			applyTransform(
 				atFit ? zoomTowardPoint(t, 2, anchor, st, img) : computeFitTransform(st, img),
 				true,

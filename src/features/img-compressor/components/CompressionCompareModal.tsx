@@ -114,7 +114,7 @@ function CompareDialogBody({
 			exit={{ opacity: 0, scale: 0.97 }}
 			transition={{ duration: 0.16 }}
 			onClick={(e) => e.stopPropagation()}
-			className="border-border bg-elevated flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border shadow-2xl"
+			className="border-border bg-elevated flex h-[min(88dvh,780px)] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border shadow-2xl"
 		>
 			<CompareToolbar
 				fileName={item.file.name}
@@ -136,7 +136,7 @@ function CompareDialogBody({
 				onPointerUp={handlers.handlePointerEnd}
 				onPointerCancel={handlers.handlePointerEnd}
 				onDoubleClick={handlers.handleDoubleClick}
-				className="checkerboard bg-background relative h-[min(56dvh,540px)] min-h-[260px] w-full flex-1 cursor-ew-resize touch-none overflow-hidden select-none"
+				className="checkerboard bg-background relative min-h-0 w-full flex-1 cursor-ew-resize touch-none overflow-hidden select-none"
 			>
 				<div
 					ref={refs.viewportRef}
