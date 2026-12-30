@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import { Outfit, Fira_Code } from 'next/font/google';
 import { DiagnosticsShortcut } from '@/components/DiagnosticsShortcut';
+import { BASE_PATH, SITE_URL } from '@/lib/siteUrl';
 import './globals.css';
 
 const outfit = Outfit({
@@ -17,10 +18,8 @@ const firaCode = Fira_Code({
 	display: 'swap',
 });
 
-const basePath = process.env.NEXT_PUBLIC_BASE_PATH || '';
-const siteUrl =
-	process.env.NEXT_PUBLIC_SITE_URL ||
-	(basePath ? `https://ariajsarkar.github.io${basePath}` : 'https://piceditbyajs.vercel.app');
+const siteUrl = SITE_URL;
+const basePath = BASE_PATH;
 
 export const viewport: Viewport = {
 	themeColor: '#a8573e',

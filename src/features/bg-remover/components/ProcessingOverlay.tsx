@@ -1,14 +1,14 @@
 'use client';
 
-import { memo } from 'react';
+import { memo, useSyncExternalStore } from 'react';
 import { motion } from 'motion/react';
 import { formatBytes, formatSpeed } from '@/lib/imageUtils';
 import { formatDownloadEta } from '@/features/bg-remover/lib/bgRemoverUtils';
-import type { ProcessingProgress } from '@/features/bg-remover/types';
+import type { ProcessingProgressStore } from '@/features/bg-remover/hooks/useBackgroundRemoval';
 import type { ModelExecutionProvider } from '@/features/bg-remover/lib/modelRegistry';
 
 interface ProcessingOverlayProps {
-	progress: ProcessingProgress;
+	progressStore: ProcessingProgressStore;
 	executionProvider?: ModelExecutionProvider | null;
 	onCancel?: () => void;
 }
@@ -49,10 +49,15 @@ function formatElapsed(ms: number | undefined): string {
 }
 
 export const ProcessingOverlay = memo(function ProcessingOverlay({
-	progress,
+	progressStore,
 	executionProvider = null,
 	onCancel,
 }: ProcessingOverlayProps) {
+	const progress = useSyncExternalStore(
+		progressStore.subscribe,
+		progressStore.getSnapshot,
+		progressStore.getSnapshot,
+	);
 	const stageIdx = PIPELINE_STAGES.findIndex((s) => s.key === progress.stage);
 	const stagePct = Math.max(0, Math.min(100, progress.progress));
 	const overall = getOverallProgress(progress.stage, stagePct);

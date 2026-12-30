@@ -133,7 +133,7 @@ export function BgRemoverWorkspace() {
 		lastResolvedMode,
 		lastExecutionProvider,
 		clearAutoDecision,
-		progress,
+		progressStore,
 		isProcessing,
 		cancel,
 	} = useBackgroundRemoval();
@@ -456,7 +456,7 @@ export function BgRemoverWorkspace() {
 							onCancel={cancel}
 							disabled={isProcessing}
 							isProcessing={isProcessing}
-							progress={progress}
+							progressStore={progressStore}
 						/>
 						{historyLoaded && (
 							<HistoryPanel
@@ -486,7 +486,7 @@ export function BgRemoverWorkspace() {
 								<AnimatePresence>
 									{isProcessing && (
 										<ProcessingOverlay
-											progress={progress}
+											progressStore={progressStore}
 											executionProvider={lastExecutionProvider}
 											onCancel={cancel}
 										/>

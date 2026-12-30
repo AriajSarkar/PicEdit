@@ -1,17 +1,17 @@
 'use client';
 
-import { useCallback, memo } from 'react';
+import { useCallback, useSyncExternalStore, memo } from 'react';
 import { FileUploader } from '@/components/FileUploader';
 import { formatBytes, formatSpeed } from '@/lib/imageUtils';
 import { formatDownloadEta } from '@/features/bg-remover/lib/bgRemoverUtils';
-import type { ProcessingProgress } from '@/features/bg-remover/types';
+import type { ProcessingProgressStore } from '@/features/bg-remover/hooks/useBackgroundRemoval';
 
 interface ImageUploaderProps {
 	onImageSelect: (file: File) => void;
 	onCancel?: () => void;
 	disabled?: boolean;
 	isProcessing?: boolean;
-	progress?: ProcessingProgress;
+	progressStore: ProcessingProgressStore;
 }
 
 const STAGE_LABELS: Record<string, string> = {
@@ -26,8 +26,13 @@ export const ImageUploader = memo(function ImageUploader({
 	onCancel,
 	disabled,
 	isProcessing,
-	progress,
+	progressStore,
 }: ImageUploaderProps) {
+	const progress = useSyncExternalStore(
+		progressStore.subscribe,
+		progressStore.getSnapshot,
+		progressStore.getSnapshot,
+	);
 	const handleFilesSelect = useCallback(
 		(files: File[]) => {
 			if (files[0]) onImageSelect(files[0]);

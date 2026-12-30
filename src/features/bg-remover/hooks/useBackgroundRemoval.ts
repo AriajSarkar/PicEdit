@@ -125,13 +125,39 @@ function isAbortError(error: unknown): boolean {
 	return error instanceof DOMException && error.name === 'AbortError';
 }
 
+export interface ProcessingProgressStore {
+	getSnapshot: () => ProcessingProgress;
+	subscribe: (listener: () => void) => () => void;
+	set: (next: ProcessingProgress) => void;
+}
+
+function createProgressStore(initial: ProcessingProgress): ProcessingProgressStore {
+	let current = initial;
+	const listeners = new Set<() => void>();
+	return {
+		getSnapshot: () => current,
+		subscribe: (listener) => {
+			listeners.add(listener);
+			return () => {
+				listeners.delete(listener);
+			};
+		},
+		set: (next) => {
+			current = next;
+			for (const listener of listeners) listener();
+		},
+	};
+}
+
 export function useBackgroundRemoval() {
 	const processingRef = useRef(false);
 	const cancelledRef = useRef(false);
 	const runIdRef = useRef(0);
 	const activeAbortRef = useRef<AbortController | null>(null);
 	const [isProcessing, setIsProcessing] = useState(false);
-	const [progress, setProgress] = useState<ProcessingProgress>(DEFAULT_PROGRESS);
+	const [progressStore] = useState<ProcessingProgressStore>(() =>
+		createProgressStore(DEFAULT_PROGRESS),
+	);
 	const [cachedModes, setCachedModes] = useState<Record<RemovalMode, boolean>>(INITIAL_CACHE_MAP);
 	const [webGpuStatus, setWebGpuStatus] = useState<WebGpuStatus>('checking');
 	const [lastAutoDecision, setLastAutoDecision] = useState<string | null>(null);
@@ -165,9 +191,12 @@ export function useBackgroundRemoval() {
 		};
 	}, []);
 
-	const updateProgress = useCallback((next: ProcessingProgress) => {
-		setProgress(next);
-	}, []);
+	const updateProgress = useCallback(
+		(next: ProcessingProgress) => {
+			progressStore.set(next);
+		},
+		[progressStore],
+	);
 
 	const resolveWebGpuAvailable = useCallback(async (): Promise<boolean> => {
 		if (webGpuStatusRef.current === 'available') return true;
@@ -668,8 +697,8 @@ export function useBackgroundRemoval() {
 		activeAbortRef.current = null;
 		processingRef.current = false;
 		setIsProcessing(false);
-		setProgress({ stage: 'complete', progress: 0, message: 'Cancelled' });
-	}, []);
+		progressStore.set({ stage: 'complete', progress: 0, message: 'Cancelled' });
+	}, [progressStore]);
 
 	const clearAutoDecision = useCallback(() => {
 		setLastAutoDecision(null);
@@ -692,7 +721,7 @@ export function useBackgroundRemoval() {
 		lastResolvedMode,
 		lastExecutionProvider,
 		clearAutoDecision,
-		progress,
+		progressStore,
 		isProcessing,
 		cancel,
 	};
