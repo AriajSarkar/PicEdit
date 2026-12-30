@@ -136,8 +136,8 @@ export const ProcessingOverlay = memo(function ProcessingOverlay({
 				</div>
 
 				{/* Active stage header */}
-				<div className="mb-2 flex items-center justify-between gap-2">
-					<div className="flex items-center gap-2">
+				<div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+					<div className="flex flex-wrap items-center gap-2">
 						<span className="text-foreground text-sm font-semibold">{stageLabel}</span>
 						{executionProvider &&
 							(progress.stage === 'processing' ||

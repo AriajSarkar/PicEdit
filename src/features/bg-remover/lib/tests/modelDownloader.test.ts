@@ -82,4 +82,51 @@ describe('robustDownload streaming progress', () => {
 		expect(total).toBe(4);
 		expect(buffer.byteLength).toBe(4);
 	});
+
+	test('throws AbortError DOMException when aborted before or during download', async () => {
+		const controller = new AbortController();
+		controller.abort();
+		let calls = 0;
+		const mockFetch = (async () => {
+			calls++;
+			return makeStreamResponse([new Uint8Array([1, 2])]);
+		}) as unknown as typeof fetch;
+
+		let preAbortErr: unknown;
+		try {
+			await robustDownload(mockFetch, 'https://example.com/model.bin', {
+				signal: controller.signal,
+			});
+		} catch (err) {
+			preAbortErr = err;
+		}
+		expect(preAbortErr instanceof DOMException).toBe(true);
+		expect((preAbortErr as DOMException).name).toBe('AbortError');
+		expect(calls).toBe(0);
+
+		const midController = new AbortController();
+		const midFetch = (async () =>
+			new Response(
+				new ReadableStream<Uint8Array>({
+					start(streamController) {
+						streamController.enqueue(new Uint8Array([1, 2]));
+						midController.abort();
+						streamController.enqueue(new Uint8Array([3, 4]));
+						streamController.close();
+					},
+				}),
+				{ status: 200, statusText: 'OK' },
+			)) as unknown as typeof fetch;
+
+		let midAbortErr: unknown;
+		try {
+			await robustDownload(midFetch, 'https://example.com/model.bin', {
+				signal: midController.signal,
+			});
+		} catch (err) {
+			midAbortErr = err;
+		}
+		expect(midAbortErr instanceof DOMException).toBe(true);
+		expect((midAbortErr as DOMException).name).toBe('AbortError');
+	});
 });

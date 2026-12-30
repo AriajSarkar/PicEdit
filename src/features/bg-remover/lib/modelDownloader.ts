@@ -35,7 +35,7 @@ export async function robustDownload(
 		let attemptBytes = 0;
 
 		try {
-			if (init?.signal?.aborted) throw new Error('Aborted');
+			if (init?.signal?.aborted) throw new DOMException('Aborted', 'AbortError');
 
 			const response = await nativeFn(input, init);
 			if (!response.ok) {
@@ -52,7 +52,7 @@ export async function robustDownload(
 					while (true) {
 						if (init?.signal?.aborted) {
 							await reader.cancel();
-							throw new Error('Aborted');
+							throw new DOMException('Aborted', 'AbortError');
 						}
 						const { done, value } = await reader.read();
 						if (done) break;
@@ -114,7 +114,11 @@ export async function robustDownload(
 				attemptBytes = 0;
 			}
 			lastError = err instanceof Error ? err : new Error(String(err));
-			if (init?.signal?.aborted) throw lastError;
+			if (init?.signal?.aborted) {
+				throw lastError.name === 'AbortError'
+					? lastError
+					: new DOMException('Aborted', 'AbortError');
+			}
 			recordDiagnostic('warn', 'model-download', 'Model download attempt failed', {
 				attempt: attempt + 1,
 			});

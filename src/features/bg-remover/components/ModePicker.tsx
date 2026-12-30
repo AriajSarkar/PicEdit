@@ -18,6 +18,7 @@ interface ModePickerProps {
 	onDeviceChange: (device: DeviceType) => void;
 	cachedModes: Record<RemovalMode, boolean>;
 	webGpuStatus?: WebGpuStatus;
+	webGpuFallbackReason?: string | null;
 	disabled?: boolean;
 	compact?: boolean;
 }
@@ -29,15 +30,23 @@ export const ModePicker = memo(function ModePicker({
 	onDeviceChange,
 	cachedModes,
 	webGpuStatus = 'checking',
+	webGpuFallbackReason = null,
 	disabled = false,
 	compact = false,
 }: ModePickerProps) {
 	const selectedMeta = MODE_INFO[mode];
 	const showDeviceControls = selectedMeta.isAi || mode === 'auto';
-	const showCpuFallback =
+	const webGpuUnavailable =
 		showDeviceControls && device === 'gpu' && webGpuStatus === 'unavailable';
+	const runtimeFallback = showDeviceControls && device === 'gpu' && Boolean(webGpuFallbackReason);
+	const showCpuFallback = webGpuUnavailable || runtimeFallback;
 	const showCpuModelNotice = showCpuFallback || (showDeviceControls && device === 'cpu');
 	const effectiveDevice: DeviceType = showCpuFallback ? 'cpu' : device;
+	const noticeText = webGpuUnavailable
+		? `WebGPU is unavailable in this browser — using CPU lite models. Open in a WebGPU-enabled browser (Chrome/Edge) for ${MODE_INFO.birefnet_lite.name} (BiRefNet-lite).`
+		: runtimeFallback
+			? `WebGPU issue: ${webGpuFallbackReason}`
+			: `CPU mode uses lite models. Switch to GPU for WebGPU-accelerated ${MODE_INFO.birefnet_lite.name} (BiRefNet-lite).`;
 
 	return (
 		<div
@@ -50,24 +59,15 @@ export const ModePicker = memo(function ModePicker({
 				{showDeviceControls && (
 					<div className="flex flex-wrap items-center gap-2">
 						{showCpuFallback ? (
-							<span
-								className="border-warning/30 bg-warning/10 text-warning rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
-								title="WebGPU unavailable in this browser — runs on CPU WASM"
-							>
-								CPU WASM fallback
+							<span className="border-warning/30 bg-warning/10 text-warning rounded-full border px-2.5 py-0.5 text-[11px] font-medium">
+								{runtimeFallback ? 'WebGPU error' : 'CPU WASM fallback'}
 							</span>
 						) : (
-							<span
-								className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
-									device === 'gpu' && webGpuStatus === 'available'
-										? 'border-success/30 bg-success-soft text-success'
-										: 'border-border bg-elevated text-secondary'
-								}`}
-							>
+							<span className="border-border bg-elevated text-secondary rounded-full border px-2.5 py-0.5 text-[11px] font-medium">
 								{device === 'cpu'
 									? 'CPU WASM'
 									: webGpuStatus === 'available'
-										? 'WebGPU'
+										? 'WebGPU ready'
 										: 'Checking GPU'}
 							</span>
 						)}
@@ -159,30 +159,28 @@ export const ModePicker = memo(function ModePicker({
 			{showCpuModelNotice && (
 				<p
 					role="note"
-					className="border-warning/30 bg-warning/10 text-warning inline-flex flex-wrap items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] leading-snug font-medium"
+					className="border-warning/30 bg-warning/10 text-warning inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11px] leading-snug font-medium"
 				>
 					<span
 						className="bg-warning h-1.5 w-1.5 shrink-0 rounded-full"
 						aria-hidden="true"
 					/>
-					<span>
-						{showCpuFallback
-							? 'WebGPU is unavailable in this browser — using CPU lite models. Open in a WebGPU-enabled browser (Chrome/Edge) for Ultra AI (BiRefNet-lite).'
-							: 'CPU mode uses lite models. Switch to GPU for WebGPU-accelerated Ultra AI (BiRefNet-lite).'}
-					</span>
+					<span className="min-w-0 wrap-break-word">{noticeText}</span>
 				</p>
 			)}
 
 			<p className="text-muted text-[11px] leading-relaxed">
 				{selectedMeta.isAi
 					? `${formatModeDownloadHint(mode, effectiveDevice, cachedModes[mode])}. ${
-							showCpuFallback
+							webGpuUnavailable
 								? 'WebGPU unavailable in this browser — runs on WASM CPU.'
-								: `${ORT_RUNTIME_NOTE}.`
+								: runtimeFallback
+									? 'Previous WebGPU run failed — retry Ultra AI or switch to a lite model.'
+									: `${ORT_RUNTIME_NOTE}.`
 						}`
 					: mode === 'auto'
 						? `${selectedMeta.description}.${
-								showCpuFallback
+								webGpuUnavailable
 									? ' WebGPU unavailable — photo fallback runs on WASM CPU.'
 									: ''
 							}`

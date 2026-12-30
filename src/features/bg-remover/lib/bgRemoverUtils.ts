@@ -144,7 +144,6 @@ export function pickAutoAiModel(
 	if (portraitHint && cachedModes.modnet) return 'modnet';
 	if (cachedModes.modnet) return 'modnet';
 	if (cachedModes.u2netp) return 'u2netp';
-	if (cachedModes.birefnet_lite) return 'birefnet_lite';
 	return portraitHint ? 'modnet' : 'u2netp';
 }
 

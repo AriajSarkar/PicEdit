@@ -146,6 +146,109 @@ export function normalizeOutputMask(
 	return out;
 }
 
+export interface MaskValidationResult {
+	valid: boolean;
+	min: number;
+	max: number;
+	mean: number;
+	range: number;
+	nonFiniteCount: number;
+	reason?: string;
+}
+
+/**
+ * Checks a normalized `[0, 1]` matte mask for degenerate silent-failure outputs
+ * (empty, non-finite/NaN, all-zero transparent, or flat sigmoid constants).
+ */
+export function validateMaskStats(
+	mask: Float32Array,
+	postProcess: ModelPostProcess,
+): MaskValidationResult {
+	const len = mask.length;
+	if (len === 0) {
+		return {
+			valid: false,
+			min: 0,
+			max: 0,
+			mean: 0,
+			range: 0,
+			nonFiniteCount: 0,
+			reason: 'Model returned an empty alpha mask',
+		};
+	}
+
+	let min = Number.POSITIVE_INFINITY;
+	let max = Number.NEGATIVE_INFINITY;
+	let sum = 0;
+	let finiteCount = 0;
+	let nonFiniteCount = 0;
+
+	for (let i = 0; i < len; i++) {
+		const v = mask[i] ?? Number.NaN;
+		if (!Number.isFinite(v)) {
+			nonFiniteCount++;
+			continue;
+		}
+		finiteCount++;
+		sum += v;
+		if (v < min) min = v;
+		if (v > max) max = v;
+	}
+
+	if (finiteCount === 0) {
+		return {
+			valid: false,
+			min: 0,
+			max: 0,
+			mean: 0,
+			range: 0,
+			nonFiniteCount,
+			reason: 'Model output contained only NaN or non-finite values',
+		};
+	}
+
+	const mean = sum / finiteCount;
+	const range = max - min;
+
+	if (nonFiniteCount > 0) {
+		return {
+			valid: false,
+			min,
+			max,
+			mean,
+			range,
+			nonFiniteCount,
+			reason: `Model output contained ${nonFiniteCount} NaN or non-finite values`,
+		};
+	}
+
+	if (max <= 1e-4) {
+		return {
+			valid: false,
+			min,
+			max,
+			mean,
+			range,
+			nonFiniteCount: 0,
+			reason: 'Model returned an all-zero transparent mask (possible GPU pipeline failure)',
+		};
+	}
+
+	if (postProcess === 'sigmoid' && len > 1 && range <= 1e-5) {
+		return {
+			valid: false,
+			min,
+			max,
+			mean,
+			range,
+			nonFiniteCount: 0,
+			reason: `Model returned a completely flat sigmoid mask (value=${mean.toFixed(4)}; possible GPU pipeline failure)`,
+		};
+	}
+
+	return { valid: true, min, max, mean, range, nonFiniteCount: 0 };
+}
+
 /** Bilinearly upsamples a `[0, 1]` matte mask to `[0, 255]` alpha bytes. */
 export function bilinearUpsampleMask(
 	src: Float32Array,

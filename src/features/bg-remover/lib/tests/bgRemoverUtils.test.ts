@@ -58,8 +58,8 @@ describe('MODEL_INFO & MODE_INFO honest sizes and licenses', () => {
 		expect(MODEL_INFO.modnet.sizeBytes).toBe(6_632_188);
 		expect(MODEL_INFO.modnet.license).toBe('Apache-2.0');
 
-		expect(MODEL_INFO.birefnet_lite.size).toBe('108.5 MiB');
-		expect(MODEL_INFO.birefnet_lite.sizeBytes).toBe(113_778_088);
+		expect(MODEL_INFO.birefnet_lite.size).toBe('117.5 MiB');
+		expect(MODEL_INFO.birefnet_lite.sizeBytes).toBe(123_210_389);
 		expect(MODEL_INFO.birefnet_lite.license).toBe('MIT');
 		expect(MODEL_INFO.birefnet_lite.webGpuRecommended).toBe(true);
 	});
@@ -72,10 +72,10 @@ describe('MODEL_INFO & MODE_INFO honest sizes and licenses', () => {
 		expect(formatModeDownloadHint('instant', 'gpu', false)).toBe('0 MB · Instant local');
 		expect(formatModeDownloadHint('u2netp', 'gpu', true)).toBe('Cached locally · Apache-2.0');
 		expect(formatModeDownloadHint('u2netp', 'cpu', false)).toBe(
-			'4.4 MiB (Apache-2.0) + 10.7 MiB runtime',
+			'4.4 MiB (Apache-2.0) + 14.2 MiB runtime',
 		);
 		expect(formatModeDownloadHint('birefnet_lite', 'gpu', false)).toBe(
-			'108.5 MiB (MIT) + 20.9 MiB runtime',
+			'117.5 MiB (MIT) + 27.4 MiB runtime',
 		);
 	});
 
@@ -263,7 +263,8 @@ describe('auto backdrop analysis & routing helpers', () => {
 		);
 		expect(pickAutoAiModel(false, { modnet: true, u2netp: true }, true)).toBe('modnet');
 		expect(pickAutoAiModel(false, { u2netp: true }, true)).toBe('u2netp');
-		expect(pickAutoAiModel(false, { birefnet_lite: true })).toBe('birefnet_lite');
+		expect(pickAutoAiModel(false, { birefnet_lite: true })).toBe('u2netp');
+		expect(pickAutoAiModel(false, { birefnet_lite: true }, true)).toBe('modnet');
 
 		expect(formatAutoDecision('soft-alpha')).toBe(
 			'Auto → Soft Alpha (white/art backdrop · 0 MB)',
@@ -274,7 +275,7 @@ describe('auto backdrop analysis & routing helpers', () => {
 		expect(formatAutoDecision('u2netp')).toBe('Auto → Fast AI (photo backdrop · 4.4 MiB)');
 		expect(formatAutoDecision('modnet')).toBe('Auto → Portrait AI (photo backdrop · 6.3 MiB)');
 		expect(formatAutoDecision('birefnet_lite')).toBe(
-			'Auto → Ultra AI (photo backdrop · 108.5 MiB)',
+			'Auto → Ultra AI (photo backdrop · 117.5 MiB)',
 		);
 	});
 });

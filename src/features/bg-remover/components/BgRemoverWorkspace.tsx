@@ -33,6 +33,7 @@ import {
 	DEFAULT_BG_PROCESSING_PREFS,
 	DEFAULT_EDITOR_STATE,
 	DEFAULT_IMAGE_INFO,
+	MODEL_INFO,
 	sanitizeBgExportPrefs,
 	type BgExportPrefs,
 	type BgModePrefs,
@@ -41,6 +42,7 @@ import {
 	type EditorState,
 	type HistoryItem,
 	type ImageInfo,
+	type ModelType,
 	type PreviewBackdrop,
 	type RemovalMode,
 	type RgbaBuffer,
@@ -161,7 +163,13 @@ export function BgRemoverWorkspace() {
 	} = useHistory();
 	const { saveSession, isLoaded: sessionLoaded } = useSession();
 
-	const hasImage = Boolean(originalImage && processedImage);
+	const hasPreview = Boolean(originalImage);
+	const hasCutout = Boolean(originalImage && processedImage);
+	const showLiteAiFallback =
+		Boolean(lastError) &&
+		(lastResolvedMode === 'birefnet_lite' ||
+			Boolean(lastWebGpuError) ||
+			model === 'birefnet_lite');
 	const outputWidth = state.compressionEnabled
 		? Math.round((state.width || state.originalWidth) * state.compressionScale)
 		: state.width || state.originalWidth;
@@ -259,7 +267,12 @@ export function BgRemoverWorkspace() {
 	const commitRemovalResult = useCallback(
 		async (
 			sourceDataUrl: string,
-			result: { dataUrl: string; baseMask: RgbaBuffer; originalRgba: RgbaBuffer },
+			result: {
+				dataUrl: string;
+				baseMask: RgbaBuffer;
+				originalRgba: RgbaBuffer;
+				mode: RemovalMode;
+			},
 			info: ImageInfo,
 			editorState: EditorState,
 			recordHistory: boolean,
@@ -272,7 +285,7 @@ export function BgRemoverWorkspace() {
 				processedImage: result.dataUrl,
 				finalImage: result.dataUrl,
 				device,
-				model,
+				model: result.mode,
 				imageInfo: info,
 				editorState,
 			});
@@ -281,7 +294,7 @@ export function BgRemoverWorkspace() {
 					id: generateId(),
 					originalImage: sourceDataUrl,
 					processedImage: result.dataUrl,
-					model,
+					model: result.mode,
 					device,
 					timestamp: Date.now(),
 					editorState,
@@ -289,7 +302,7 @@ export function BgRemoverWorkspace() {
 				});
 			}
 		},
-		[addToHistory, device, model, refinement, saveSession],
+		[addToHistory, device, refinement, saveSession],
 	);
 
 	const prevDeviceRef = useRef<DeviceType | null>(null);
@@ -331,7 +344,10 @@ export function BgRemoverWorkspace() {
 				cropWidth: img.width,
 				cropHeight: img.height,
 			};
+			refinement.clearBuffers();
 			setOriginalImage(dataUrl);
+			setProcessedImage(null);
+			setFinalImage(null);
 			setImageInfo(info);
 			refinement.setActiveTool('none');
 			initializeFromImage(img.width, img.height, exportPrefs);
@@ -391,6 +407,8 @@ export function BgRemoverWorkspace() {
 			setProcessedImage(item.processedImage);
 			setFinalImage(item.processedImage);
 			const nextModel = migrateLegacyMode(item.model) ?? 'auto';
+			prevDeviceRef.current = item.device;
+			prevModelRef.current = nextModel;
 			setDevice(item.device);
 			setModel(nextModel);
 			setImageInfo(item.imageInfo);
@@ -411,6 +429,8 @@ export function BgRemoverWorkspace() {
 	const handleNewImage = useCallback(() => {
 		refinement.clearBuffers();
 		clearAutoDecision();
+		prevDeviceRef.current = null;
+		prevModelRef.current = null;
 		setOriginalImage(null);
 		setProcessedImage(null);
 		setFinalImage(null);
@@ -423,6 +443,7 @@ export function BgRemoverWorkspace() {
 			classic: processingPrefs.classic,
 			softAlpha: processingPrefs.softAlpha,
 			refinement: processingPrefs.refinement,
+			forceRetryGpu: true,
 		});
 		if (result) await commitRemovalResult(originalImage, result, imageInfo, state, false);
 	}, [
@@ -437,12 +458,45 @@ export function BgRemoverWorkspace() {
 		state,
 	]);
 
+	const handleRunFallbackMode = useCallback(
+		async (fallbackMode: Extract<ModelType, 'modnet' | 'u2netp'>) => {
+			if (!originalImage || isProcessing) return;
+			prevDeviceRef.current = device;
+			prevModelRef.current = fallbackMode;
+			setModel(fallbackMode);
+			const result = await processImage(originalImage, device, fallbackMode, originalImage, {
+				classic: processingPrefs.classic,
+				softAlpha: processingPrefs.softAlpha,
+				refinement: processingPrefs.refinement,
+			});
+			if (result) await commitRemovalResult(originalImage, result, imageInfo, state, false);
+		},
+		[
+			commitRemovalResult,
+			device,
+			imageInfo,
+			isProcessing,
+			originalImage,
+			processImage,
+			processingPrefs,
+			setModel,
+			state,
+		],
+	);
+
 	return (
 		<div className="bg-background text-foreground min-h-screen">
 			<Header />
 
-			<main className="mx-auto max-w-7xl px-4 py-6">
-				{!hasImage ? (
+			<main className="mx-auto max-w-7xl space-y-4 px-4 py-6">
+				<FeedbackBanner
+					feedback={
+						shareFeedback ?? (lastError ? { type: 'error', text: lastError } : null)
+					}
+					onDismiss={shareFeedback ? clearShareFeedback : clearAutoDecision}
+					className={!hasPreview ? 'mx-auto max-w-2xl' : ''}
+				/>
+				{!hasPreview ? (
 					<div className="mx-auto max-w-2xl space-y-4">
 						<ModePicker
 							mode={model}
@@ -451,6 +505,7 @@ export function BgRemoverWorkspace() {
 							onDeviceChange={setDevice}
 							cachedModes={cachedModes}
 							webGpuStatus={webGpuStatus}
+							webGpuFallbackReason={lastWebGpuError}
 							disabled={isProcessing}
 						/>
 						<ImageUploader
@@ -471,13 +526,6 @@ export function BgRemoverWorkspace() {
 					</div>
 				) : (
 					<div className="space-y-4">
-						<FeedbackBanner
-							feedback={
-								shareFeedback ??
-								(lastError ? { type: 'error', text: lastError } : null)
-							}
-							onDismiss={shareFeedback ? clearShareFeedback : clearAutoDecision}
-						/>
 						<ModeBar
 							mode={model}
 							onModeChange={setModel}
@@ -490,8 +538,18 @@ export function BgRemoverWorkspace() {
 							autoDecision={lastAutoDecision}
 							disabled={isProcessing}
 						/>
-						<div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
-							<div className="bg-surface border-border relative overflow-hidden rounded-2xl border lg:sticky lg:top-20">
+						<div
+							className={
+								hasCutout
+									? 'grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]'
+									: 'mx-auto max-w-3xl'
+							}
+						>
+							<div
+								className={`bg-surface border-border relative overflow-hidden rounded-2xl border ${
+									hasCutout ? 'lg:sticky lg:top-20' : ''
+								}`}
+							>
 								<AnimatePresence>
 									{isProcessing && (
 										<ProcessingOverlay
@@ -502,18 +560,29 @@ export function BgRemoverWorkspace() {
 									)}
 								</AnimatePresence>
 
-								<CompareSlider
-									originalImage={originalImage!}
-									processedImage={finalImage || processedImage!}
-									backdrop={processingPrefs.previewBackdrop}
-									onBackdropChange={handleBackdropChange}
-									activeTool={refinement.activeTool}
-									brushSize={refinement.brushSize}
-									onBrushStart={refinement.startStroke}
-									onBrushPoint={refinement.handleBrushPoint}
-									onBrushEnd={refinement.handleBrushEnd}
-									onWandClick={refinement.handleWandClick}
-								/>
+								{hasCutout ? (
+									<CompareSlider
+										originalImage={originalImage!}
+										processedImage={finalImage || processedImage!}
+										backdrop={processingPrefs.previewBackdrop}
+										onBackdropChange={handleBackdropChange}
+										activeTool={refinement.activeTool}
+										brushSize={refinement.brushSize}
+										onBrushStart={refinement.startStroke}
+										onBrushPoint={refinement.handleBrushPoint}
+										onBrushEnd={refinement.handleBrushEnd}
+										onWandClick={refinement.handleWandClick}
+									/>
+								) : (
+									<div className="checkerboard flex min-h-72 items-center justify-center p-4">
+										{/* eslint-disable-next-line @next/next/no-img-element */}
+										<img
+											src={originalImage!}
+											alt={imageInfo.fileName || 'Uploaded image preview'}
+											className="max-h-[65dvh] w-full object-contain"
+										/>
+									</div>
+								)}
 
 								<ImageInfoBar
 									outputWidth={outputWidth}
@@ -526,30 +595,62 @@ export function BgRemoverWorkspace() {
 
 								{!isProcessing ? (
 									<div className="bg-elevated border-border flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2.5">
-										<button
-											type="button"
-											onClick={handleRetry}
-											disabled={isProcessing}
-											className="border-accent/30 bg-accent-soft text-accent-text hover:bg-accent/20 inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border px-3.5 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9"
-										>
-											<svg
-												className="h-3.5 w-3.5 shrink-0"
-												fill="none"
-												stroke="currentColor"
-												viewBox="0 0 24 24"
-												aria-hidden="true"
+										<div className="flex flex-wrap items-center gap-2">
+											<button
+												type="button"
+												onClick={handleRetry}
+												disabled={isProcessing}
+												className="border-accent/30 bg-accent-soft text-accent-text hover:bg-accent/20 inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border px-3.5 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9"
 											>
-												<path
-													strokeLinecap="round"
-													strokeLinejoin="round"
-													strokeWidth={2}
-													d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-												/>
-											</svg>
-											<span>Re-process</span>
-										</button>
+												<svg
+													className="h-3.5 w-3.5 shrink-0"
+													fill="none"
+													stroke="currentColor"
+													viewBox="0 0 24 24"
+													aria-hidden="true"
+												>
+													<path
+														strokeLinecap="round"
+														strokeLinejoin="round"
+														strokeWidth={2}
+														d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+													/>
+												</svg>
+												<span>{hasCutout ? 'Re-process' : 'Retry'}</span>
+											</button>
+											{showLiteAiFallback && (
+												<>
+													<button
+														type="button"
+														onClick={() =>
+															void handleRunFallbackMode('modnet')
+														}
+														disabled={isProcessing}
+														className="border-border bg-surface text-foreground hover:border-border-light inline-flex min-h-10 items-center justify-center rounded-lg border px-3.5 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9"
+													>
+														Run {MODEL_INFO.modnet.name} (
+														{MODEL_INFO.modnet.size})
+													</button>
+													<button
+														type="button"
+														onClick={() =>
+															void handleRunFallbackMode('u2netp')
+														}
+														disabled={isProcessing}
+														className="border-border bg-surface text-foreground hover:border-border-light inline-flex min-h-10 items-center justify-center rounded-lg border px-3.5 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9"
+													>
+														Run {MODEL_INFO.u2netp.name} (
+														{MODEL_INFO.u2netp.size})
+													</button>
+												</>
+											)}
+										</div>
 										<span className="text-muted text-xs">
-											Re-run with current mode & settings
+											{hasCutout
+												? 'Re-run with current mode & settings'
+												: lastError
+													? 'Try again or switch to a lite model'
+													: 'Run background removal on this image'}
 										</span>
 									</div>
 								) : (
@@ -562,46 +663,48 @@ export function BgRemoverWorkspace() {
 								)}
 							</div>
 
-							<div className="space-y-4 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto lg:pr-1">
-								<EdgeRefinementPanel
-									mode={model}
-									resolvedMode={lastResolvedMode}
-									hasRawBuffers={refinement.hasRawBuffers}
-									isRefining={refinement.isRefining}
-									disabled={isProcessing}
-									classic={processingPrefs.classic}
-									onClassicChange={refinement.handleClassicChange}
-									softAlpha={processingPrefs.softAlpha}
-									onSoftAlphaChange={refinement.handleSoftAlphaChange}
-									refinement={processingPrefs.refinement}
-									onRefinementChange={refinement.handleRefinementChange}
-									wand={processingPrefs.wand}
-									onWandChange={refinement.handleWandChange}
-									activeTool={refinement.activeTool}
-									onToolChange={refinement.setActiveTool}
-									brushSize={refinement.brushSize}
-									onBrushSizeChange={refinement.setBrushSize}
-									canUndoLocks={refinement.canUndoLocks}
-									hasLocks={refinement.hasLocks}
-									onUndoLocks={refinement.handleUndoLocks}
-									onResetLocks={refinement.handleResetLocks}
-									onResetDefaults={refinement.handleResetDefaults}
-								/>
-								<EditorToolbar
-									state={state}
-									updateState={handleUpdateState}
-									onBackgroundImageSelect={handleBackgroundImageSelect}
-									setScale={setScale}
-									currentScale={currentScale}
-									estimatedSize={estimatedSize}
-									onDownload={handleDownload}
-									onShare={handleShare}
-									canShare={canShare}
-									onReset={handleResetDefaults}
-									isHydrated={exportPrefsHydrated}
-									isProcessing={isProcessing}
-								/>
-							</div>
+							{hasCutout && (
+								<div className="space-y-4 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto lg:pr-1">
+									<EdgeRefinementPanel
+										mode={model}
+										resolvedMode={lastResolvedMode}
+										hasRawBuffers={refinement.hasRawBuffers}
+										isRefining={refinement.isRefining}
+										disabled={isProcessing}
+										classic={processingPrefs.classic}
+										onClassicChange={refinement.handleClassicChange}
+										softAlpha={processingPrefs.softAlpha}
+										onSoftAlphaChange={refinement.handleSoftAlphaChange}
+										refinement={processingPrefs.refinement}
+										onRefinementChange={refinement.handleRefinementChange}
+										wand={processingPrefs.wand}
+										onWandChange={refinement.handleWandChange}
+										activeTool={refinement.activeTool}
+										onToolChange={refinement.setActiveTool}
+										brushSize={refinement.brushSize}
+										onBrushSizeChange={refinement.setBrushSize}
+										canUndoLocks={refinement.canUndoLocks}
+										hasLocks={refinement.hasLocks}
+										onUndoLocks={refinement.handleUndoLocks}
+										onResetLocks={refinement.handleResetLocks}
+										onResetDefaults={refinement.handleResetDefaults}
+									/>
+									<EditorToolbar
+										state={state}
+										updateState={handleUpdateState}
+										onBackgroundImageSelect={handleBackgroundImageSelect}
+										setScale={setScale}
+										currentScale={currentScale}
+										estimatedSize={estimatedSize}
+										onDownload={handleDownload}
+										onShare={handleShare}
+										canShare={canShare}
+										onReset={handleResetDefaults}
+										isHydrated={exportPrefsHydrated}
+										isProcessing={isProcessing}
+									/>
+								</div>
+							)}
 						</div>
 					</div>
 				)}

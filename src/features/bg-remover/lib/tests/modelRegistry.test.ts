@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { MODEL_HIERARCHY, MODEL_INFO } from '../../types';
+import { pickAutoAiModel } from '../bgRemoverUtils';
 import {
 	computeModelInputDims,
 	getModelCacheKey,
@@ -7,9 +8,14 @@ import {
 	MODEL_REGISTRY,
 } from '../modelRegistry';
 import {
+	formatOrtError,
+	isCorruptModelError,
 	ORT_CDN_WASM_PATHS,
+	ORT_VERSION,
+	resolveExecutionProviders,
 	resolveOrtWasmPaths,
 	selectWebGpuAdapter,
+	WebGpuRuntimeError,
 	type WebGpuAdapterLike,
 } from '../ortInference';
 
@@ -126,5 +132,72 @@ describe('WebGPU adapter selection', () => {
 		});
 		expect(result.adapter).toBe(hardware);
 		expect(result.hasShaderF16).toBe(false);
+	});
+});
+
+describe('ORT 1.31.1 provider routing & error classification', () => {
+	test('pins ORT_VERSION to 1.31.1 and enforces strict provider routing', () => {
+		expect(ORT_VERSION).toBe('1.31.1');
+		expect(ORT_CDN_WASM_PATHS).toContain('@1.31.1/dist/');
+
+		expect(resolveExecutionProviders(MODEL_REGISTRY.birefnet_lite, 'gpu', true)).toEqual([
+			'webgpu',
+		]);
+		expect(resolveExecutionProviders(MODEL_REGISTRY.birefnet_lite, 'gpu', false)).toEqual([]);
+		expect(resolveExecutionProviders(MODEL_REGISTRY.birefnet_lite, 'cpu', true)).toEqual([]);
+
+		expect(resolveExecutionProviders(MODEL_REGISTRY.u2netp, 'cpu', true)).toEqual(['wasm']);
+		expect(resolveExecutionProviders(MODEL_REGISTRY.u2netp, 'gpu', false)).toEqual(['wasm']);
+		expect(resolveExecutionProviders(MODEL_REGISTRY.u2netp, 'gpu', true)).toEqual([
+			'webgpu',
+			'wasm',
+		]);
+		expect(resolveExecutionProviders(MODEL_REGISTRY.modnet, 'gpu', true)).toEqual([
+			'webgpu',
+			'wasm',
+		]);
+		expect(resolveExecutionProviders(MODEL_REGISTRY.modnet, 'gpu', false)).toEqual(['wasm']);
+	});
+
+	test('never routes cached birefnet_lite via pickAutoAiModel when WebGPU is unavailable', () => {
+		expect(pickAutoAiModel(false, { birefnet_lite: true })).toBe('u2netp');
+		expect(pickAutoAiModel(false, { birefnet_lite: true }, true)).toBe('modnet');
+		expect(pickAutoAiModel(true, { birefnet_lite: true })).toBe('birefnet_lite');
+	});
+
+	test('classifies WebGPU validation, OOM, device-lost, numeric, and corrupt model errors', () => {
+		const validation = formatOrtError(
+			new Error('[Invalid ComputePipeline "Concat"]'),
+			'Ultra AI',
+			'webgpu',
+		);
+		expect(validation instanceof WebGpuRuntimeError).toBe(true);
+		expect((validation as WebGpuRuntimeError).code).toBe('validation');
+		expect(validation.message).toContain('Invalid ComputePipeline');
+		expect(isCorruptModelError(validation)).toBe(false);
+
+		const lost = formatOrtError(new Error('GPU device lost'), 'Ultra AI', 'webgpu');
+		expect(lost instanceof WebGpuRuntimeError).toBe(true);
+		expect((lost as WebGpuRuntimeError).code).toBe('device-lost');
+
+		const oom = formatOrtError(
+			new Error('Out of memory allocating buffer'),
+			'Ultra AI',
+			'webgpu',
+		);
+		expect(oom instanceof WebGpuRuntimeError).toBe(true);
+		expect((oom as WebGpuRuntimeError).code).toBe('oom');
+
+		const numeric = formatOrtError(new Error('123456'), 'Fast AI', 'wasm');
+		expect(numeric.message).toContain('code: 123456');
+
+		const corrupt = formatOrtError(
+			new Error('Load model failed: Protobuf parsing failed.'),
+			'Ultra AI',
+			'webgpu',
+		);
+		expect(corrupt instanceof WebGpuRuntimeError).toBe(false);
+		expect(isCorruptModelError(corrupt)).toBe(true);
+		expect(isCorruptModelError(new Error('Network timeout'))).toBe(false);
 	});
 });

@@ -214,14 +214,14 @@ export interface ModelMetadata {
 	webGpuRecommended: boolean;
 }
 
-/** Exact `onnxruntime-web@1.22.0` (MIT) WASM payload sizes (uncompressed). */
+/** Exact `onnxruntime-web@1.31.1` (MIT) WASM payload sizes (uncompressed). */
 export const ORT_RUNTIME_INFO: Record<DeviceType, { size: string; sizeBytes: number }> = {
-	cpu: { size: '10.7 MiB', sizeBytes: 11_210_254 },
-	gpu: { size: '20.9 MiB', sizeBytes: 21_872_216 },
+	cpu: { size: '14.2 MiB', sizeBytes: 14_848_852 },
+	gpu: { size: '27.4 MiB', sizeBytes: 28_747_738 },
 };
 
 export const ORT_RUNTIME_NOTE =
-	'Plus one-time MIT ORT runtime: 10.7 MiB (CPU) or 20.9 MiB (WebGPU)';
+	'Plus one-time MIT ORT runtime: 14.2 MiB (CPU) or 27.4 MiB (WebGPU)';
 
 /** Honest verified Hugging Face LFS payload sizes & permissive licenses. */
 export const MODEL_INFO: Record<ModelType, ModelMetadata> = {
@@ -248,8 +248,8 @@ export const MODEL_INFO: Record<ModelType, ModelMetadata> = {
 	birefnet_lite: {
 		name: 'Ultra AI',
 		shortName: 'Ultra',
-		size: '108.5 MiB',
-		sizeBytes: 113_778_088,
+		size: '117.5 MiB',
+		sizeBytes: 123_210_389,
 		precision: 'Best (WebGPU)',
 		description: 'BiRefNet-lite FP16 WebGPU matting · MIT (one-time download)',
 		license: 'MIT',

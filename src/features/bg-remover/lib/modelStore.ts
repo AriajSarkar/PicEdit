@@ -33,6 +33,10 @@ export interface EnsureModelOptions {
 }
 
 const PROGRESS_THROTTLE_MS = 60;
+const MODEL_CACHE_DB_NAME = 'bg-remover-cache';
+const MODEL_CACHE_DB_VERSION = 2;
+const MODEL_STORE_NAME = 'models';
+const META_STORE_NAME = 'model_meta';
 
 export async function sha256Hex(buffer: ArrayBuffer): Promise<string> {
 	if (typeof globalThis.crypto?.subtle?.digest !== 'function') {
@@ -67,6 +71,55 @@ export async function getCachedTotalBytes(): Promise<number> {
 
 export async function clearAllModels(): Promise<void> {
 	await clearModelCache();
+}
+
+/**
+ * Deletes a single model's weight blob and metadata record from IndexedDB so callers
+ * can self-heal corrupt cached payloads once on parse failure.
+ */
+export async function deleteModelCacheEntry(model: ModelType): Promise<void> {
+	if (typeof indexedDB === 'undefined') return;
+	const cacheKey = getModelCacheKey(model);
+	await modelCache.init();
+
+	return new Promise((resolve) => {
+		try {
+			const openReq = indexedDB.open(MODEL_CACHE_DB_NAME, MODEL_CACHE_DB_VERSION);
+			openReq.onupgradeneeded = (event) => {
+				(event.target as IDBOpenDBRequest).transaction?.abort();
+			};
+			openReq.onerror = () => resolve();
+			openReq.onblocked = () => resolve();
+			openReq.onsuccess = () => {
+				const db = openReq.result;
+				try {
+					if (
+						!db.objectStoreNames.contains(MODEL_STORE_NAME) ||
+						!db.objectStoreNames.contains(META_STORE_NAME)
+					) {
+						db.close();
+						resolve();
+						return;
+					}
+					const tx = db.transaction([MODEL_STORE_NAME, META_STORE_NAME], 'readwrite');
+					tx.objectStore(MODEL_STORE_NAME).delete(cacheKey);
+					tx.objectStore(META_STORE_NAME).delete(cacheKey);
+					const finish = () => {
+						db.close();
+						resolve();
+					};
+					tx.oncomplete = finish;
+					tx.onerror = finish;
+					tx.onabort = finish;
+				} catch {
+					db.close();
+					resolve();
+				}
+			};
+		} catch {
+			resolve();
+		}
+	});
 }
 
 /**

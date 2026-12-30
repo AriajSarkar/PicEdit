@@ -39,32 +39,35 @@ export const ModeBar = memo(function ModeBar({
 	const showDeviceControls = isAi || mode === 'auto';
 	const webGpuUnavailable =
 		showDeviceControls && device === 'gpu' && webGpuStatus === 'unavailable';
-	const runtimeFallback =
-		showDeviceControls &&
-		device === 'gpu' &&
-		webGpuStatus === 'available' &&
-		executionProvider === 'wasm';
+	const runtimeFallback = showDeviceControls && device === 'gpu' && Boolean(webGpuFallbackReason);
 	const showCpuFallback = webGpuUnavailable || runtimeFallback;
 	const showCpuModelNotice = showCpuFallback || (showDeviceControls && device === 'cpu');
+	const isVerifiedWebGpuRun = executionProvider === 'webgpu' && !runtimeFallback;
 	const cpuNoticeText = webGpuUnavailable
-		? 'WebGPU is unavailable in this browser — using CPU lite models. Open in a WebGPU-enabled browser (Chrome/Edge) for Ultra AI (BiRefNet-lite).'
+		? `WebGPU is unavailable in this browser — using CPU lite models. Open in a WebGPU-enabled browser (Chrome/Edge) for ${MODE_INFO.birefnet_lite.name} (BiRefNet-lite).`
 		: runtimeFallback
-			? 'WebGPU fell back to CPU WASM on the last run — check the console warning or click Re-process to retry.'
-			: 'CPU mode uses lite models. Switch to GPU for WebGPU-accelerated Ultra AI (BiRefNet-lite).';
+			? executionProvider === 'wasm'
+				? `WebGPU fallback to CPU WASM: ${webGpuFallbackReason}`
+				: `WebGPU error: ${webGpuFallbackReason}`
+			: `CPU mode uses lite models. Switch to GPU for WebGPU-accelerated ${MODE_INFO.birefnet_lite.name} (BiRefNet-lite).`;
 	const runtimeBadgeLabel =
 		executionProvider === 'webgpu'
-			? 'WebGPU'
+			? runtimeFallback
+				? 'WebGPU error'
+				: 'WebGPU'
 			: executionProvider === 'wasm'
 				? showCpuFallback
 					? 'CPU WASM fallback'
 					: 'CPU WASM'
 				: device === 'cpu'
 					? 'CPU WASM'
-					: webGpuStatus === 'available'
-						? 'WebGPU'
-						: webGpuStatus === 'unavailable'
-							? 'CPU WASM fallback'
-							: null;
+					: runtimeFallback
+						? 'WebGPU error'
+						: webGpuStatus === 'available'
+							? 'WebGPU ready'
+							: webGpuStatus === 'unavailable'
+								? 'CPU WASM fallback'
+								: null;
 
 	return (
 		<div className="bg-surface border-border space-y-2 rounded-2xl border px-3 py-2">
@@ -121,7 +124,7 @@ export const ModeBar = memo(function ModeBar({
 								className={`rounded-full border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap ${
 									showCpuFallback
 										? 'border-warning/30 bg-warning/10 text-warning'
-										: runtimeBadgeLabel === 'WebGPU'
+										: isVerifiedWebGpuRun
 											? 'border-success/30 bg-success-soft text-success'
 											: 'border-border bg-elevated text-secondary'
 								}`}
@@ -129,8 +132,10 @@ export const ModeBar = memo(function ModeBar({
 									showCpuFallback
 										? webGpuFallbackReason
 											? `WebGPU fallback reason: ${webGpuFallbackReason}`
-											: 'WebGPU unavailable or fell back — running on CPU WASM'
-										: `Active compute backend: ${runtimeBadgeLabel}`
+											: 'WebGPU unavailable — running on CPU WASM'
+										: isVerifiedWebGpuRun
+											? 'Verified active compute backend: WebGPU'
+											: `Compute backend: ${runtimeBadgeLabel}`
 								}
 							>
 								{runtimeBadgeLabel}
@@ -165,16 +170,13 @@ export const ModeBar = memo(function ModeBar({
 			{showCpuModelNotice && (
 				<p
 					role="note"
-					title={
-						runtimeFallback && webGpuFallbackReason ? webGpuFallbackReason : undefined
-					}
-					className="border-warning/30 bg-warning/10 text-warning inline-flex flex-wrap items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] leading-snug font-medium"
+					className="border-warning/30 bg-warning/10 text-warning inline-flex max-w-full flex-wrap items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[11px] leading-snug font-medium"
 				>
 					<span
 						className="bg-warning h-1.5 w-1.5 shrink-0 rounded-full"
 						aria-hidden="true"
 					/>
-					<span>{cpuNoticeText}</span>
+					<span className="min-w-0 wrap-break-word">{cpuNoticeText}</span>
 				</p>
 			)}
 

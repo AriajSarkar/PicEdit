@@ -9,6 +9,7 @@ import {
 	MAX_WORKING_SIDE_MOBILE,
 	normalizeOutputMask,
 	rgbaToNchwFloat32,
+	validateMaskStats,
 } from '../ortTensor';
 
 describe('ORT tensor preprocessing & postprocessing math', () => {
@@ -109,5 +110,32 @@ describe('ORT tensor preprocessing & postprocessing math', () => {
 
 		const digest = await sha256Hex(new ArrayBuffer(0));
 		expect(digest).toBe('e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855');
+	});
+
+	test('validateMaskStats rejects empty, NaN, all-zero, and flat sigmoid outputs', () => {
+		expect(validateMaskStats(new Float32Array(0), 'sigmoid').valid).toBe(false);
+		expect(validateMaskStats(new Float32Array([Number.NaN, Number.NaN]), 'sigmoid').valid).toBe(
+			false,
+		);
+		expect(validateMaskStats(new Float32Array([0.1, Number.NaN, 0.9]), 'clamp-01').valid).toBe(
+			false,
+		);
+		expect(validateMaskStats(new Float32Array([0, 0, 0, 0]), 'min-max').valid).toBe(false);
+		expect(validateMaskStats(new Float32Array([0, 0, 0, 0]), 'clamp-01').valid).toBe(false);
+		expect(validateMaskStats(new Float32Array([0.5, 0.5, 0.5, 0.5]), 'sigmoid').valid).toBe(
+			false,
+		);
+		expect(validateMaskStats(new Float32Array([1, 1, 1, 1]), 'sigmoid').valid).toBe(false);
+
+		const ok = validateMaskStats(new Float32Array([0.0, 0.2, 0.8, 1.0]), 'sigmoid');
+		expect(ok.valid).toBe(true);
+		expect(ok.min).toBeCloseTo(0, 5);
+		expect(ok.max).toBeCloseTo(1, 5);
+		expect(ok.mean).toBeCloseTo(0.5, 5);
+		expect(ok.range).toBeCloseTo(1, 5);
+
+		// Valid single-pixel mask and solid clamp-01 mask pass
+		expect(validateMaskStats(new Float32Array([0.8]), 'sigmoid').valid).toBe(true);
+		expect(validateMaskStats(new Float32Array([1, 1, 1, 1]), 'clamp-01').valid).toBe(true);
 	});
 });

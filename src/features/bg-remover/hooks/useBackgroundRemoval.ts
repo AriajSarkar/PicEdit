@@ -20,6 +20,7 @@ import {
 } from '@/features/bg-remover/types';
 import { formatBytes, formatSpeed, blobToDataUrl } from '@/lib/imageUtils';
 import {
+	deleteModelCacheEntry,
 	ensureModel,
 	getCachedModelMap,
 	preloadModel as preloadStoredModel,
@@ -27,8 +28,11 @@ import {
 } from '@/features/bg-remover/lib/modelStore';
 import {
 	detectWebGpuSupport,
-	runOrtBackgroundRemoval,
-} from '@/features/bg-remover/lib/ortInference';
+	isCorruptModelError,
+	runInferenceInWorker,
+	terminateInferenceWorker,
+	WebGpuRuntimeError,
+} from '@/features/bg-remover/lib/inferenceClient';
 import type { ModelExecutionProvider } from '@/features/bg-remover/lib/modelRegistry';
 import { computeWorkingDimensions } from '@/features/bg-remover/lib/ortTensor';
 import {
@@ -89,6 +93,7 @@ export interface ProcessImageOptions {
 	softAlpha?: SoftAlphaConfig;
 	refinement?: RefinementConfig;
 	lockMask?: Uint8Array | null;
+	forceRetryGpu?: boolean;
 }
 
 function toPostV2Options(refinement: RefinementConfig, isLocalZeroMb: boolean) {
@@ -165,10 +170,13 @@ export function useBackgroundRemoval() {
 	const [lastExecutionProvider, setLastExecutionProvider] =
 		useState<ModelExecutionProvider | null>(null);
 	const [lastWebGpuError, setLastWebGpuError] = useState<string | null>(null);
+	const [webGpuRuntimeFailed, setWebGpuRuntimeFailed] = useState(false);
 	const [lastError, setLastError] = useState<string | null>(null);
 
 	const cachedModesRef = useRef<Record<RemovalMode, boolean>>(INITIAL_CACHE_MAP);
+	const cacheStatusHydratedRef = useRef(false);
 	const webGpuStatusRef = useRef<WebGpuStatus>('checking');
+	const webGpuRuntimeFailedRef = useRef(false);
 
 	useEffect(() => {
 		cachedModesRef.current = cachedModes;
@@ -200,9 +208,11 @@ export function useBackgroundRemoval() {
 		[progressStore],
 	);
 
-	const resolveWebGpuAvailable = useCallback(async (): Promise<boolean> => {
-		if (webGpuStatusRef.current === 'available') return true;
-		if (webGpuStatusRef.current === 'unavailable') return false;
+	const resolveWebGpuAvailable = useCallback(async (forceRefresh = false): Promise<boolean> => {
+		if (!forceRefresh) {
+			if (webGpuStatusRef.current === 'available') return true;
+			if (webGpuStatusRef.current === 'unavailable') return false;
+		}
 		const available = await detectWebGpuSupport();
 		const status: WebGpuStatus = available ? 'available' : 'unavailable';
 		webGpuStatusRef.current = status;
@@ -219,6 +229,7 @@ export function useBackgroundRemoval() {
 				instant: true,
 				...map,
 			};
+			cacheStatusHydratedRef.current = true;
 			cachedModesRef.current = next;
 			setCachedModes(next);
 		} catch {
@@ -256,16 +267,29 @@ export function useBackgroundRemoval() {
 			myRunId: number,
 			signal: AbortSignal,
 			startedAt: number,
+			forceRetryGpu: boolean,
+			onInferenceStart: () => void,
 		): Promise<{
 			maskRgba: RgbaBuffer;
 			executionProvider: ModelExecutionProvider;
 			webGpuFallbackReason?: string;
 		}> => {
-			const alreadyCached = cachedModesRef.current[model];
+			const cacheHydrated = cacheStatusHydratedRef.current;
+			const alreadyCached = cacheHydrated && cachedModesRef.current[model];
 			const meta = MODEL_INFO[model];
-			const webGpuAvailable = device === 'gpu' ? await resolveWebGpuAvailable() : false;
+			const webGpuAvailable =
+				device === 'gpu' && !webGpuRuntimeFailedRef.current
+					? await resolveWebGpuAvailable(forceRetryGpu)
+					: false;
 
-			if (!alreadyCached) {
+			if (!cacheHydrated) {
+				updateProgress({
+					stage: 'processing',
+					progress: 10,
+					message: `Preparing ${meta.name}...`,
+					elapsed: performance.now() - startedAt,
+				});
+			} else if (!alreadyCached) {
 				updateProgress({
 					stage: 'downloading',
 					progress: 0,
@@ -283,9 +307,17 @@ export function useBackgroundRemoval() {
 				});
 			}
 
+			let redownloadingCorrupt = false;
 			const onDownloadProgress = (p: ModelDownloadProgress) => {
 				if (cancelledRef.current || myRunId !== runIdRef.current) return;
-				if (alreadyCached && p.bytesLoaded >= p.bytesTotal && p.speed === 0) return;
+				if (
+					alreadyCached &&
+					!redownloadingCorrupt &&
+					p.bytesLoaded >= p.bytesTotal &&
+					p.speed === 0
+				) {
+					return;
+				}
 
 				const pct = computeDownloadPercent(p.bytesLoaded, p.bytesTotal);
 				const eta = formatDownloadEta(p.bytesTotal - p.bytesLoaded, p.speed);
@@ -296,7 +328,7 @@ export function useBackgroundRemoval() {
 				updateProgress({
 					stage: 'downloading',
 					progress: pct,
-					message: `Downloading ${meta.name} · ${parts.join(' · ')}`,
+					message: `${redownloadingCorrupt ? 'Re-downloading' : 'Downloading'} ${meta.name} · ${parts.join(' · ')}`,
 					bytesLoaded: p.bytesLoaded,
 					bytesTotal: p.bytesTotal,
 					...(p.speed > 0 ? { speed: p.speed } : {}),
@@ -304,39 +336,78 @@ export function useBackgroundRemoval() {
 				});
 			};
 
-			const modelBytes = await ensureModel(model, {
+			let modelBytes = await ensureModel(model, {
 				signal,
 				onProgress: onDownloadProgress,
 			});
 			void refreshCacheStatus();
 
-			if (cancelledRef.current || myRunId !== runIdRef.current || signal.aborted) {
-				throw new DOMException('Processing cancelled', 'AbortError');
+			const runOnce = async (bytes: ArrayBuffer) => {
+				if (cancelledRef.current || myRunId !== runIdRef.current || signal.aborted) {
+					throw new DOMException('Processing cancelled', 'AbortError');
+				}
+				updateProgress({
+					stage: 'processing',
+					progress: 20,
+					message: getInferenceLoadMessage(
+						webGpuAvailable ? device : 'cpu',
+						webGpuStatusRef.current,
+					),
+					elapsed: performance.now() - startedAt,
+				});
+				onInferenceStart();
+				return runInferenceInWorker(inputRgba, {
+					model,
+					modelBytes: bytes,
+					device,
+					webGpuAvailable,
+					signal,
+					onProvider: (provider) => {
+						if (cancelledRef.current || myRunId !== runIdRef.current) return;
+						setLastExecutionProvider(provider);
+					},
+					onStatus: (message) => {
+						if (cancelledRef.current || myRunId !== runIdRef.current) return;
+						updateProgress({
+							stage: 'processing',
+							progress: 55,
+							message,
+							elapsed: performance.now() - startedAt,
+						});
+					},
+				});
+			};
+
+			let result;
+			try {
+				result = await runOnce(modelBytes);
+			} catch (err) {
+				if (
+					cancelledRef.current ||
+					myRunId !== runIdRef.current ||
+					signal.aborted ||
+					!isCorruptModelError(err)
+				) {
+					throw err;
+				}
+				redownloadingCorrupt = true;
+				updateProgress({
+					stage: 'downloading',
+					progress: 0,
+					message: `Cached ${meta.name} appears corrupted — re-downloading...`,
+					bytesLoaded: 0,
+					bytesTotal: meta.sizeBytes,
+					elapsed: performance.now() - startedAt,
+				});
+				await deleteModelCacheEntry(model);
+				void refreshCacheStatus();
+				modelBytes = await ensureModel(model, {
+					signal,
+					onProgress: onDownloadProgress,
+				});
+				void refreshCacheStatus();
+				result = await runOnce(modelBytes);
 			}
-
-			updateProgress({
-				stage: 'processing',
-				progress: 20,
-				message: getInferenceLoadMessage(device, webGpuStatusRef.current),
-				elapsed: performance.now() - startedAt,
-			});
-
-			const result = await runOrtBackgroundRemoval(inputRgba, {
-				model,
-				modelBytes,
-				device,
-				webGpuAvailable,
-				signal,
-				onStatus: (message) => {
-					if (cancelledRef.current || myRunId !== runIdRef.current) return;
-					updateProgress({
-						stage: 'processing',
-						progress: 55,
-						message,
-						elapsed: performance.now() - startedAt,
-					});
-				},
-			});
 
 			return {
 				maskRgba: { data: result.rgba, width: result.width, height: result.height },
@@ -368,8 +439,18 @@ export function useBackgroundRemoval() {
 			const softAlphaCfg = options?.softAlpha ?? DEFAULT_SOFT_ALPHA_CONFIG;
 			const refinementCfg = options?.refinement ?? DEFAULT_REFINEMENT_CONFIG;
 			const lockMask = options?.lockMask ?? null;
+			const forceRetryGpu = Boolean(options?.forceRetryGpu);
+			const shouldResetWebGpuFailure = forceRetryGpu || mode === 'birefnet_lite';
+			let activeMode: ResolvedRemovalMode | null = null;
+			let inferenceStarted = false;
 			setLastError(null);
-			setLastWebGpuError(null);
+			if (shouldResetWebGpuFailure) {
+				webGpuRuntimeFailedRef.current = false;
+				setWebGpuRuntimeFailed(false);
+				setLastWebGpuError(null);
+			} else if (!webGpuRuntimeFailedRef.current) {
+				setLastWebGpuError(null);
+			}
 			setLastExecutionProvider(null);
 			setIsProcessing(true);
 
@@ -409,7 +490,9 @@ export function useBackgroundRemoval() {
 						effectiveMode = 'instant';
 					} else {
 						const webGpuAvailable =
-							device === 'gpu' ? await resolveWebGpuAvailable() : false;
+							device === 'gpu' && !webGpuRuntimeFailedRef.current
+								? await resolveWebGpuAvailable(forceRetryGpu)
+								: false;
 						effectiveMode = pickAutoAiModel(
 							webGpuAvailable,
 							cachedModesRef.current,
@@ -421,7 +504,7 @@ export function useBackgroundRemoval() {
 					setLastResolvedMode(effectiveMode);
 				} else if (mode === 'birefnet_lite') {
 					const webGpuAvailable =
-						device === 'gpu' ? await resolveWebGpuAvailable() : false;
+						device === 'gpu' ? await resolveWebGpuAvailable(forceRetryGpu) : false;
 					if (!webGpuAvailable) {
 						effectiveMode = cachedModesRef.current.modnet ? 'modnet' : 'u2netp';
 						autoDecision = `Ultra requires WebGPU — switched to ${formatAutoDecision(effectiveMode).replace(/^Auto → /, '')}`;
@@ -437,6 +520,7 @@ export function useBackgroundRemoval() {
 					setLastAutoDecision(null);
 					setLastResolvedMode(mode);
 				}
+				activeMode = effectiveMode;
 
 				// ── Tier 0a: Soft Alpha Color-to-Alpha (0 MB, local WASM) ───────
 				if (effectiveMode === 'soft-alpha') {
@@ -550,9 +634,17 @@ export function useBackgroundRemoval() {
 					myRunId,
 					controller.signal,
 					t0,
+					forceRetryGpu,
+					() => {
+						inferenceStarted = true;
+					},
 				);
 				setLastExecutionProvider(executionProvider);
-				setLastWebGpuError(webGpuFallbackReason ?? null);
+				if (webGpuFallbackReason) {
+					webGpuRuntimeFailedRef.current = true;
+					setWebGpuRuntimeFailed(true);
+					setLastWebGpuError(webGpuFallbackReason);
+				}
 				if (cancelledRef.current || myRunId !== runIdRef.current) return null;
 
 				// ── Stage 3: Upsample mask to working resolution + post_process_v3 ─
@@ -611,6 +703,14 @@ export function useBackgroundRemoval() {
 				}
 				const msg = error instanceof Error ? error.message : 'Processing failed';
 				console.error('[bg-remover] processing failed:', error);
+				if (
+					error instanceof WebGpuRuntimeError ||
+					(inferenceStarted && activeMode === 'birefnet_lite')
+				) {
+					webGpuRuntimeFailedRef.current = true;
+					setWebGpuRuntimeFailed(true);
+					setLastWebGpuError(msg);
+				}
 				setLastError(msg);
 				updateProgress({ stage: 'error', progress: 0, message: msg });
 				return null;
@@ -727,6 +827,7 @@ export function useBackgroundRemoval() {
 		runIdRef.current++;
 		activeAbortRef.current?.abort();
 		activeAbortRef.current = null;
+		terminateInferenceWorker();
 		processingRef.current = false;
 		setIsProcessing(false);
 		progressStore.set({ stage: 'complete', progress: 0, message: 'Cancelled' });
@@ -736,7 +837,9 @@ export function useBackgroundRemoval() {
 		setLastAutoDecision(null);
 		setLastResolvedMode(null);
 		setLastExecutionProvider(null);
-		setLastWebGpuError(null);
+		if (!webGpuRuntimeFailedRef.current) {
+			setLastWebGpuError(null);
+		}
 		setLastError(null);
 	}, []);
 
@@ -751,6 +854,7 @@ export function useBackgroundRemoval() {
 		cachedModes,
 		refreshCacheStatus,
 		webGpuStatus,
+		webGpuRuntimeFailed,
 		lastAutoDecision,
 		lastResolvedMode,
 		lastExecutionProvider,

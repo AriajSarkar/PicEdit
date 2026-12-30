@@ -47,7 +47,7 @@ Hugging Face using pinned commit revisions and SHA-256 verification:
   `xuebinqin/U-2-Net`) — Apache-2.0 License.
 - `MODNet` (`Xenova/modnet`, quantized portrait matting export of
   `ZHKKKe/MODNet`) — Apache-2.0 License.
-- `BiRefNet_lite` (`jessolmstead/BiRefNet_lite-ONNX-webgpu`, WebGPU-rewritten
+- `BiRefNet_lite` (`wonfy/BiRefNet_lite-ONNX-webgpu`, WebGPU-rewritten
   FP16 export of `ZhengPeng7/BiRefNet_lite`) — MIT License.
 
 All prior AGPL-3.0 runtime code (`@imgly/background-removal`) and unused
