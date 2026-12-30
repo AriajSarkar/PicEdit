@@ -139,16 +139,30 @@ export function workerTimeout(
 	return Math.max(BASE_TIMEOUT_MS, Math.round(ms));
 }
 
-/** Map short format name to MIME type */
+/** Map a format or extension name to its canonical MIME type. */
 export function getMimeType(format: string): string {
-	switch (format) {
+	switch (format.trim().toLowerCase().replace(/^\./, '')) {
 		case 'jpeg':
+		case 'jpg':
 			return 'image/jpeg';
-		case 'webp':
-			return 'image/webp';
 		case 'png':
 			return 'image/png';
+		case 'webp':
+			return 'image/webp';
+		case 'avif':
+			return 'image/avif';
+		case 'bmp':
+			return 'image/bmp';
+		case 'tiff':
+		case 'tif':
+			return 'image/tiff';
+		case 'ico':
+			return 'image/x-icon';
+		case 'svg':
+			return 'image/svg+xml';
+		case 'pdf':
+			return 'application/pdf';
 		default:
-			return 'image/jpeg';
+			return 'application/octet-stream';
 	}
 }

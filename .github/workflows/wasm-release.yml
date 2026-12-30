@@ -1,0 +1,183 @@
+name: WASM Release
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'wasm/**'
+      - 'scripts/build-wasm.mjs'
+      - 'scripts/wasm-hash.mjs'
+      - '.github/workflows/wasm-release.yml'
+  pull_request:
+    paths:
+      - 'wasm/**'
+      - 'scripts/build-wasm.mjs'
+      - 'scripts/wasm-hash.mjs'
+      - '.github/workflows/wasm-release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: wasm-release-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+  WASM_PACK_VERSION: '0.15.2'
+  RUST_VERSION: '1.100.1'
+
+jobs:
+  build-wasm:
+    runs-on: ubuntu-24.04
+    outputs:
+      hash: ${{ steps.meta.outputs.hash }}
+      tag: ${{ steps.meta.outputs.tag }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Compute deterministic WASM hash
+        id: meta
+        run: |
+          HASH="$(bun scripts/wasm-hash.mjs --raw)"
+          TAG="wasm-${HASH}"
+          echo "hash=${HASH}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Computed WASM tag: ${TAG}"
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: wasm
+          shared-key: picedit-wasm-${{ env.RUST_VERSION }}
+          cache-on-failure: false
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+      - name: Cache wasm-pack binary
+        id: wasm-pack-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-pack
+          key: ${{ runner.os }}-wasm-pack-${{ env.WASM_PACK_VERSION }}-${{ env.RUST_VERSION }}
+
+      - name: Install pinned wasm-pack
+        if: steps.wasm-pack-cache.outputs.cache-hit != 'true'
+        run: cargo install wasm-pack --version "${WASM_PACK_VERSION}" --locked
+
+      - name: Build active WASM crates
+        run: bun scripts/build-wasm.mjs --strict
+
+      - name: Verify clean runtime artifacts and package release
+        env:
+          WASM_HASH: ${{ steps.meta.outputs.hash }}
+          WASM_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          LEAKS="$(find public/wasm -name '.gitignore' -o -name 'package.json' -o -name 'README.md')"
+          if [ -n "$LEAKS" ]; then
+            echo "ERROR: Forbidden wasm-pack files found in public/wasm/:"
+            echo "$LEAKS"
+            exit 1
+          fi
+
+          CRATES="pre-refinement post-refinement compressor resizer converter"
+          for crate in $CRATES; do
+            mod="${crate//-/_}"
+            test -f "public/wasm/${crate}/${mod}_bg.wasm"
+            test -f "public/wasm/${crate}/${mod}.js"
+          done
+
+          mkdir -p dist-wasm
+          ARCHIVE="dist-wasm/picedit-wasm-${WASM_HASH}.tar.gz"
+          CHECKSUM="dist-wasm/picedit-wasm-${WASM_HASH}.sha256"
+
+          tar -C public/wasm -czf "$ARCHIVE" \
+            pre-refinement \
+            post-refinement \
+            compressor \
+            resizer \
+            converter
+
+          (cd dist-wasm && sha256sum "picedit-wasm-${WASM_HASH}.tar.gz" > "picedit-wasm-${WASM_HASH}.sha256")
+
+          bun -e '
+            import { createHash } from "crypto";
+            import { readdirSync, readFileSync, writeFileSync } from "fs";
+            import { resolve } from "path";
+            const crates = ["pre-refinement", "post-refinement", "compressor", "resizer", "converter"];
+            const entries = {};
+            for (const crate of crates) {
+              const dir = resolve("public/wasm", crate);
+              entries[crate] = {};
+              for (const file of readdirSync(dir).sort()) {
+                const bytes = readFileSync(resolve(dir, file));
+                entries[crate][file] = {
+                  bytes: bytes.length,
+                  sha256: createHash("sha256").update(bytes).digest("hex"),
+                };
+              }
+            }
+            const manifest = {
+              tag: process.env.WASM_TAG,
+              hash: process.env.WASM_HASH,
+              rustc: process.env.RUST_VERSION,
+              wasmPack: process.env.WASM_PACK_VERSION,
+              crates: entries,
+            };
+            writeFileSync("dist-wasm/manifest.json", JSON.stringify(manifest, null, 2) + "\n");
+          '
+
+          ls -lh dist-wasm/
+          cat "$CHECKSUM"
+
+      - name: Upload packaged WASM artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: picedit-wasm-${{ steps.meta.outputs.hash }}
+          path: dist-wasm/*
+          retention-days: 7
+
+  publish:
+    needs: build-wasm
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download packaged WASM artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: picedit-wasm-${{ needs.build-wasm.outputs.hash }}
+          path: dist-wasm
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WASM_TAG: ${{ needs.build-wasm.outputs.tag }}
+          WASM_HASH: ${{ needs.build-wasm.outputs.hash }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view "$WASM_TAG" --repo "$REPO" >/dev/null 2>&1; then
+            echo "Release ${WASM_TAG} already exists; keeping immutable artifact."
+            exit 0
+          fi
+
+          gh release create "$WASM_TAG" dist-wasm/* \
+            --repo "$REPO" \
+            --target "${{ github.sha }}" \
+            --title "WASM Artifacts (${WASM_TAG})" \
+            --notes "Deterministic WASM build for ${WASM_TAG} (hash \`${WASM_HASH}\`, rustc \`${RUST_VERSION}\`, wasm-pack \`${WASM_PACK_VERSION}\`)."

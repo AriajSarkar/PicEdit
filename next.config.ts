@@ -7,8 +7,7 @@ const basePath = process.env.PAGES_BASE_PATH || '';
 const nextConfig: NextConfig = {
 	output: 'export',
 	images: { unoptimized: true },
-	basePath: basePath || undefined,
-	assetPrefix: basePath ? `${basePath}/` : undefined,
+	...(basePath ? { basePath, assetPrefix: `${basePath}/` } : {}),
 	env: {
 		NEXT_PUBLIC_BASE_PATH: basePath,
 	},

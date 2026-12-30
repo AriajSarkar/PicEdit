@@ -11,12 +11,17 @@ permissions:
   id-token: write
 
 concurrency:
-  group: "pages"
+  group: 'pages'
   cancel-in-progress: true
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
+  RUST_VERSION: '1.100.1'
+  WASM_PACK_VERSION: '0.15.2'
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -24,26 +29,76 @@ jobs:
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Cache Bun packages
+        uses: actions/cache@v4
         with:
-          node-version: "22"
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-
 
-      - name: Setup Rust
-        uses: dtolnay/rust-toolchain@stable
+      - name: Setup Rust (fallback when hash release is missing)
+        uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: ${{ env.RUST_VERSION }}
           targets: wasm32-unknown-unknown
 
-      - name: Install wasm-pack
-        uses: jetli/wasm-pack-action@v0.4.0
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: wasm
+          shared-key: picedit-wasm-${{ env.RUST_VERSION }}
+          cache-on-failure: false
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+      - name: Cache wasm-pack binary
+        id: wasm-pack-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/wasm-pack
+          key: ${{ runner.os }}-wasm-pack-${{ env.WASM_PACK_VERSION }}-${{ env.RUST_VERSION }}
+
+      - name: Install pinned wasm-pack
+        if: steps.wasm-pack-cache.outputs.cache-hit != 'true'
+        run: cargo install wasm-pack --version "${WASM_PACK_VERSION}" --locked
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Build
-        run: bun run build
+      - name: Fetch verified WASM artifacts (with Rust build fallback)
+        run: bun run fetch:wasm
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PICEDIT_ALLOW_BUILD_FALLBACK: '1'
+
+      - name: Build static export for GitHub Pages
+        run: bun run build:next
         env:
           PAGES_BASE_PATH: /PicEdit
+
+      - name: Verify required WASM files in out/wasm
+        run: |
+          set -euo pipefail
+          REQUIRED="
+            out/wasm/pre-refinement/pre_refinement_bg.wasm
+            out/wasm/post-refinement/post_refinement_bg.wasm
+            out/wasm/compressor/compressor_bg.wasm
+            out/wasm/resizer/resizer_bg.wasm
+            out/wasm/converter/converter_bg.wasm
+          "
+          for file in $REQUIRED; do
+            if [ ! -f "$file" ]; then
+              echo "ERROR: Missing required WASM artifact: $file"
+              exit 1
+            fi
+          done
+          LEAKS="$(find out/wasm -name '.gitignore' -o -name 'package.json' -o -name 'README.md')"
+          if [ -n "$LEAKS" ]; then
+            echo "ERROR: Forbidden wasm-pack files leaked into out/wasm/:"
+            echo "$LEAKS"
+            exit 1
+          fi
+          ls -lh out/wasm/*/*.wasm
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
@@ -57,7 +112,7 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: build
     steps:
       - name: Deploy to GitHub Pages

@@ -3,33 +3,31 @@ import Link from 'next/link';
 export function HeroSection() {
 	return (
 		<section className="relative pt-20 pb-16 sm:pt-28 sm:pb-24">
-			<div className="max-w-6xl mx-auto px-6 text-center">
-				<div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full border border-border bg-surface text-xs font-medium text-secondary mb-8">
-					<span
-						className="w-2 h-2 rounded-full bg-success animate-pulse [animation-iteration-count:3]"
-					/>
+			<div className="mx-auto max-w-6xl px-6 text-center">
+				<div className="border-border bg-surface text-secondary mb-8 inline-flex items-center gap-2 rounded-full border px-4 py-1.5 text-xs font-medium">
+					<span className="bg-success h-2 w-2 animate-pulse rounded-full [animation-iteration-count:3]" />
 					100% free &middot; No sign-up &middot; Runs in your browser
 				</div>
 
-				<h1 className="text-4xl sm:text-5xl md:text-6xl lg:text-7xl font-bold tracking-tight leading-[1.1] mb-6">
+				<h1 className="mb-6 text-4xl leading-[1.1] font-bold tracking-tight sm:text-5xl md:text-6xl lg:text-7xl">
 					Image tools that
 					<br />
 					<span className="text-gradient">others charge for.</span>
 				</h1>
 
-				<p className="text-lg sm:text-xl text-secondary max-w-2xl mx-auto mb-12 leading-relaxed">
+				<p className="text-secondary mx-auto mb-12 max-w-2xl text-lg leading-relaxed sm:text-xl">
 					Professional background removal, WASM-powered compression, and more. Private,
 					fast, and completely free.
 				</p>
 
-				<div className="flex flex-col sm:flex-row items-center justify-center gap-4">
+				<div className="flex flex-col items-center justify-center gap-4 sm:flex-row">
 					<Link
 						href="/bg-remover"
-						className="btn-primary px-8 py-3.5 text-base inline-flex items-center gap-2"
+						className="btn-primary inline-flex items-center gap-2 px-8 py-3.5 text-base"
 					>
 						Remove Background
 						<svg
-							className="w-4 h-4"
+							className="h-4 w-4"
 							fill="none"
 							stroke="currentColor"
 							viewBox="0 0 24 24"
@@ -44,11 +42,11 @@ export function HeroSection() {
 					</Link>
 					<Link
 						href="/img-compressor"
-						className="btn-secondary px-8 py-3.5 text-base inline-flex items-center gap-2"
+						className="btn-secondary inline-flex items-center gap-2 px-8 py-3.5 text-base"
 					>
 						Compress Images
 						<svg
-							className="w-4 h-4"
+							className="h-4 w-4"
 							fill="none"
 							stroke="currentColor"
 							viewBox="0 0 24 24"
@@ -64,7 +62,7 @@ export function HeroSection() {
 				</div>
 
 				{/* 3-Tap flow */}
-				<div className="mt-14 inline-flex flex-wrap items-center justify-center gap-3 sm:gap-6 px-5 sm:px-8 py-4 rounded-2xl border border-border bg-surface">
+				<div className="border-border bg-surface mt-14 inline-flex flex-wrap items-center justify-center gap-3 rounded-2xl border px-5 py-4 sm:gap-6 sm:px-8">
 					{[
 						{
 							step: '1',
@@ -80,14 +78,14 @@ export function HeroSection() {
 					].map((s, i) => (
 						<div key={s.step} className="flex items-center gap-3 sm:gap-4">
 							{i > 0 && (
-								<div className="hidden sm:flex items-center">
-									<div className="w-8 h-px bg-linear-to-r from-transparent via-border to-transparent" />
+								<div className="hidden items-center sm:flex">
+									<div className="via-border h-px w-8 bg-linear-to-r from-transparent to-transparent" />
 								</div>
 							)}
 							<div className="flex items-center gap-2">
-								<div className="w-8 h-8 rounded-full bg-accent-soft flex items-center justify-center">
+								<div className="bg-accent-soft flex h-8 w-8 items-center justify-center rounded-full">
 									<svg
-										className="w-4 h-4 text-accent"
+										className="text-accent h-4 w-4"
 										fill="none"
 										stroke="currentColor"
 										viewBox="0 0 24 24"
@@ -101,7 +99,7 @@ export function HeroSection() {
 									</svg>
 								</div>
 								<div className="text-left">
-									<p className="text-[10px] text-muted font-medium uppercase tracking-wider">
+									<p className="text-muted text-[10px] font-medium tracking-wider uppercase">
 										Step {s.step}
 									</p>
 									<p className="text-sm font-medium">{s.label}</p>

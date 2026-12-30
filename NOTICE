@@ -1,0 +1,43 @@
+PicEdit
+Copyright (c) 2026 AriajSarkar
+Repository: https://github.com/AriajSarkar/PicEdit
+
+Required Notice: Copyright (c) 2026 AriajSarkar (https://github.com/AriajSarkar/PicEdit)
+
+License
+-------
+PicEdit is licensed under the PolyForm Noncommercial License 1.0.0.
+See LICENSE in the repository root or:
+https://polyformproject.org/licenses/noncommercial/1.0.0
+
+Noncommercial use, personal projects, educational/research use, and public
+redistribution under these terms are permitted provided you retain the Required
+Notice and license reference above.
+
+Commercial / Dual Licensing
+---------------------------
+Commercial use, paid hosted SaaS deployments, and commercial redistribution are
+not granted under the PolyForm Noncommercial License 1.0.0.
+To request a separate commercial license, open a licensing inquiry via:
+https://github.com/AriajSarkar/PicEdit/issues
+
+Third-Party Dependencies & Attribution
+--------------------------------------
+Third-party packages, Rust crates, and vendored scripts remain under their
+respective upstream licenses:
+
+- `public/coi-serviceworker.js` — based on coi-serviceworker v0.1.7 by
+  Guido Zuidhof (MIT License).
+- Frontend & runtime dependencies — see `package.json` / `bun.lock` (Next.js,
+  React, Tailwind CSS, Motion, and others under MIT / Apache-2.0 / BSD licenses).
+- Rust/WASM dependencies — see `wasm/Cargo.toml` and `wasm/Cargo.lock`
+  (`wasm-bindgen`, `tiff`, `ravif`, `rgb`, `vtracer`, and their transitive
+  dependencies under their respective MIT / Apache-2.0 / BSD / ISC licenses).
+
+Known Transitional Dependency (AGPL-3.0)
+----------------------------------------
+`@imgly/background-removal` (currently listed in `package.json`) is licensed
+under AGPL-3.0. It is a transitional dependency scheduled to be replaced in
+Sprint 4 by MIT-licensed `onnxruntime-web` with permissive Apache-2.0/MIT
+segmentation models so that all PicEdit runtime dependencies are compatible
+with PolyForm Noncommercial 1.0.0 without copyleft license conflicts.

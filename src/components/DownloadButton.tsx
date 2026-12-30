@@ -6,7 +6,7 @@ import { motion } from 'motion/react';
 interface DownloadButtonProps {
 	onClick: () => void;
 	label?: string;
-	disabled?: boolean;
+	disabled?: boolean | undefined;
 	/** Button variant */
 	variant?: 'primary' | 'secondary';
 	/** Full width */
@@ -16,7 +16,7 @@ interface DownloadButtonProps {
 }
 
 const defaultIcon = (
-	<svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+	<svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 		<path
 			strokeLinecap="round"
 			strokeLinejoin="round"
@@ -38,12 +38,7 @@ export const DownloadButton = memo(function DownloadButton({
 		<motion.button
 			onClick={onClick}
 			disabled={disabled}
-			className={`
-        flex items-center justify-center gap-2 px-6 py-3 rounded-lg font-medium
-        transition-all disabled:opacity-50 disabled:cursor-not-allowed
-        ${fullWidth ? 'w-full' : ''}
-        ${variant === 'primary' ? 'btn-primary' : 'btn-secondary'}
-      `}
+			className={`flex items-center justify-center gap-2 rounded-lg px-6 py-3 font-medium transition-all disabled:cursor-not-allowed disabled:opacity-50 ${fullWidth ? 'w-full' : ''} ${variant === 'primary' ? 'btn-primary' : 'btn-secondary'} `}
 			whileHover={{ scale: disabled ? 1 : 1.02 }}
 			whileTap={{ scale: disabled ? 1 : 0.98 }}
 		>

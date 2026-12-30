@@ -1,0 +1,21 @@
+{
+	"extends": "./tsconfig.json",
+	"compilerOptions": {
+		"lib": ["ESNext", "WebWorker"],
+		"types": [],
+		"jsx": "preserve",
+		"paths": {
+			"@/*": ["./src/*"]
+		}
+	},
+	"include": [
+		"src/**/*Worker.ts",
+		"src/**/worker.ts",
+		"src/features/img-converter/lib/formatEncoders.ts",
+		"src/features/img-converter/lib/pdfBuilder.ts",
+		"src/features/img-converter/lib/workerTypes.ts",
+		"src/features/img-resizer/lib/dimensions.ts",
+		"src/features/img-resizer/lib/resizePresets.ts"
+	],
+	"exclude": ["node_modules", "out", ".next"]
+}

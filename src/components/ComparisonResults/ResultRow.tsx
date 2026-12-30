@@ -1,25 +1,25 @@
 'use client';
-/* eslint-disable @next/next/no-img-element */
-
 import { memo } from 'react';
 import { motion } from 'motion/react';
-import type { CompressionItem } from '@/img-compressor/hooks/useCompression';
-import type { ResizeItem } from '@/img-resizer/types';
-import type { ConversionItem } from '@/img-converter/hooks/useConversion';
+import type {
+	CompressionComparisonItem,
+	ConversionComparisonItem,
+	ResizeComparisonItem,
+} from '@/types/comparison';
 import { formatBytes } from '@/lib/imageUtils';
 import type { GlobalCompressionResultsProps } from './index';
 
 type ResultRowProps = {
-	item: CompressionItem | ResizeItem | ConversionItem;
+	item: CompressionComparisonItem | ResizeComparisonItem | ConversionComparisonItem;
 	props: GlobalCompressionResultsProps;
 };
 
 export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps) {
 	const isResize = props.mode === 'resize';
 	const isConvert = props.mode === 'convert';
-	const resizeItem = isResize ? (item as ResizeItem) : null;
-	const compressionItem = !isResize && !isConvert ? (item as CompressionItem) : null;
-	const conversionItem = isConvert ? (item as ConversionItem) : null;
+	const resizeItem = isResize ? (item as ResizeComparisonItem) : null;
+	const compressionItem = !isResize && !isConvert ? (item as CompressionComparisonItem) : null;
+	const conversionItem = isConvert ? (item as ConversionComparisonItem) : null;
 
 	const convertPreviewUrl =
 		isConvert &&
@@ -46,32 +46,32 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 			animate={{ opacity: 1, x: 0 }}
 			exit={{ opacity: 0, x: 20 }}
 			transition={{ duration: 0.2 }}
-			className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3 p-3 rounded-xl bg-elevated border border-border group"
+			className="bg-elevated border-border group flex flex-col gap-2.5 rounded-xl border p-3 sm:flex-row sm:items-center sm:gap-3"
 			style={{ contentVisibility: 'auto', containIntrinsicSize: '0 84px' }}
 		>
-			<div className="flex items-center gap-3 flex-1 min-w-0">
-				<div className="w-12 h-12 rounded-lg overflow-hidden shrink-0 bg-white/5">
+			<div className="flex min-w-0 flex-1 items-center gap-3">
+				<div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-white/5">
 					<img
 						src={thumbnailSrc}
 						alt={item.file.name}
-						className="w-full h-full object-cover"
+						className="h-full w-full object-cover"
 						loading="lazy"
 						decoding="async"
 					/>
 				</div>
 
-				<div className="flex-1 min-w-0">
-					<p className="text-sm text-foreground truncate font-medium">{item.file.name}</p>
+				<div className="min-w-0 flex-1">
+					<p className="text-foreground truncate text-sm font-medium">{item.file.name}</p>
 
 					{item.status === 'processing' && (
 						<div className="mt-1">
-							<div className="flex items-center justify-between gap-2 text-xs text-muted mb-1">
+							<div className="text-muted mb-1 flex items-center justify-between gap-2 text-xs">
 								<span className="truncate">{item.stage}</span>
 								<span className="shrink-0 tabular-nums">{item.progress}%</span>
 							</div>
-							<div className="w-full h-1 rounded-full bg-white/5 overflow-hidden">
+							<div className="h-1 w-full overflow-hidden rounded-full bg-white/5">
 								<motion.div
-									className="h-full bg-accent rounded-full"
+									className="bg-accent h-full rounded-full"
 									initial={{ width: 0 }}
 									animate={{ width: `${item.progress}%` }}
 								/>
@@ -79,51 +79,54 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 						</div>
 					)}
 
-					{!isResize && !isConvert && item.status === 'done' && compressionItem?.result && (
-						<div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
-							<span className="text-xs text-muted">
-								{formatBytes(compressionItem.result.originalSize)}
-							</span>
-							<svg
-								className="w-3 h-3 text-accent shrink-0"
-								fill="none"
-								viewBox="0 0 24 24"
-								stroke="currentColor"
-							>
-								<path
-									strokeLinecap="round"
-									strokeLinejoin="round"
-									strokeWidth={2}
-									d="M13 7l5 5m0 0l-5 5m5-5H6"
-								/>
-							</svg>
-							<span
-								className={`text-xs font-medium ${compressionItem.result.compressionRatio >= 0 ? 'text-green-400' : 'text-amber-400'}`}
-							>
-								{formatBytes(compressionItem.result.compressedSize)}
-							</span>
-							<span
-								className={`text-xs ${compressionItem.result.compressionRatio >= 0 ? 'text-green-400/70' : 'text-amber-400/70'}`}
-							>
-								({compressionItem.result.compressionRatio >= 0 ? '-' : '+'}
-								{Math.abs(compressionItem.result.compressionRatio).toFixed(1)}%)
-							</span>
-							{compressionItem.result.ssim !== undefined &&
-								compressionItem.result.ssim > 0 && (
-									<span className="text-xs text-muted">
-										SSIM: {compressionItem.result.ssim.toFixed(4)}
-									</span>
-								)}
-						</div>
-					)}
+					{!isResize &&
+						!isConvert &&
+						item.status === 'done' &&
+						compressionItem?.result && (
+							<div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+								<span className="text-muted text-xs">
+									{formatBytes(compressionItem.result.originalSize)}
+								</span>
+								<svg
+									className="text-accent h-3 w-3 shrink-0"
+									fill="none"
+									viewBox="0 0 24 24"
+									stroke="currentColor"
+								>
+									<path
+										strokeLinecap="round"
+										strokeLinejoin="round"
+										strokeWidth={2}
+										d="M13 7l5 5m0 0l-5 5m5-5H6"
+									/>
+								</svg>
+								<span
+									className={`text-xs font-medium ${compressionItem.result.compressionRatio >= 0 ? 'text-green-400' : 'text-amber-400'}`}
+								>
+									{formatBytes(compressionItem.result.compressedSize)}
+								</span>
+								<span
+									className={`text-xs ${compressionItem.result.compressionRatio >= 0 ? 'text-green-400/70' : 'text-amber-400/70'}`}
+								>
+									({compressionItem.result.compressionRatio >= 0 ? '-' : '+'}
+									{Math.abs(compressionItem.result.compressionRatio).toFixed(1)}%)
+								</span>
+								{compressionItem.result.ssim !== undefined &&
+									compressionItem.result.ssim > 0 && (
+										<span className="text-muted text-xs">
+											SSIM: {compressionItem.result.ssim.toFixed(4)}
+										</span>
+									)}
+							</div>
+						)}
 
 					{isResize && item.status === 'done' && resizeItem?.result && resizeDims && (
-						<div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5">
-							<span className="text-xs text-muted">
+						<div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+							<span className="text-muted text-xs">
 								{resizeItem.originalWidth}x{resizeItem.originalHeight}
 							</span>
 							<svg
-								className="w-3 h-3 text-accent shrink-0"
+								className="text-accent h-3 w-3 shrink-0"
 								fill="none"
 								viewBox="0 0 24 24"
 								stroke="currentColor"
@@ -135,22 +138,22 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 									d="M13 7l5 5m0 0l-5 5m5-5H6"
 								/>
 							</svg>
-							<span className="text-xs font-medium text-accent">
+							<span className="text-accent text-xs font-medium">
 								{resizeDims.width}x{resizeDims.height}
 							</span>
-							<span className="text-xs text-muted">
+							<span className="text-muted text-xs">
 								{formatBytes(resizeItem.result.newSize)}
 							</span>
 						</div>
 					)}
 
 					{isConvert && item.status === 'done' && conversionItem?.result && (
-						<div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 mt-0.5">
-							<span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono bg-white/5 text-muted uppercase">
+						<div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1">
+							<span className="text-muted inline-flex items-center rounded bg-white/5 px-1.5 py-0.5 font-mono text-[10px] uppercase">
 								{conversionItem.result.originalFormat}
 							</span>
 							<svg
-								className="w-3 h-3 text-accent shrink-0"
+								className="text-accent h-3 w-3 shrink-0"
 								fill="none"
 								viewBox="0 0 24 24"
 								stroke="currentColor"
@@ -162,13 +165,13 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 									d="M13 7l5 5m0 0l-5 5m5-5H6"
 								/>
 							</svg>
-							<span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] font-mono bg-accent/10 text-accent uppercase">
+							<span className="bg-accent/10 text-accent inline-flex items-center rounded px-1.5 py-0.5 font-mono text-[10px] uppercase">
 								{conversionItem.result.outputFormat}
 							</span>
-							<span className="text-xs text-muted">
+							<span className="text-muted text-xs">
 								{formatBytes(conversionItem.result.originalSize)}
 							</span>
-							<span className="text-xs text-muted">→</span>
+							<span className="text-muted text-xs">→</span>
 							<span
 								className={`text-xs font-medium ${conversionItem.result.compressionRatio >= 0 ? 'text-green-400' : 'text-amber-400'}`}
 							>
@@ -178,15 +181,16 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 					)}
 
 					{item.status === 'error' && (
-						<p className="text-xs text-red-400 mt-0.5 wrap-break-word">{item.error}</p>
+						<p className="mt-0.5 text-xs wrap-break-word text-red-400">{item.error}</p>
 					)}
 
 					{!isResize && !isConvert && item.status === 'pending' && (
-						<p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted mt-0.5">
+						<p className="text-muted mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
 							<span>{formatBytes(item.file.size)}</span>
 							{props.getEstimate && (
 								<span className="text-accent/70">
-									-&gt; ~{formatBytes(props.getEstimate(compressionItem!))} estimated
+									-&gt; ~{formatBytes(props.getEstimate(compressionItem!))}{' '}
+									estimated
 								</span>
 							)}
 							<span>- Ready to compress</span>
@@ -194,14 +198,14 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 					)}
 
 					{isConvert && item.status === 'pending' && (
-						<p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-muted mt-0.5">
+						<p className="text-muted mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
 							<span>{formatBytes(item.file.size)}</span>
 							<span>- Ready to convert</span>
 						</p>
 					)}
 
 					{isResize && item.status === 'pending' && resizeDims && (
-						<p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted mt-0.5">
+						<p className="text-muted mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
 							<span>
 								{resizeItem!.originalWidth}x{resizeItem!.originalHeight}
 							</span>
@@ -214,17 +218,17 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 				</div>
 			</div>
 
-			<div className="flex items-center justify-end gap-1.5 sm:gap-1 shrink-0 border-t border-white/5 pt-2 sm:border-t-0 sm:pt-0">
+			<div className="flex shrink-0 items-center justify-end gap-1.5 border-t border-white/5 pt-2 sm:gap-1 sm:border-t-0 sm:pt-0">
 				{item.status === 'pending' && !isResize && !isConvert && (
 					<button
 						type="button"
 						aria-label={`Compress ${item.file.name}`}
 						onClick={() => props.onCompress(item.id)}
-						className="inline-flex items-center justify-center min-w-10 min-h-10 sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-lg hover:bg-accent/10 text-accent transition-colors"
+						className="hover:bg-accent/10 text-accent inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors sm:min-h-0 sm:min-w-0 sm:p-1.5"
 						title="Compress"
 					>
 						<svg
-							className="w-4 h-4"
+							className="h-4 w-4"
 							fill="none"
 							viewBox="0 0 24 24"
 							stroke="currentColor"
@@ -244,11 +248,11 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 						type="button"
 						aria-label={`Convert ${item.file.name}`}
 						onClick={() => props.onConvert(item.id)}
-						className="inline-flex items-center justify-center min-w-10 min-h-10 sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-lg hover:bg-accent/10 text-accent transition-colors"
+						className="hover:bg-accent/10 text-accent inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors sm:min-h-0 sm:min-w-0 sm:p-1.5"
 						title="Convert"
 					>
 						<svg
-							className="w-4 h-4"
+							className="h-4 w-4"
 							fill="none"
 							viewBox="0 0 24 24"
 							stroke="currentColor"
@@ -268,11 +272,11 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 						type="button"
 						aria-label={`Resize ${item.file.name}`}
 						onClick={() => props.onResize(item.id)}
-						className="inline-flex items-center justify-center min-w-10 min-h-10 sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-lg hover:bg-accent/10 text-accent transition-colors"
+						className="hover:bg-accent/10 text-accent inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors sm:min-h-0 sm:min-w-0 sm:p-1.5"
 						title="Resize"
 					>
 						<svg
-							className="w-4 h-4"
+							className="h-4 w-4"
 							fill="none"
 							viewBox="0 0 24 24"
 							stroke="currentColor"
@@ -292,11 +296,11 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 						type="button"
 						aria-label={`Cancel processing ${item.file.name}`}
 						onClick={() => props.onCancel(item.id)}
-						className="inline-flex items-center justify-center min-w-10 min-h-10 sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-lg hover:bg-red-500/10 text-red-400 transition-colors"
+						className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 text-red-400 transition-colors hover:bg-red-500/10 sm:min-h-0 sm:min-w-0 sm:p-1.5"
 						title="Cancel"
 					>
 						<svg
-							className="w-4 h-4"
+							className="h-4 w-4"
 							fill="none"
 							viewBox="0 0 24 24"
 							stroke="currentColor"
@@ -314,11 +318,11 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 							type="button"
 							aria-label={`${isResize ? 'Re-resize' : 'Retry'} ${item.file.name}`}
 							onClick={() => props.onRetry(item.id)}
-							className="inline-flex items-center justify-center min-w-10 min-h-10 sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-lg hover:bg-amber-500/10 text-amber-400 transition-colors"
+							className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 text-amber-400 transition-colors hover:bg-amber-500/10 sm:min-h-0 sm:min-w-0 sm:p-1.5"
 							title={isResize ? 'Re-resize' : 'Retry with current settings'}
 						>
 							<svg
-								className="w-4 h-4"
+								className="h-4 w-4"
 								fill="none"
 								viewBox="0 0 24 24"
 								stroke="currentColor"
@@ -335,11 +339,11 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 							type="button"
 							aria-label={`Download ${item.file.name}`}
 							onClick={() => props.onDownload(item.id)}
-							className="inline-flex items-center justify-center min-w-10 min-h-10 sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-lg hover:bg-green-500/10 text-green-400 transition-colors"
+							className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 text-green-400 transition-colors hover:bg-green-500/10 sm:min-h-0 sm:min-w-0 sm:p-1.5"
 							title="Download"
 						>
 							<svg
-								className="w-4 h-4"
+								className="h-4 w-4"
 								fill="none"
 								viewBox="0 0 24 24"
 								stroke="currentColor"
@@ -357,11 +361,11 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 								type="button"
 								aria-label={`Share ${item.file.name}`}
 								onClick={() => props.onShare!(item.id)}
-								className="inline-flex items-center justify-center min-w-10 min-h-10 sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-lg hover:bg-accent/10 text-accent transition-colors"
+								className="hover:bg-accent/10 text-accent inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors sm:min-h-0 sm:min-w-0 sm:p-1.5"
 								title={props.canShare ? 'Share' : 'Share (mobile HTTPS)'}
 							>
 								<svg
-									className="w-4 h-4"
+									className="h-4 w-4"
 									fill="none"
 									viewBox="0 0 24 24"
 									stroke="currentColor"
@@ -383,11 +387,11 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 						type="button"
 						aria-label={`Retry ${item.file.name}`}
 						onClick={() => props.onRetry(item.id)}
-						className="inline-flex items-center justify-center min-w-10 min-h-10 sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-lg hover:bg-amber-500/10 text-amber-400 transition-colors"
+						className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 text-amber-400 transition-colors hover:bg-amber-500/10 sm:min-h-0 sm:min-w-0 sm:p-1.5"
 						title="Retry"
 					>
 						<svg
-							className="w-4 h-4"
+							className="h-4 w-4"
 							fill="none"
 							viewBox="0 0 24 24"
 							stroke="currentColor"
@@ -406,11 +410,11 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 					type="button"
 					aria-label={`Remove ${item.file.name}`}
 					onClick={() => props.onRemove(item.id)}
-					className="inline-flex items-center justify-center min-w-10 min-h-10 sm:min-w-0 sm:min-h-0 p-2 sm:p-1.5 rounded-lg hover:bg-red-500/10 text-muted hover:text-red-400 transition-colors opacity-100 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100"
+					className="text-muted inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 opacity-100 transition-colors hover:bg-red-500/10 hover:text-red-400 focus-visible:opacity-100 sm:min-h-0 sm:min-w-0 sm:p-1.5 sm:opacity-0 sm:group-hover:opacity-100"
 					title="Remove"
 				>
 					<svg
-						className="w-4 h-4"
+						className="h-4 w-4"
 						fill="none"
 						viewBox="0 0 24 24"
 						stroke="currentColor"

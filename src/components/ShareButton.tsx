@@ -2,7 +2,7 @@
 
 import { memo } from 'react';
 import { motion } from 'motion/react';
-import { useCanShareFiles } from '@/lib/shareUtils';
+import { useCanShareFiles } from '@/hooks/useCanShareFiles';
 
 interface ShareButtonProps {
 	onClick: () => void;
@@ -17,7 +17,7 @@ interface ShareButtonProps {
 
 const defaultIcon = (
 	<svg
-		className="w-4 h-4 shrink-0"
+		className="h-4 w-4 shrink-0"
 		fill="none"
 		stroke="currentColor"
 		viewBox="0 0 24 24"
@@ -59,14 +59,7 @@ export const ShareButton = memo(function ShareButton({
 			disabled={disabled}
 			aria-label={label}
 			title={!canShare ? 'Opens system share sheet on Android/iOS over HTTPS' : undefined}
-			className={`
-				flex items-center justify-center gap-2 rounded-lg font-medium
-				transition-all disabled:opacity-50 disabled:cursor-not-allowed
-				${sizeClasses}
-				${fullWidth ? 'w-full' : ''}
-				${!canShare ? 'opacity-85' : ''}
-				${variant === 'primary' ? 'btn-primary' : 'btn-secondary'}
-			`}
+			className={`flex items-center justify-center gap-2 rounded-lg font-medium transition-all disabled:cursor-not-allowed disabled:opacity-50 ${sizeClasses} ${fullWidth ? 'w-full' : ''} ${!canShare ? 'opacity-85' : ''} ${variant === 'primary' ? 'btn-primary' : 'btn-secondary'} `}
 			whileHover={{ scale: disabled ? 1 : 1.02 }}
 			whileTap={{ scale: disabled ? 1 : 0.98 }}
 		>

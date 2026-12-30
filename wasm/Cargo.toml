@@ -1,6 +1,13 @@
 [workspace]
-members = ["pre-refinement", "post-refinement", "server", "compressor", "resizer", "converter"]
+members = ["pre-refinement", "post-refinement", "compressor", "resizer", "converter"]
 resolver = "2"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = "deny"
+pedantic = "warn"
 
 [profile.release]
 opt-level = "z"

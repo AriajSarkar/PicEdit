@@ -28,7 +28,7 @@ export interface WorkerPoolConfig<TResult> {
 interface PendingOp<TResult> {
 	resolve: (result: TResult) => void;
 	reject: (err: Error) => void;
-	onProgress?: (stage: string, percent: number) => void;
+	onProgress?: ((stage: string, percent: number) => void) | undefined;
 	slot: WorkerSlot;
 	timer: ReturnType<typeof setTimeout> | null;
 }
@@ -236,10 +236,12 @@ export class WorkerPoolBridge<TResult> {
 	// ── Pick least-busy worker ────────────────────────────────────────────
 
 	private pickWorker(): WorkerSlot | null {
-		if (this.pool.length === 0) return null;
-		let best = this.pool[0];
+		const first = this.pool[0];
+		if (!first) return null;
+		let best = first;
 		for (let i = 1; i < this.pool.length; i++) {
-			if (this.pool[i].busy < best.busy) best = this.pool[i];
+			const slot = this.pool[i];
+			if (slot && slot.busy < best.busy) best = slot;
 		}
 		return best;
 	}

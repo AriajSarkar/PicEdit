@@ -132,6 +132,7 @@ export default function RootLayout({
 				{/* JSON-LD Structured Data for SEO */}
 				<script
 					type="application/ld+json"
+					// oxlint-disable-next-line react/no-danger
 					dangerouslySetInnerHTML={{
 						__html: JSON.stringify({
 							'@context': 'https://schema.org',

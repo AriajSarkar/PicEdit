@@ -1,29 +1,9 @@
 'use client';
 
 import { useState, useCallback, useRef, useMemo, useEffect } from 'react';
+import type { BatchItem, BatchItemStatus, ProcessFn } from '@/types/batch';
 
-// ─── Types ───────────────────────────────────────────────────────────────────
-
-export type BatchItemStatus = 'pending' | 'processing' | 'done' | 'error';
-
-export interface BatchItem {
-	id: string;
-	status: BatchItemStatus;
-	progress: number;
-	stage: string;
-	error?: string;
-}
-
-/**
- * Process function signature.
- * Receives the item, an AbortSignal for cancellation, and a progress callback.
- * Should return a partial update to merge into the item on success.
- */
-export type ProcessFn<T extends BatchItem> = (
-	item: T,
-	signal: AbortSignal,
-	onProgress: (stage: string, percent: number) => void,
-) => Promise<Partial<T>>;
+export type { BatchItem, BatchItemStatus, ProcessFn };
 
 interface UseBatchProcessorOptions<T extends BatchItem> {
 	/** The async function that processes a single item */
@@ -270,6 +250,7 @@ export function useBatchProcessor<T extends BatchItem>({
 			while (cursor < pending.length) {
 				if (batchAbortRef.current?.signal.aborted) return;
 				const id = pending[cursor++];
+				if (!id) continue;
 				// Skip if item was removed while waiting
 				if (!itemsRef.current.find((i) => i.id === id)) continue;
 				await processOne(id);
@@ -349,6 +330,7 @@ export function useBatchProcessor<T extends BatchItem>({
 			while (cursor < toRetry.length) {
 				if (batchAbortRef.current?.signal.aborted) return;
 				const id = toRetry[cursor++];
+				if (!id) continue;
 				if (!itemsRef.current.find((i) => i.id === id)) continue;
 				await processOne(id);
 			}

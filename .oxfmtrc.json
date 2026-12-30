@@ -1,0 +1,25 @@
+{
+	"semi": true,
+	"singleQuote": true,
+	"trailingComma": "all",
+	"printWidth": 100,
+	"tabWidth": 4,
+	"useTabs": true,
+	"bracketSpacing": true,
+	"arrowParens": "always",
+	"endOfLine": "lf",
+	"sortTailwindcss": {
+		"attributes": ["class", "className"],
+		"functions": ["clsx", "cn"]
+	},
+	"ignorePatterns": [
+		".next/**",
+		"out/**",
+		"build/**",
+		"public/wasm/**",
+		"public/workers/**",
+		"wasm/target/**",
+		"bun.lock",
+		"*.wasm"
+	]
+}

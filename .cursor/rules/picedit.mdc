@@ -1,0 +1,13 @@
+---
+description: PicEdit workspace rules — Next.js 16 static export, Bun-only, Tailwind v4 Dusk Terracotta tokens, feature-module isolation, Rust/WASM release pipeline, and PR-only hygiene.
+globs:
+alwaysApply: true
+---
+
+Follow `AGENTS.md` at the repository root and read the skills in `.agents/skills/`:
+- `minimal-change`: smallest clean diff, evidence before edits, zero slop or placeholder code.
+- `frontend-design`: deliberate render performance, local state, Obsidian Studio / Dusk Terracotta WCAG-AA tokens, `motion/react`.
+- `code-quality`: `<=300` LOC target (`>500` split), DRY, `src/features/<tool>/` isolation, pure `src/lib/` vs hooks in `src/hooks/`, typed workers/WASM.
+- Never commit personal paths, secrets, `temp/`, or generated `public/wasm/` binaries.
+- Never push directly to `main`; use feature branches and PRs.
+- Verify with `bun run lint`, `bun run format:check`, `bun run typecheck`, `bun run build:next`, and Rust checks (`cargo fmt`, `cargo clippy`, `cargo test`) when touching `wasm/`.

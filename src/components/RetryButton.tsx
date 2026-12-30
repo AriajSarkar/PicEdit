@@ -16,7 +16,7 @@ interface RetryButtonProps {
 }
 
 const retryIcon = (
-	<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+	<svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 		<path
 			strokeLinecap="round"
 			strokeLinejoin="round"
@@ -46,16 +46,11 @@ export const RetryButton = memo(function RetryButton({
 		<motion.button
 			onClick={onClick}
 			disabled={disabled}
-			className={`
-        inline-flex items-center justify-center gap-2 font-medium transition-all
-        disabled:opacity-50 disabled:cursor-not-allowed
-        ${
-			variant === 'single'
-				? `${sizeClasses} hover:bg-amber-500/10 text-amber-400 hover:text-amber-300`
-				: `${sizeClasses} bg-amber-500/10 border border-amber-500/30 text-amber-300 hover:bg-amber-500/20`
-		}
-        ${className}
-      `}
+			className={`inline-flex items-center justify-center gap-2 font-medium transition-all disabled:cursor-not-allowed disabled:opacity-50 ${
+				variant === 'single'
+					? `${sizeClasses} text-amber-400 hover:bg-amber-500/10 hover:text-amber-300`
+					: `${sizeClasses} border border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20`
+			} ${className} `}
 			whileHover={{ scale: disabled ? 1 : 1.02 }}
 			whileTap={{ scale: disabled ? 1 : 0.98 }}
 			title={displayLabel}

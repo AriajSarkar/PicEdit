@@ -17,7 +17,7 @@ interface SegmentedButtonsProps<T extends string> {
 	onChange: (value: T) => void;
 	/** Number of columns in the grid (default: options.length, capped at 6) */
 	columns?: number;
-	disabled?: boolean;
+	disabled?: boolean | undefined;
 	className?: string;
 	/** Visual variant */
 	variant?: 'default' | 'accent';
@@ -51,28 +51,23 @@ function SegmentedButtonsInner<T extends string>({
 					variant === 'accent'
 						? 'bg-accent/15 text-accent border-accent/30'
 						: 'bg-accent text-white shadow-lg shadow-accent/25';
-				const inactiveClass =
-					'bg-elevated text-muted hover:text-foreground border-border';
+				const inactiveClass = 'bg-elevated text-muted hover:text-foreground border-border';
 
 				return (
 					<button
 						key={opt.value}
 						onClick={() => onChange(opt.value)}
 						disabled={disabled}
-						className={`
-							py-3 sm:py-2 px-2 rounded-lg text-sm font-medium transition-all border
-							${isActive ? activeClass : inactiveClass}
-							disabled:opacity-50
-						`}
+						className={`rounded-lg border px-2 py-3 text-sm font-medium transition-all sm:py-2 ${isActive ? activeClass : inactiveClass} disabled:opacity-50`}
 					>
 						<span className="block">{opt.label}</span>
 						{opt.description && (
-							<span className="block text-[10px] opacity-60 mt-0.5">
+							<span className="mt-0.5 block text-[10px] opacity-60">
 								{opt.description}
 							</span>
 						)}
 						{opt.badge && (
-							<span className="block text-[10px] opacity-60 mt-0.5">{opt.badge}</span>
+							<span className="mt-0.5 block text-[10px] opacity-60">{opt.badge}</span>
 						)}
 					</button>
 				);

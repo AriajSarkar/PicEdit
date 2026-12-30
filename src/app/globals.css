@@ -83,11 +83,7 @@
 body {
 	background: var(--bg-primary);
 	color: var(--foreground);
-	font-family:
-		var(--font-sans),
-		system-ui,
-		-apple-system,
-		sans-serif;
+	font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
 }
 
 /* ── Glass morphism utilities ─────────────────────────────────── */
@@ -422,12 +418,7 @@ a:focus-visible,
 	left: 12px;
 	right: 12px;
 	height: 1px;
-	background: linear-gradient(
-		90deg,
-		transparent,
-		rgba(224, 122, 95, 0.25),
-		transparent
-	);
+	background: linear-gradient(90deg, transparent, rgba(224, 122, 95, 0.25), transparent);
 	border-radius: 1px;
 }
 
@@ -459,6 +450,6 @@ a:focus-visible,
 /* ── Scroll containment ───────────────────────────────────────── */
 
 .overflow-y-auto,
-[style*="overflow-y: auto"] {
+[style*='overflow-y: auto'] {
 	overscroll-behavior-y: contain;
 }

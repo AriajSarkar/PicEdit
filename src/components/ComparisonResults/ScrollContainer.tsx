@@ -71,7 +71,7 @@ export const ScrollContainer = memo(function ScrollContainer({
 	return (
 		<div className="relative">
 			<div
-				className="absolute top-0 left-0 right-0 h-6 z-10 pointer-events-none transition-opacity duration-200 rounded-t-xl"
+				className="pointer-events-none absolute top-0 right-0 left-0 z-10 h-6 rounded-t-xl transition-opacity duration-200"
 				style={{
 					opacity: showTopFade ? 1 : 0,
 					background: 'linear-gradient(to bottom, var(--bg-surface), transparent)',
@@ -89,7 +89,7 @@ export const ScrollContainer = memo(function ScrollContainer({
 				{children}
 			</div>
 			<div
-				className="absolute bottom-0 left-0 right-0 h-6 z-10 pointer-events-none transition-opacity duration-200 rounded-b-xl"
+				className="pointer-events-none absolute right-0 bottom-0 left-0 z-10 h-6 rounded-b-xl transition-opacity duration-200"
 				style={{
 					opacity: showBottomFade ? 1 : 0,
 					background: 'linear-gradient(to top, var(--bg-surface), transparent)',

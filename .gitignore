@@ -47,3 +47,8 @@ next-env.d.ts
 # Rust/WASM build artifacts
 wasm/target/
 wasm/*/pkg/
+wasm/lcov.info
+/public/wasm/
+
+# Local research & scratch notes
+temp/

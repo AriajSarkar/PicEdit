@@ -5,7 +5,7 @@
 // both the compressor and resizer hooks.
 // ═══════════════════════════════════════════════════════════════════
 
-import type { BatchItem } from '@/hooks/useBatchProcessor';
+import type { BatchItem } from '@/types/batch';
 
 /** Maximum dimension for thumbnail generation (2× display size for retina) */
 export const THUMB_MAX_SIZE = 88;

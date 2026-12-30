@@ -3,13 +3,13 @@ import { TOOLS } from '../_data/landing';
 
 export function ToolCards() {
 	return (
-		<section className="py-16 relative">
-			<div className="max-w-6xl mx-auto px-6">
-				<div className="text-center mb-12">
-					<p className="text-xs font-semibold uppercase tracking-widest text-accent mb-3">
+		<section className="relative py-16">
+			<div className="mx-auto max-w-6xl px-6">
+				<div className="mb-12 text-center">
+					<p className="text-accent mb-3 text-xs font-semibold tracking-widest uppercase">
 						Tools
 					</p>
-					<h2 className="text-2xl sm:text-3xl font-bold mb-3">
+					<h2 className="mb-3 text-2xl font-bold sm:text-3xl">
 						Professional Image Tools
 					</h2>
 					<p className="text-secondary">
@@ -24,32 +24,32 @@ export function ToolCards() {
 							<Component
 								key={tool.name}
 								href={tool.href}
-								className={`group card card-hover relative flex flex-col p-6 ${isReady ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'}`}
+								className={`group card card-hover relative flex flex-col p-6 ${isReady ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'}`}
 							>
 								{isReady && (
 									<div
-										className={`absolute inset-x-0 top-0 h-px bg-linear-to-r ${tool.gradient} opacity-0 group-hover:opacity-100 transition-opacity`}
+										className={`absolute inset-x-0 top-0 h-px bg-linear-to-r ${tool.gradient} opacity-0 transition-opacity group-hover:opacity-100`}
 									/>
 								)}
 								<span
-									className={`absolute top-4 right-4 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider rounded-full ${isReady ? 'bg-success-soft text-success' : 'bg-white/5 text-muted'}`}
+									className={`absolute top-4 right-4 rounded-full px-2.5 py-1 text-[10px] font-semibold tracking-wider uppercase ${isReady ? 'bg-success-soft text-success' : 'text-muted bg-white/5'}`}
 								>
 									{tool.badge}
 								</span>
 								<div
-									className={`w-12 h-12 rounded-xl ${tool.iconBg} flex items-center justify-center mb-4 text-secondary group-hover:text-foreground transition-colors`}
+									className={`h-12 w-12 rounded-xl ${tool.iconBg} text-secondary group-hover:text-foreground mb-4 flex items-center justify-center transition-colors`}
 								>
 									{tool.icon}
 								</div>
-								<h3 className="text-base font-semibold mb-2">{tool.name}</h3>
-								<p className="text-sm text-secondary leading-relaxed flex-1">
+								<h3 className="mb-2 text-base font-semibold">{tool.name}</h3>
+								<p className="text-secondary flex-1 text-sm leading-relaxed">
 									{tool.description}
 								</p>
 								{isReady && (
-									<div className="mt-4 flex items-center text-sm text-accent font-medium opacity-0 group-hover:opacity-100 translate-y-1 group-hover:translate-y-0 transition-all">
+									<div className="text-accent mt-4 flex translate-y-1 items-center text-sm font-medium opacity-0 transition-all group-hover:translate-y-0 group-hover:opacity-100">
 										<span>Get started</span>
 										<svg
-											className="w-4 h-4 ml-1 group-hover:translate-x-1 transition-transform"
+											className="ml-1 h-4 w-4 transition-transform group-hover:translate-x-1"
 											fill="none"
 											stroke="currentColor"
 											viewBox="0 0 24 24"

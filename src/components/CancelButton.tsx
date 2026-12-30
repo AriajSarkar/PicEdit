@@ -16,7 +16,7 @@ interface CancelButtonProps {
 }
 
 const cancelIcon = (
-	<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+	<svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 		<path
 			strokeLinecap="round"
 			strokeLinejoin="round"
@@ -33,7 +33,7 @@ const cancelIcon = (
 );
 
 const stopIcon = (
-	<svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+	<svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
 		<path
 			strokeLinecap="round"
 			strokeLinejoin="round"
@@ -64,16 +64,11 @@ export const CancelButton = memo(function CancelButton({
 		<motion.button
 			onClick={onClick}
 			disabled={disabled}
-			className={`
-        inline-flex items-center justify-center gap-2 font-medium transition-all
-        disabled:opacity-50 disabled:cursor-not-allowed
-        ${
-			variant === 'single'
-				? `${sizeClasses} hover:bg-red-500/10 text-red-400 hover:text-red-300`
-				: `${sizeClasses} bg-red-500/10 border border-red-500/30 text-red-300 hover:bg-red-500/20`
-		}
-        ${className}
-      `}
+			className={`inline-flex items-center justify-center gap-2 font-medium transition-all disabled:cursor-not-allowed disabled:opacity-50 ${
+				variant === 'single'
+					? `${sizeClasses} text-red-400 hover:bg-red-500/10 hover:text-red-300`
+					: `${sizeClasses} border border-red-500/30 bg-red-500/10 text-red-300 hover:bg-red-500/20`
+			} ${className} `}
 			whileHover={{ scale: disabled ? 1 : 1.02 }}
 			whileTap={{ scale: disabled ? 1 : 0.98 }}
 			title={displayLabel}
