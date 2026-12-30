@@ -118,7 +118,7 @@ export const ModePicker = memo(function ModePicker({
 							aria-pressed={active}
 							title={
 								requiresWebGpu
-									? `${meta.name} requires WebGPU — open in Chrome or Edge with WebGPU enabled`
+									? `${meta.name} requires WebGPU — unavailable in this browser/GPU setup`
 									: meta.description
 							}
 							className={`flex min-h-14 flex-col items-start justify-between rounded-xl border px-3 py-2 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
@@ -166,8 +166,9 @@ export const ModePicker = memo(function ModePicker({
 						aria-hidden="true"
 					/>
 					<span>
-						CPU mode uses lite models. Open in Chrome or Edge with WebGPU for Ultra AI
-						(BiRefNet-lite) and sharper cutouts.
+						WebGPU is unavailable in this browser — using CPU lite models. Enable GPU /
+						WebGPU (Linux Chrome: chrome://flags/#enable-unsafe-webgpu) for Ultra AI
+						(BiRefNet-lite).
 					</span>
 				</p>
 			)}

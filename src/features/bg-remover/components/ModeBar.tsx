@@ -80,7 +80,7 @@ export const ModeBar = memo(function ModeBar({
 								aria-pressed={active}
 								title={
 									requiresWebGpu
-										? `${meta.name} requires WebGPU — open in Chrome or Edge with WebGPU enabled`
+										? `${meta.name} requires WebGPU — unavailable in this browser/GPU setup`
 										: `${meta.name} · ${meta.size}${licensePart}${cached ? ' (cached)' : ''} — ${meta.description}`
 								}
 								className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-8 sm:px-3 ${
@@ -159,8 +159,9 @@ export const ModeBar = memo(function ModeBar({
 						aria-hidden="true"
 					/>
 					<span>
-						CPU mode uses lite models. Open in Chrome or Edge with WebGPU for Ultra AI
-						(BiRefNet-lite) and sharper cutouts.
+						WebGPU is unavailable in this browser — using CPU lite models. Enable GPU /
+						WebGPU (Linux Chrome: chrome://flags/#enable-unsafe-webgpu) for Ultra AI
+						(BiRefNet-lite).
 					</span>
 				</p>
 			)}
