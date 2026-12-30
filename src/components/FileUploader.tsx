@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useRef, useState, memo } from 'react';
-import { motion } from 'motion/react';
 
 function matchesAcceptedFile(accept: string, file: File): boolean {
 	const rules = accept
@@ -30,7 +29,7 @@ interface FileUploaderProps {
 	/** Accept filter (default: "image/*") */
 	accept?: string;
 	/** Disable the uploader */
-	disabled?: boolean;
+	disabled?: boolean | undefined;
 	/** Title text */
 	title?: string;
 	/** Subtitle text */
@@ -67,7 +66,8 @@ export const FileUploader = memo(function FileUploader({
 		(fileList: FileList | null) => {
 			if (!fileList) return;
 			const files = Array.from(fileList).filter((f) => matchesAcceptedFile(accept, f));
-			if (files.length) onFilesSelect(multiple ? files : [files[0]]);
+			const first = files[0];
+			if (first) onFilesSelect(multiple ? files : [first]);
 		},
 		[onFilesSelect, multiple, accept],
 	);
@@ -101,36 +101,36 @@ export const FileUploader = memo(function FileUploader({
 					if (file && matchesAcceptedFile(accept, file)) files.push(file);
 				}
 			}
-			if (files.length) onFilesSelect(multiple ? files : [files[0]]);
+			const first = files[0];
+			if (first) onFilesSelect(multiple ? files : [first]);
 		},
 		[disabled, onFilesSelect, multiple, accept],
 	);
 
 	return (
-		<motion.div
+		<div
+			role="button"
+			aria-label={title}
+			aria-disabled={disabled || undefined}
 			onClick={() => !disabled && inputRef.current?.click()}
+			onKeyDown={(e) => {
+				if (disabled) return;
+				if (e.key === 'Enter' || e.key === ' ') {
+					e.preventDefault();
+					inputRef.current?.click();
+				}
+			}}
 			onDrop={handleDrop}
 			onDragOver={handleDragOver}
 			onDragLeave={() => setIsDragging(false)}
 			onPaste={handlePaste}
-			tabIndex={0}
+			tabIndex={disabled ? -1 : 0}
 			style={{ minHeight }}
-			className={`
-        relative flex flex-col items-center justify-center group
-        w-full overflow-hidden rounded-2xl border-2 border-dashed
-        py-8 px-2 sm:py-10 sm:px-4
-        transition-all duration-200 cursor-pointer
-        focus:outline-none focus:ring-2 focus:ring-accent/50
-        ${
-			isDragging
-				? `border-accent bg-accent/10 shadow-[0_0_30px_rgba(224,122,95,0.1)]`
-				: 'border-border hover:border-accent/40 bg-elevated/50'
-		}
-        ${disabled ? 'pointer-events-none opacity-50' : ''}
-        ${accentClass ?? ''}
-      `}
-			initial={{ opacity: 0, y: 20 }}
-			animate={{ opacity: 1, y: 0 }}
+			className={`group focus:ring-accent/50 relative flex w-full cursor-pointer flex-col items-center justify-center overflow-hidden rounded-2xl border-2 border-dashed px-2 py-8 transition-all duration-200 focus:ring-2 focus:outline-none sm:px-4 sm:py-10 ${
+				isDragging
+					? `border-accent bg-accent/10 shadow-[0_0_30px_rgba(168,87,62,0.12)]`
+					: 'border-border hover:border-accent/40 bg-elevated/50'
+			} ${disabled ? 'pointer-events-none opacity-50' : ''} ${accentClass ?? ''} `}
 		>
 			<input
 				ref={inputRef}
@@ -146,11 +146,11 @@ export const FileUploader = memo(function FileUploader({
 			/>
 
 			{children || (
-				<div className="flex flex-col items-center gap-3 sm:gap-4 px-3 sm:px-6 w-full max-w-full text-center">
+				<div className="flex w-full max-w-full flex-col items-center gap-3 px-3 text-center sm:gap-4 sm:px-6">
 					{/* Icon */}
-					<div className="p-3.5 sm:p-4 rounded-2xl bg-accent/10 shadow-lg shadow-accent/5 transition-transform group-hover:scale-105">
+					<div className="bg-accent/10 shadow-accent/5 rounded-2xl p-3.5 shadow-lg transition-transform group-hover:scale-105 sm:p-4">
 						<svg
-							className="w-9 h-9 sm:w-10 sm:h-10 text-accent"
+							className="text-accent-text h-9 w-9 sm:h-10 sm:w-10"
 							fill="none"
 							viewBox="0 0 24 24"
 							stroke="currentColor"
@@ -165,16 +165,18 @@ export const FileUploader = memo(function FileUploader({
 					</div>
 
 					<div className="max-w-full">
-						<p className="text-foreground font-medium text-base sm:text-lg">{title}</p>
-						<p className="text-muted text-xs sm:text-sm max-w-sm mx-auto mt-1">{subtitle}</p>
+						<p className="text-foreground text-base font-medium sm:text-lg">{title}</p>
+						<p className="text-muted mx-auto mt-1 max-w-sm text-xs sm:text-sm">
+							{subtitle}
+						</p>
 					</div>
 
 					{formats.length > 0 && (
-						<div className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 max-w-full text-xs text-muted">
+						<div className="text-muted flex max-w-full flex-wrap items-center justify-center gap-1.5 text-xs sm:gap-2">
 							{formats.map((fmt) => (
 								<span
 									key={fmt}
-									className="px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-md bg-white/5 border border-white/6 hover:border-accent/20 transition-colors"
+									className="hover:border-accent/20 rounded-md border border-white/6 bg-white/5 px-2 py-0.5 transition-colors sm:px-2.5 sm:py-1"
 								>
 									{fmt}
 								</span>
@@ -183,16 +185,16 @@ export const FileUploader = memo(function FileUploader({
 					)}
 
 					{showPasteHint && (
-						<div className="hidden sm:flex items-center gap-3 text-xs text-muted">
+						<div className="text-muted hidden items-center gap-3 text-xs sm:flex">
 							<span className="flex items-center gap-1">
-								<kbd className="px-1.5 py-0.5 rounded bg-white/5 border border-white/10 text-[10px]">
+								<kbd className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px]">
 									Ctrl+V
 								</kbd>
 								Paste
 							</span>
 							{multiple && (
 								<>
-									<span className="w-px h-3 bg-white/10" />
+									<span className="h-3 w-px bg-white/10" />
 									<span>Multiple files OK</span>
 								</>
 							)}
@@ -201,10 +203,10 @@ export const FileUploader = memo(function FileUploader({
 
 					{/* Mobile: simpler hint */}
 					{showPasteHint && multiple && (
-						<p className="sm:hidden text-xs text-muted">Multiple files supported</p>
+						<p className="text-muted text-xs sm:hidden">Multiple files supported</p>
 					)}
 				</div>
 			)}
-		</motion.div>
+		</div>
 	);
 });

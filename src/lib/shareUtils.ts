@@ -1,65 +1,30 @@
-'use client';
-
-import { useSyncExternalStore } from 'react';
+import { getOutputFilename } from './fileUtils';
+import { getMimeType } from './imageUtils';
 
 export type ShareStatus = 'shared' | 'aborted' | 'blocked' | 'unsupported' | 'error';
 
 export interface ShareResult {
 	status: ShareStatus;
-	message?: string;
+	message?: string | undefined;
 }
 
 export interface ShareableItem {
 	id: string;
 	file: File;
 	status: string;
-	result?: {
-		blob: Blob;
-		format: string;
-	};
+	result?:
+		| {
+				blob: Blob;
+				format: string;
+		  }
+		| undefined;
 }
 
-/** Map a format or extension name to its canonical MIME type. */
-export function getMimeTypeForFormat(format: string): string {
-	switch (format.trim().toLowerCase().replace(/^\./, '')) {
-		case 'jpeg':
-		case 'jpg':
-			return 'image/jpeg';
-		case 'png':
-			return 'image/png';
-		case 'webp':
-			return 'image/webp';
-		case 'avif':
-			return 'image/avif';
-		case 'bmp':
-			return 'image/bmp';
-		case 'tiff':
-		case 'tif':
-			return 'image/tiff';
-		case 'ico':
-			return 'image/x-icon';
-		case 'svg':
-			return 'image/svg+xml';
-		case 'pdf':
-			return 'application/pdf';
-		default:
-			return 'application/octet-stream';
-	}
-}
-
-/** Build an output filename by stripping any existing extension and appending suffix + format ext. */
-export function getOutputFilename(originalName: string, suffix: string, format: string): string {
-	const normalizedFormat = format.trim().toLowerCase().replace(/^\./, '');
-	const ext = normalizedFormat === 'jpeg' ? 'jpg' : normalizedFormat || 'bin';
-	const lastDot = originalName.lastIndexOf('.');
-	const baseName = lastDot > 0 ? originalName.slice(0, lastDot) : originalName;
-	const cleanSuffix = suffix ? (suffix.startsWith('-') ? suffix : `-${suffix}`) : '';
-	return `${baseName || 'file'}${cleanSuffix}.${ext}`;
-}
+export { getOutputFilename };
 
 /** Wrap a Blob in a File with a proper MIME type derived from format (or blob fallback). */
 export function buildOutputFile(blob: Blob, filename: string, format: string): File {
-	const mappedMime = getMimeTypeForFormat(format);
+	const mappedMime = getMimeType(format);
 	const mimeType =
 		mappedMime !== 'application/octet-stream' ? mappedMime : blob.type || mappedMime;
 	return new File([blob], filename, { type: mimeType, lastModified: Date.now() });
@@ -83,20 +48,6 @@ export function isFileShareSupported(): boolean {
 	}
 }
 
-const subscribeNoop = () => () => {};
-
-/**
- * Hydration-safe hook reporting whether the current browser supports Web Share with files.
- * Returns `false` during SSR and initial hydration render, then updates on the client.
- */
-export function useCanShareFiles(): boolean {
-	return useSyncExternalStore(
-		subscribeNoop,
-		() => isFileShareSupported(),
-		() => false,
-	);
-}
-
 /** Check whether the browser reports support for sharing the exact provided File array. */
 export function canShareFiles(files: File[]): boolean {
 	if (files.length === 0 || typeof navigator === 'undefined') return false;
@@ -113,7 +64,7 @@ export function canShareFiles(files: File[]): boolean {
 /** Share one or more File objects using the system share sheet. */
 export async function shareFiles(
 	files: File[],
-	options?: { title?: string; text?: string },
+	options?: { title?: string | undefined; text?: string | undefined },
 ): Promise<ShareResult> {
 	if (files.length === 0) {
 		return { status: 'error', message: 'No files to share.' };
@@ -123,9 +74,12 @@ export async function shareFiles(
 		typeof navigator.share !== 'function' ||
 		typeof navigator.canShare !== 'function'
 	) {
+		const isInsecureHttp = typeof window !== 'undefined' && !window.isSecureContext;
 		return {
 			status: 'unsupported',
-			message: 'Sharing files is not supported on this browser.',
+			message: isInsecureHttp
+				? 'Direct sharing requires HTTPS (blocked on plain http:// links). Tap Download instead, or open the HTTPS site on your phone.'
+				: 'Direct sharing is not supported on this browser — use Download instead.',
 		};
 	}
 	if (!canShareFiles(files)) {
@@ -207,8 +161,9 @@ export async function shareAll<T extends ShareableItem>(
 		return { status: 'error', message: 'No completed files to share.' };
 	}
 	const files = done.map((item) => {
-		const filename = getOutputFilename(item.file.name, suffix, item.result!.format);
-		return buildOutputFile(item.result!.blob, filename, item.result!.format);
+		const result = item.result!;
+		const filename = getOutputFilename(item.file.name, suffix, result.format);
+		return buildOutputFile(result.blob, filename, result.format);
 	});
 	if (files.length > 1 && !canShareFiles(files)) {
 		return {

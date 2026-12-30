@@ -9,13 +9,28 @@
 /// - Same or faster speed (running sum vs 3x3 convolution)
 ///
 /// Uses luminance-proportional scaling to preserve color ratios.
+#[allow(clippy::inline_always)]
 #[inline(always)]
 fn rgb_to_lum_f32(r: u8, g: u8, b: u8) -> f32 {
-    r as f32 * 0.299 + g as f32 * 0.587 + b as f32 * 0.114
+    // BT.709 luma coefficients matching post-refinement and clahe.
+    f32::from(r) * 0.2126 + f32::from(g) * 0.7152 + f32::from(b) * 0.0722
 }
 
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
 pub fn unsharp_mask(rgba: &mut [u8], w: usize, h: usize, strength: f32) {
-    if h < 3 || w < 3 {
+    if h < 3 || w < 3 || !strength.is_finite() || strength <= 0.0 {
+        return;
+    }
+
+    let Some(expected) = w.checked_mul(h).and_then(|n| n.checked_mul(4)) else {
+        return;
+    };
+    if rgba.len() != expected {
         return;
     }
 
@@ -89,21 +104,18 @@ pub fn unsharp_mask(rgba: &mut [u8], w: usize, h: usize, strength: f32) {
     }
 
     // Step 3: Apply unsharp mask: new_lum = lum + strength * (lum - blurred)
-    // Use luminance ratio to scale RGB channels proportionally
-    for i in 0..npx {
-        let old_lum = lum[i];
+    // Use f32 luminance ratio to scale RGB channels proportionally without banding.
+    for (i, &old_lum) in lum.iter().enumerate() {
         if old_lum < 1.0 {
             continue;
         }
 
         let detail = old_lum - blurred[i];
         let new_lum = (old_lum + strength * detail).clamp(0.0, 255.0);
-
-        // Fixed-point scale: (new_lum << 16) / old_lum
-        let scale_fp = ((new_lum as u32) << 16) / (old_lum as u32).max(1);
+        let scale = new_lum / old_lum;
         let off = i * 4;
-        rgba[off] = ((rgba[off] as u32 * scale_fp) >> 16).min(255) as u8;
-        rgba[off + 1] = ((rgba[off + 1] as u32 * scale_fp) >> 16).min(255) as u8;
-        rgba[off + 2] = ((rgba[off + 2] as u32 * scale_fp) >> 16).min(255) as u8;
+        rgba[off] = (f32::from(rgba[off]) * scale).round().clamp(0.0, 255.0) as u8;
+        rgba[off + 1] = (f32::from(rgba[off + 1]) * scale).round().clamp(0.0, 255.0) as u8;
+        rgba[off + 2] = (f32::from(rgba[off + 2]) * scale).round().clamp(0.0, 255.0) as u8;
     }
 }

@@ -2,7 +2,7 @@
 // Background Remover Types
 // ═══════════════════════════════════════════════════════════════════
 
-import type { OutputFormat } from './image';
+import type { ImageInfo, OutputFormat } from './image';
 
 export type DeviceType = 'cpu' | 'gpu';
 export type ModelType = 'isnet' | 'isnet_fp16' | 'isnet_quint8';
@@ -39,7 +39,7 @@ export interface HistoryItem {
 	device: DeviceType;
 	timestamp: number;
 	editorState: EditorState;
-	imageInfo: import('./image').ImageInfo;
+	imageInfo: ImageInfo;
 }
 
 export type ProcessingStage =

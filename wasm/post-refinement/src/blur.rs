@@ -1,24 +1,27 @@
-/// Separable box blur for alpha feathering.
+/// Separable box blur, unknown-band feathering, and unknown-band choke/expand.
 ///
-/// Two-pass running sum: O(1) per pixel regardless of radius.
-/// Horizontal pass → Vertical pass.
+/// Running-sum horizontal -> vertical pass is O(1) per pixel regardless of radius.
+#[must_use]
+#[allow(clippy::cast_precision_loss)]
 pub fn box_blur_separable(alpha: &[f32], w: usize, h: usize, radius: usize) -> Vec<f32> {
-    if radius == 0 {
+    let Some(npx) = w.checked_mul(h) else {
+        return Vec::new();
+    };
+    if w == 0 || h == 0 || alpha.len() != npx {
         return alpha.to_vec();
     }
-
-    let npx = w * h;
-    let r = radius as isize;
+    if radius == 0 {
+        return alpha.iter().map(|&v| v.clamp(0.0, 1.0)).collect();
+    }
 
     // Horizontal pass
     let mut temp = vec![0.0f32; npx];
     for y in 0..h {
         let row = y * w;
         let mut sum = 0.0f32;
-        let mut count = 0i32;
+        let mut count = 0usize;
 
-        // Initialize window
-        for x in 0..=(radius.min(w - 1)) {
+        for x in 0..=radius.min(w - 1) {
             sum += alpha[row + x];
             count += 1;
         }
@@ -30,9 +33,8 @@ pub fn box_blur_separable(alpha: &[f32], w: usize, h: usize, radius: usize) -> V
                 sum += alpha[row + add_x];
                 count += 1;
             }
-            let rem_x = x as isize - r - 1;
-            if rem_x >= 0 {
-                sum -= alpha[row + rem_x as usize];
+            if let Some(rem_x) = x.checked_sub(radius + 1) {
+                sum -= alpha[row + rem_x];
                 count -= 1;
             }
             temp[row + x] = sum / count as f32;
@@ -43,13 +45,13 @@ pub fn box_blur_separable(alpha: &[f32], w: usize, h: usize, radius: usize) -> V
     let mut output = vec![0.0f32; npx];
     for x in 0..w {
         let mut sum = 0.0f32;
-        let mut count = 0i32;
+        let mut count = 0usize;
 
-        for y in 0..=(radius.min(h - 1)) {
+        for y in 0..=radius.min(h - 1) {
             sum += temp[y * w + x];
             count += 1;
         }
-        output[x] = sum / count as f32;
+        output[x] = (sum / count as f32).clamp(0.0, 1.0);
 
         for y in 1..h {
             let add_y = y + radius;
@@ -57,9 +59,8 @@ pub fn box_blur_separable(alpha: &[f32], w: usize, h: usize, radius: usize) -> V
                 sum += temp[add_y * w + x];
                 count += 1;
             }
-            let rem_y = y as isize - r - 1;
-            if rem_y >= 0 {
-                sum -= temp[rem_y as usize * w + x];
+            if let Some(rem_y) = y.checked_sub(radius + 1) {
+                sum -= temp[rem_y * w + x];
                 count -= 1;
             }
             output[y * w + x] = (sum / count as f32).clamp(0.0, 1.0);
@@ -67,4 +68,95 @@ pub fn box_blur_separable(alpha: &[f32], w: usize, h: usize, radius: usize) -> V
     }
 
     output
+}
+
+/// Three-pass separable box blur approximating a Gaussian kernel without single-pass box ringing.
+#[must_use]
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+pub fn gaussian_blur_3pass(alpha: &[f32], w: usize, h: usize, radius: usize) -> Vec<f32> {
+    let Some(npx) = w.checked_mul(h) else {
+        return Vec::new();
+    };
+    if w == 0 || h == 0 || alpha.len() != npx {
+        return alpha.to_vec();
+    }
+    if radius == 0 {
+        return alpha.iter().map(|&v| v.clamp(0.0, 1.0)).collect();
+    }
+
+    let pass_r = (radius as f32 * 0.58).round().max(1.0) as usize;
+    let mut cur = box_blur_separable(alpha, w, h, pass_r);
+    cur = box_blur_separable(&cur, w, h, pass_r);
+    box_blur_separable(&cur, w, h, pass_r)
+}
+
+/// Feathers `alpha` strictly inside the unknown trimap band (`trimap[i] == 128`),
+/// leaving definite foreground (`255`) and background (`0`) pixels untouched.
+pub fn feather_unknown_band(alpha: &mut [f32], trimap: &[u8], w: usize, h: usize, radius: usize) {
+    let Some(npx) = w.checked_mul(h) else {
+        return;
+    };
+    if w == 0 || h == 0 || radius == 0 || alpha.len() != npx || trimap.len() != npx {
+        return;
+    }
+
+    let blurred = gaussian_blur_3pass(alpha, w, h, radius);
+    for (i, &t) in trimap.iter().enumerate() {
+        if t == 128 {
+            alpha[i] = blurred[i];
+        }
+    }
+}
+
+/// Contracts (`choke_px < 0`) or expands (`choke_px > 0`) `alpha` strictly inside
+/// the unknown trimap band (`trimap[i] == 128`) via separable min/max morphology.
+pub fn choke_unknown_band(alpha: &mut [f32], trimap: &[u8], w: usize, h: usize, choke_px: i32) {
+    let Some(npx) = w.checked_mul(h) else {
+        return;
+    };
+    if w == 0 || h == 0 || choke_px == 0 || alpha.len() != npx || trimap.len() != npx {
+        return;
+    }
+
+    let r = (choke_px.unsigned_abs() as usize).min(8);
+    let dilate = choke_px > 0;
+
+    // Horizontal pass
+    let mut temp = vec![0.0f32; npx];
+    for y in 0..h {
+        let row = y * w;
+        for x in 0..w {
+            let x0 = x.saturating_sub(r);
+            let x1 = (x + r).min(w - 1);
+            let mut acc = alpha[row + x];
+            for sx in x0..=x1 {
+                let v = alpha[row + sx];
+                acc = if dilate { acc.max(v) } else { acc.min(v) };
+            }
+            temp[row + x] = acc;
+        }
+    }
+
+    // Vertical pass — write back only inside unknown band
+    for y in 0..h {
+        let y0 = y.saturating_sub(r);
+        let y1 = (y + r).min(h - 1);
+        let row = y * w;
+        for x in 0..w {
+            let idx = row + x;
+            if trimap[idx] != 128 {
+                continue;
+            }
+            let mut acc = temp[idx];
+            for sy in y0..=y1 {
+                let v = temp[sy * w + x];
+                acc = if dilate { acc.max(v) } else { acc.min(v) };
+            }
+            alpha[idx] = acc.clamp(0.0, 1.0);
+        }
+    }
 }

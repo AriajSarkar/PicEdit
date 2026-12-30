@@ -9,6 +9,7 @@ const ITEM_GAP = 8;
 type ScrollContainerProps = {
 	needsScroll: boolean;
 	maxHeight: number;
+	itemCount?: number | undefined;
 	children: ReactNode;
 };
 
@@ -17,6 +18,7 @@ export { MAX_VISIBLE, ITEM_HEIGHT, ITEM_GAP };
 export const ScrollContainer = memo(function ScrollContainer({
 	needsScroll,
 	maxHeight,
+	itemCount,
 	children,
 }: ScrollContainerProps) {
 	const ref = useRef<HTMLDivElement>(null);
@@ -33,7 +35,6 @@ export const ScrollContainer = memo(function ScrollContainer({
 		setShowBottomFade((prev) => (prev === bottom ? prev : bottom));
 	}, []);
 
-	// rAF-throttled scroll handler — prevents setState thrashing during fast scrolls
 	const onScroll = useCallback(() => {
 		if (rafRef.current) return;
 		rafRef.current = requestAnimationFrame(() => {
@@ -48,30 +49,26 @@ export const ScrollContainer = memo(function ScrollContainer({
 		updateFades();
 		el.addEventListener('scroll', onScroll, { passive: true });
 
-		// Observe size/content changes so fades re-evaluate when items are added/removed
+		// Re-evaluate fades on container resize (no subtree MutationObserver churn).
 		const ro = new ResizeObserver(() => updateFades());
 		ro.observe(el);
-		// Watch children mutations (item add/remove) that may not trigger ResizeObserver
-		const mo = new MutationObserver(() => updateFades());
-		mo.observe(el, { childList: true, subtree: true });
 
 		return () => {
 			el.removeEventListener('scroll', onScroll);
 			ro.disconnect();
-			mo.disconnect();
 			if (rafRef.current) {
 				cancelAnimationFrame(rafRef.current);
 				rafRef.current = 0;
 			}
 		};
-	}, [needsScroll, onScroll, updateFades]);
+	}, [needsScroll, onScroll, updateFades, itemCount]);
 
 	if (!needsScroll) return <>{children}</>;
 
 	return (
 		<div className="relative">
 			<div
-				className="absolute top-0 left-0 right-0 h-6 z-10 pointer-events-none transition-opacity duration-200 rounded-t-xl"
+				className="pointer-events-none absolute top-0 right-0 left-0 z-10 h-6 rounded-t-xl transition-opacity duration-200"
 				style={{
 					opacity: showTopFade ? 1 : 0,
 					background: 'linear-gradient(to bottom, var(--bg-surface), transparent)',
@@ -89,7 +86,7 @@ export const ScrollContainer = memo(function ScrollContainer({
 				{children}
 			</div>
 			<div
-				className="absolute bottom-0 left-0 right-0 h-6 z-10 pointer-events-none transition-opacity duration-200 rounded-b-xl"
+				className="pointer-events-none absolute right-0 bottom-0 left-0 z-10 h-6 rounded-b-xl transition-opacity duration-200"
 				style={{
 					opacity: showBottomFade ? 1 : 0,
 					background: 'linear-gradient(to top, var(--bg-surface), transparent)',

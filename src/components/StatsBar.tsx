@@ -36,12 +36,12 @@ export const StatsBar = memo(function StatsBar({
 		<motion.div
 			initial={{ opacity: 0, y: 10 }}
 			animate={{ opacity: 1, y: 0 }}
-			className="flex items-center justify-between px-4 py-3 bg-surface border-t border-border"
+			className="bg-surface border-border flex items-center justify-between border-t px-4 py-3"
 		>
-			<div className="flex items-center gap-4 text-xs flex-wrap">
+			<div className="flex flex-wrap items-center gap-4 text-xs">
 				{entries.map((entry, i) => (
 					<span key={i}>
-						{i > 0 && <span className="w-px h-3 bg-white/10 inline-block mr-4" />}
+						{i > 0 && <span className="mr-4 inline-block h-3 w-px bg-white/10" />}
 						<span className={entry.color || 'text-muted'}>
 							{typeof entry.value === 'number'
 								? formatBytes(entry.value)
@@ -52,14 +52,14 @@ export const StatsBar = memo(function StatsBar({
 			</div>
 
 			<div className="flex items-center gap-3">
-				{badge && <span className="text-xs text-muted">{badge}</span>}
+				{badge && <span className="text-muted text-xs">{badge}</span>}
 				{action}
 			</div>
 
 			{progress !== undefined && progress > 0 && progress < 100 && (
-				<div className="absolute bottom-0 left-0 right-0 h-0.5 bg-white/5">
+				<div className="absolute right-0 bottom-0 left-0 h-0.5 bg-white/5">
 					<motion.div
-						className="h-full bg-accent"
+						className="bg-accent h-full"
 						initial={{ width: 0 }}
 						animate={{ width: `${progress}%` }}
 					/>
@@ -77,11 +77,11 @@ interface StatColumn {
 	/** Formatted value string (e.g. "1.2 MB") */
 	value: string;
 	/** Tailwind color class for the value text */
-	color?: string;
+	color?: string | undefined;
 	/** Optional suffix shown after value (e.g. "(+2.1%)") */
-	suffix?: string;
+	suffix?: string | undefined;
 	/** Tailwind color class for the suffix */
-	suffixColor?: string;
+	suffixColor?: string | undefined;
 }
 
 interface SummaryStatsBarProps {
@@ -103,25 +103,32 @@ export const SummaryStatsBar = memo(function SummaryStatsBar({
 }: SummaryStatsBarProps) {
 	if (columns.length === 0) return null;
 
-	const percent =
-		progress && progress.total > 0
-			? (progress.done / progress.total) * 100
-			: 0;
+	const percent = progress && progress.total > 0 ? (progress.done / progress.total) * 100 : 0;
 
 	return (
 		<motion.div
 			initial={{ opacity: 0, y: 10 }}
 			animate={{ opacity: 1, y: 0 }}
-			className="glass rounded-xl p-4 border-l-2 border-l-accent/40"
+			className="glass border-l-accent/40 rounded-xl border-l-2 p-4"
 		>
-			<div className="flex items-center justify-between mb-3">
-				<span className="text-sm font-medium text-foreground flex items-center gap-2">
-					<svg className="w-3.5 h-3.5 text-accent" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-						<path strokeLinecap="round" strokeLinejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z" />
+			<div className="mb-3 flex items-center justify-between">
+				<span className="text-foreground flex items-center gap-2 text-sm font-medium">
+					<svg
+						className="text-accent-text h-3.5 w-3.5"
+						fill="none"
+						viewBox="0 0 24 24"
+						stroke="currentColor"
+						strokeWidth={2}
+					>
+						<path
+							strokeLinecap="round"
+							strokeLinejoin="round"
+							d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z"
+						/>
 					</svg>
 					{title}
 				</span>
-				<span className="text-xs text-muted font-mono">{countLabel}</span>
+				<span className="text-muted font-mono text-xs">{countLabel}</span>
 			</div>
 
 			<div
@@ -130,9 +137,9 @@ export const SummaryStatsBar = memo(function SummaryStatsBar({
 			>
 				{columns.map((col, i) => (
 					<div key={i}>
-						<p className="text-xs text-muted mb-0.5">{col.label}</p>
+						<p className="text-muted mb-0.5 text-xs">{col.label}</p>
 						<p
-							className={`flex flex-wrap items-baseline gap-x-1 text-sm font-mono ${col.color || 'text-foreground'}`}
+							className={`flex flex-wrap items-baseline gap-x-1 font-mono text-sm ${col.color || 'text-foreground'}`}
 						>
 							<span className="whitespace-nowrap">{col.value}</span>
 							{col.suffix && (
@@ -148,9 +155,9 @@ export const SummaryStatsBar = memo(function SummaryStatsBar({
 			</div>
 
 			{progress && progress.done > 0 && (
-				<div className="mt-3 w-full h-1.5 rounded-full bg-white/5 overflow-hidden">
+				<div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/5">
 					<motion.div
-						className="h-full rounded-full bg-linear-to-r from-accent to-green-400"
+						className="from-accent h-full rounded-full bg-linear-to-r to-green-400"
 						initial={{ width: 0 }}
 						animate={{ width: `${percent}%` }}
 						transition={{ duration: 0.5 }}

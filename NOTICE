@@ -1,0 +1,55 @@
+PicEdit
+Copyright (c) 2026 AriajSarkar
+Repository: https://github.com/AriajSarkar/PicEdit
+
+Required Notice: Copyright (c) 2026 AriajSarkar (https://github.com/AriajSarkar/PicEdit)
+
+License
+-------
+PicEdit is licensed under the PolyForm Noncommercial License 1.0.0.
+See LICENSE in the repository root or:
+https://polyformproject.org/licenses/noncommercial/1.0.0
+
+Noncommercial use, personal projects, educational/research use, and public
+redistribution under these terms are permitted provided you retain the Required
+Notice and license reference above.
+
+Commercial / Dual Licensing
+---------------------------
+Commercial use, paid hosted SaaS deployments, and commercial redistribution are
+not granted under the PolyForm Noncommercial License 1.0.0.
+To request a separate commercial license, open a licensing inquiry via:
+https://github.com/AriajSarkar/PicEdit/issues
+
+Third-Party Dependencies & Attribution
+--------------------------------------
+Third-party packages, Rust crates, and vendored scripts remain under their
+respective upstream licenses:
+
+- `public/coi-serviceworker.js` — based on coi-serviceworker v0.1.7 by
+  Guido Zuidhof (MIT License).
+- Frontend & runtime dependencies — see `package.json` / `bun.lock` (Next.js,
+  React, Tailwind CSS, Motion, ONNX Runtime Web, and others under
+  MIT / Apache-2.0 / BSD licenses).
+- `onnxruntime-web` — Microsoft ONNX Runtime Web (MIT License).
+- Rust/WASM dependencies — see `wasm/Cargo.toml` and `wasm/Cargo.lock`
+  (`wasm-bindgen`, `tiff`, `ravif`, `rgb`, `vtracer`, and their transitive
+  dependencies under their respective MIT / Apache-2.0 / BSD / ISC licenses).
+
+Optional Client-Side AI Models (Fetched On Demand)
+--------------------------------------------------
+PicEdit does not bundle AI model weights in this repository or deploy them to
+its static host. When a user explicitly selects an AI mode (or Auto falls back
+to AI for complex photos), the browser downloads the chosen model directly from
+Hugging Face using pinned commit revisions and SHA-256 verification:
+
+- `u2netp` (`edgetools/u2netp`, verbatim mirror of `danielgatis/rembg` /
+  `xuebinqin/U-2-Net`) — Apache-2.0 License.
+- `MODNet` (`Xenova/modnet`, quantized portrait matting export of
+  `ZHKKKe/MODNet`) — Apache-2.0 License.
+- `BiRefNet_lite` (`wonfy/BiRefNet_lite-ONNX-webgpu`, WebGPU-rewritten
+  FP16 export of `ZhengPeng7/BiRefNet_lite`) — MIT License.
+
+All prior AGPL-3.0 runtime code (`@imgly/background-removal`) and unused
+`@huggingface/transformers` (which pulled in `onnxruntime-node`) have been
+removed.

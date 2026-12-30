@@ -1,48 +1,61 @@
 // ═══════════════════════════════════════════════════════════════════
 // PicEdit — Generic Worker Pool Bridge
 //
-// Provides a reusable, message-ID based concurrency-safe worker pool.
-// Both the compression and resize bridges instantiate this class with
-// feature-specific configuration.
+// Provides a reusable, message-ID based concurrency-safe worker pool with:
+//   - Mobile/low-RAM clamped pool sizing
+//   - Idle worker shutdown (60s desktop / 25s mobile)
+//   - Shared compiled WebAssembly.Module distribution
+//   - Zero-copy Transferable[] support
+//   - Crash recovery (onerror + onmessageerror) with bounded respawn backoff
+//   - Cooperative + hard worker-side cancellation
+//   - Local diagnostics reporting (no filenames or image bytes)
 // ═══════════════════════════════════════════════════════════════════
 
-// ── Types ───────────────────────────────────────────────────────────────────
+import { recordDiagnostic } from './diagnostics';
+import { loadCompiledWasmModule } from './wasmModuleCache';
+import {
+	IDLE_SWEEP_INTERVAL_MS,
+	INIT_TIMEOUT_MS,
+	MAX_RESPAWNS_PER_MIN,
+	RESPAWN_WINDOW_MS,
+	computePoolSize,
+	getIdleShutdownMs,
+	type ExecuteOptions,
+	type WorkerPoolConfig,
+	type WorkerPoolStats,
+} from './workerPoolTypes';
 
-export interface WorkerPoolConfig<TResult> {
-	/** Factory function to create a new Worker instance */
-	workerFactory: () => Worker;
-	/** WASM JS loader URL (relative to origin + basePath) */
-	wasmJsPath: string;
-	/** WASM binary URL (relative to origin + basePath) */
-	wasmBgPath: string;
-	/** Message type string sent to the worker (e.g. 'compress', 'resize') */
-	messageType: string;
-	/** Transform raw worker result data into the typed result */
-	transformResult: (data: Record<string, unknown>) => TResult;
-	/** Optional per-request timeout in milliseconds (0 = no timeout) */
-	requestTimeoutMs?: number;
-	/** Optional extra payload fields to include in the init message */
-	extraInitPayload?: Record<string, unknown>;
+export {
+	computePoolSize,
+	getIdleShutdownMs,
+	type ExecuteOptions,
+	type WorkerPoolConfig,
+	type WorkerPoolStats,
+};
+
+interface WorkerResponseMessage {
+	type?: string;
+	id?: number;
+	stage?: string;
+	percent?: number;
+	result?: Record<string, unknown>;
+	message?: string;
 }
 
 interface PendingOp<TResult> {
 	resolve: (result: TResult) => void;
 	reject: (err: Error) => void;
-	onProgress?: (stage: string, percent: number) => void;
+	onProgress?: ((stage: string, percent: number) => void) | undefined;
+	messageType: string;
 	slot: WorkerSlot;
 	timer: ReturnType<typeof setTimeout> | null;
+	abortCleanup: (() => void) | null;
 }
 
 interface WorkerSlot {
 	worker: Worker;
 	busy: number;
-}
-
-// ── Pool size helper ────────────────────────────────────────────────────────
-
-function getPoolSize(): number {
-	const cores = typeof navigator !== 'undefined' ? (navigator.hardwareConcurrency ?? 4) : 4;
-	return Math.min(Math.max(cores, 2), 4); // 2–4 workers
+	lastCompletedAt: number;
 }
 
 function getBasePath(): string {
@@ -57,54 +70,143 @@ export class WorkerPoolBridge<TResult> {
 	private nextId = 0;
 	private readonly pending = new Map<number, PendingOp<TResult>>();
 	private readonly config: WorkerPoolConfig<TResult>;
+	private readonly scope: string;
+	private readonly idleShutdownMs: number;
+	private idleTimer: ReturnType<typeof setInterval> | null = null;
+	private crashTimestamps: number[] = [];
 
 	constructor(config: WorkerPoolConfig<TResult>) {
 		this.config = config;
+		this.scope = config.scope ?? `pool:${config.messageType}`;
+		this.idleShutdownMs = config.idleShutdownMs ?? getIdleShutdownMs();
 	}
 
 	// ── Internal helpers ──────────────────────────────────────────────────
 
-	private rejectAllPending(reason: string) {
-		for (const [id, op] of this.pending) {
-			if (op.timer) clearTimeout(op.timer);
-			op.reject(new Error(reason));
-			this.pending.delete(id);
+	private cleanupOp(id: number): PendingOp<TResult> | undefined {
+		const op = this.pending.get(id);
+		if (!op) return undefined;
+		if (op.timer) clearTimeout(op.timer);
+		op.abortCleanup?.();
+		this.pending.delete(id);
+		op.slot.busy = Math.max(0, op.slot.busy - 1);
+		op.slot.lastCompletedAt = Date.now();
+		return op;
+	}
+
+	private rejectAllPending(reason: string): void {
+		for (const id of Array.from(this.pending.keys())) {
+			const op = this.cleanupOp(id);
+			op?.reject(new Error(reason));
 		}
 	}
 
-	private rejectPendingForSlot(slot: WorkerSlot, reason: string) {
-		for (const [id, op] of this.pending) {
+	private rejectPendingForSlot(slot: WorkerSlot, reason: string): void {
+		for (const [id, op] of Array.from(this.pending.entries())) {
 			if (op.slot === slot) {
-				if (op.timer) clearTimeout(op.timer);
-				op.reject(new Error(reason));
-				this.pending.delete(id);
+				const cleaned = this.cleanupOp(id);
+				cleaned?.reject(new Error(reason));
 			}
 		}
 	}
 
-	private createHandler(slot: WorkerSlot) {
-		return (e: MessageEvent) => {
-			const data = e.data;
+	private pruneCrashTimestamps(now = Date.now()): void {
+		this.crashTimestamps = this.crashTimestamps.filter((ts) => now - ts < RESPAWN_WINDOW_MS);
+	}
 
-			// Init responses (no ID) — handled by initWorker
+	private ensureIdleSweep(): void {
+		if (this.idleTimer !== null) return;
+		this.idleTimer = setInterval(() => this.sweepIdleWorkers(), IDLE_SWEEP_INTERVAL_MS);
+	}
+
+	private stopIdleSweepIfEmpty(): void {
+		if (this.pool.length === 0 && this.idleTimer !== null) {
+			clearInterval(this.idleTimer);
+			this.idleTimer = null;
+		}
+	}
+
+	private sweepIdleWorkers(): void {
+		const now = Date.now();
+		const survivors: WorkerSlot[] = [];
+
+		for (const slot of this.pool) {
+			if (slot.busy === 0 && now - slot.lastCompletedAt >= this.idleShutdownMs) {
+				slot.worker.terminate();
+				recordDiagnostic('info', this.scope, 'Idle worker terminated');
+			} else {
+				survivors.push(slot);
+			}
+		}
+
+		this.pool = survivors;
+		if (this.pool.length === 0) {
+			this.initPromise = null;
+			this.stopIdleSweepIfEmpty();
+		}
+	}
+
+	private handleSlotCrash(slot: WorkerSlot, reason: string): void {
+		slot.worker.terminate();
+		const idx = this.pool.indexOf(slot);
+		if (idx >= 0) this.pool.splice(idx, 1);
+		this.rejectPendingForSlot(slot, reason);
+
+		const now = Date.now();
+		this.pruneCrashTimestamps(now);
+		this.crashTimestamps.push(now);
+
+		recordDiagnostic('error', this.scope, reason, {
+			respawnsLastMin: this.crashTimestamps.length,
+			remainingWorkers: this.pool.length,
+		});
+
+		if (this.pool.length === 0) {
+			this.initPromise = null;
+			this.stopIdleSweepIfEmpty();
+		}
+
+		// Bounded auto-respawn: at most 3 respawns per rolling minute.
+		if (this.crashTimestamps.length <= MAX_RESPAWNS_PER_MIN) {
+			void this.initWorker()
+				.then((replacement) => {
+					this.pool.push(replacement);
+					this.ensureIdleSweep();
+					recordDiagnostic('info', this.scope, 'Worker respawned after crash', {
+						activeWorkers: this.pool.length,
+					});
+				})
+				.catch(() => {
+					recordDiagnostic('warn', this.scope, 'Worker respawn failed');
+				});
+		} else {
+			recordDiagnostic('warn', this.scope, 'Worker respawn limit reached');
+		}
+	}
+
+	private createHandler() {
+		return (e: MessageEvent<WorkerResponseMessage>) => {
+			const data = e.data;
+			if (!data) return;
+
 			if (data.type === 'ready' || data.type === 'init-error') return;
 
-			// Progress — route to caller
 			if (data.type === 'progress' && data.id !== undefined) {
 				const op = this.pending.get(data.id);
-				op?.onProgress?.(data.stage, data.percent);
+				if (op && data.stage !== undefined && data.percent !== undefined) {
+					op.onProgress?.(data.stage, data.percent);
+				}
 				return;
 			}
 
-			// Result — resolve and free slot
 			if (data.type === 'result' && data.id !== undefined) {
-				const op = this.pending.get(data.id);
+				const op = this.cleanupOp(data.id);
 				if (op) {
-					if (op.timer) clearTimeout(op.timer);
-					this.pending.delete(data.id);
-					slot.busy--;
 					try {
-						const result = this.config.transformResult(data.result);
+						const result = this.config.transformResult(
+							data.result ?? {},
+							op.messageType,
+						);
 						op.resolve(result);
 					} catch (err) {
 						op.reject(err instanceof Error ? err : new Error(String(err)));
@@ -113,32 +215,30 @@ export class WorkerPoolBridge<TResult> {
 				return;
 			}
 
-			// Error — reject and free slot
 			if (data.type === 'error' && data.id !== undefined) {
-				const op = this.pending.get(data.id);
-				if (op) {
-					if (op.timer) clearTimeout(op.timer);
-					this.pending.delete(data.id);
-					slot.busy--;
-					op.reject(new Error(data.message || 'Worker operation failed'));
-				}
-				return;
+				const op = this.cleanupOp(data.id);
+				op?.reject(new Error(data.message || 'Worker operation failed'));
 			}
 		};
 	}
 
 	// ── Init ──────────────────────────────────────────────────────────────
 
-	private initWorker(): Promise<WorkerSlot> {
+	private async initWorker(): Promise<WorkerSlot> {
+		const basePath = getBasePath();
+		const origin = typeof window !== 'undefined' ? window.location.origin : '';
+		const wasmJsUrl = `${origin}${basePath}${this.config.wasmJsPath}`;
+		const wasmBgUrl = `${origin}${basePath}${this.config.wasmBgPath}`;
+		const wasmModule = await loadCompiledWasmModule(wasmBgUrl);
+
 		return new Promise<WorkerSlot>((resolve, reject) => {
 			try {
 				const w = this.config.workerFactory();
-				const slot: WorkerSlot = { worker: w, busy: 0 };
-
-				const basePath = getBasePath();
-				const origin = typeof window !== 'undefined' ? window.location.origin : '';
-				const wasmJsUrl = `${origin}${basePath}${this.config.wasmJsPath}`;
-				const wasmBgUrl = `${origin}${basePath}${this.config.wasmBgPath}`;
+				const slot: WorkerSlot = {
+					worker: w,
+					busy: 0,
+					lastCompletedAt: Date.now(),
+				};
 
 				let settled = false;
 				const cleanupInitListeners = () => {
@@ -146,61 +246,67 @@ export class WorkerPoolBridge<TResult> {
 					clearTimeout(initTimeout);
 				};
 
-				const onInit = (e: MessageEvent) => {
-					if (e.data.type !== 'ready' || settled) return;
+				const failInit = (reason: string) => {
+					if (settled) return;
 					settled = true;
 					cleanupInitListeners();
-					w.onmessage = this.createHandler(slot);
-					w.onerror = () => {
-						w.terminate();
-						const idx = this.pool.indexOf(slot);
-						if (idx >= 0) this.pool.splice(idx, 1);
-						this.rejectPendingForSlot(slot, 'Worker crashed');
-					};
+					w.terminate();
+					this.rejectPendingForSlot(slot, reason);
+					reject(new Error(reason));
+				};
+
+				const onInit = (e: MessageEvent<WorkerResponseMessage>) => {
+					if (e.data?.type !== 'ready' || settled) return;
+					settled = true;
+					cleanupInitListeners();
+					w.onmessage = this.createHandler();
+					w.onerror = () => this.handleSlotCrash(slot, 'Worker crashed');
+					w.onmessageerror = () =>
+						this.handleSlotCrash(slot, 'Worker message serialization error');
 					resolve(slot);
 				};
 
-				const initTimeout = setTimeout(() => {
-					if (settled) return;
-					settled = true;
-					cleanupInitListeners();
-					w.terminate();
-					this.rejectPendingForSlot(slot, 'Worker init timed out');
-					reject(new Error('Worker init timed out'));
-				}, 10000);
+				const initTimeout = setTimeout(
+					() => failInit('Worker init timed out'),
+					INIT_TIMEOUT_MS,
+				);
 
-				w.onerror = () => {
-					if (settled) return;
-					settled = true;
-					cleanupInitListeners();
-					w.terminate();
-					this.rejectPendingForSlot(slot, 'Worker init failed');
-					reject(new Error('Worker init failed'));
-				};
-
+				w.onerror = () => failInit('Worker init failed');
+				w.onmessageerror = () => failInit('Worker init message error');
 				w.addEventListener('message', onInit);
-				w.postMessage({
+
+				const baseInitMsg = {
 					type: 'init',
 					wasmJsUrl,
 					wasmBgUrl,
 					...this.config.extraInitPayload,
-				});
+				};
+
+				if (wasmModule) {
+					try {
+						w.postMessage({ ...baseInitMsg, wasmModule });
+						return;
+					} catch {
+						// Structured cloning WebAssembly.Module unsupported — fall back to URL fetch
+					}
+				}
+				w.postMessage(baseInitMsg);
 			} catch (err) {
-				reject(err);
+				reject(err instanceof Error ? err : new Error(String(err)));
 			}
 		});
 	}
 
 	/**
-	 * Initialize the worker pool.
-	 * Safe to call multiple times — returns cached promise.
+	 * Initialize the worker pool lazily.
+	 * Safe to call multiple times — returns cached promise while pool is active.
 	 */
 	async init(): Promise<boolean> {
 		if (this.initPromise) return this.initPromise;
 
 		this.initPromise = (async () => {
 			try {
-				const size = getPoolSize();
+				const size = computePoolSize(this.config.maxPoolSize ?? 4);
 				const results = await Promise.allSettled(
 					Array.from({ length: size }, () => this.initWorker()),
 				);
@@ -211,20 +317,25 @@ export class WorkerPoolBridge<TResult> {
 					.map((r) => r.value);
 				const rejected = results.filter((r) => r.status === 'rejected');
 				if (rejected.length > 0) {
-					console.warn(
-						`[worker-pool] ${rejected.length}/${size} worker(s) failed to init`,
-					);
+					recordDiagnostic('warn', this.scope, 'Partial worker init failure', {
+						failed: rejected.length,
+						requested: size,
+					});
 				}
 				if (fulfilled.length === 0) {
-					console.warn('[worker-pool] All workers failed to init');
+					recordDiagnostic('warn', this.scope, 'All workers failed to init');
 					this.initPromise = null;
 					return false;
 				}
 				this.pool = fulfilled;
-				console.log(`[worker-pool] Pool ready — ${this.pool.length}/${size} workers`);
+				this.ensureIdleSweep();
+				recordDiagnostic('info', this.scope, 'Worker pool ready', {
+					activeWorkers: this.pool.length,
+					targetSize: size,
+				});
 				return true;
-			} catch (err) {
-				console.warn('[worker-pool] Pool init failed:', err);
+			} catch {
+				recordDiagnostic('error', this.scope, 'Worker pool init threw');
 				this.initPromise = null;
 				return false;
 			}
@@ -236,10 +347,12 @@ export class WorkerPoolBridge<TResult> {
 	// ── Pick least-busy worker ────────────────────────────────────────────
 
 	private pickWorker(): WorkerSlot | null {
-		if (this.pool.length === 0) return null;
-		let best = this.pool[0];
+		const first = this.pool[0];
+		if (!first) return null;
+		let best = first;
 		for (let i = 1; i < this.pool.length; i++) {
-			if (this.pool[i].busy < best.busy) best = this.pool[i];
+			const slot = this.pool[i];
+			if (slot && slot.busy < best.busy) best = slot;
 		}
 		return best;
 	}
@@ -247,24 +360,30 @@ export class WorkerPoolBridge<TResult> {
 	// ── Execute ───────────────────────────────────────────────────────────
 
 	/**
-	 * Execute an operation in a worker.
+	 * Execute an operation in a worker slot.
 	 * Returns null if no workers are available (caller should fall back).
-	 * @param requestTimeoutMs Per-request timeout override (takes priority over config default).
 	 */
 	async execute(
 		payload: Record<string, unknown>,
 		onProgress?: (stage: string, percent: number) => void,
 		requestTimeoutMs?: number,
+		transfer?: Transferable[],
+		options?: ExecuteOptions,
 	): Promise<TResult | null> {
-		// Ensure workers are initialized
-		if (this.initPromise) {
-			await this.initPromise;
-		} else {
-			await this.init();
+		if (options?.signal?.aborted) {
+			throw new DOMException('Cancelled', 'AbortError');
+		}
+
+		await (this.initPromise ?? this.init());
+
+		if (options?.signal?.aborted) {
+			throw new DOMException('Cancelled', 'AbortError');
 		}
 
 		const slot = this.pickWorker();
 		if (!slot) return null;
+
+		const messageType = options?.messageType ?? this.config.messageType;
 
 		return new Promise<TResult>((resolve, reject) => {
 			const id = ++this.nextId;
@@ -274,29 +393,96 @@ export class WorkerPoolBridge<TResult> {
 			const timeoutMs = requestTimeoutMs ?? this.config.requestTimeoutMs;
 			if (timeoutMs && timeoutMs > 0) {
 				timer = setTimeout(() => {
-					const entry = this.pending.get(id);
-					if (entry) {
-						this.pending.delete(id);
-						entry.slot.busy--;
-						reject(new Error(`Request timed out after ${timeoutMs}ms`));
-					}
+					const op = this.cleanupOp(id);
+					op?.reject(new Error(`Request timed out after ${timeoutMs}ms`));
 				}, timeoutMs);
 			}
 
-			this.pending.set(id, { resolve, reject, onProgress, slot, timer });
-			slot.worker.postMessage({
-				type: this.config.messageType,
-				id,
-				...payload,
+			let abortCleanup: (() => void) | null = null;
+			if (options?.signal) {
+				const onAbort = () => this.cancel(id, false);
+				options.signal.addEventListener('abort', onAbort, { once: true });
+				abortCleanup = () => options.signal?.removeEventListener('abort', onAbort);
+			}
+
+			this.pending.set(id, {
+				resolve,
+				reject,
+				onProgress,
+				messageType,
+				slot,
+				timer,
+				abortCleanup,
 			});
+
+			const msg = { type: messageType, id, ...payload };
+			try {
+				if (transfer && transfer.length > 0) {
+					slot.worker.postMessage(msg, transfer);
+				} else {
+					slot.worker.postMessage(msg);
+				}
+			} catch (err) {
+				const op = this.cleanupOp(id);
+				op?.reject(err instanceof Error ? err : new Error(String(err)));
+			}
 		});
+	}
+
+	/**
+	 * Cancel an in-flight operation. Cooperative cancel sends `{ type: 'cancel', id }`;
+	 * `hard = true` terminates that worker slot and rejects its pending ops.
+	 */
+	cancel(id: number, hard = false): void {
+		const op = this.pending.get(id);
+		if (!op) return;
+
+		const { slot } = op;
+		if (hard) {
+			slot.worker.terminate();
+			const idx = this.pool.indexOf(slot);
+			if (idx >= 0) this.pool.splice(idx, 1);
+			this.rejectPendingForSlot(slot, 'Cancelled');
+			if (this.pool.length === 0) {
+				this.initPromise = null;
+				this.stopIdleSweepIfEmpty();
+			}
+			return;
+		}
+
+		try {
+			slot.worker.postMessage({ type: 'cancel', id });
+		} catch {
+			// Worker may already be terminating
+		}
+		const cleaned = this.cleanupOp(id);
+		cleaned?.reject(new DOMException('Cancelled', 'AbortError'));
+	}
+
+	/** Return a lightweight diagnostics snapshot for the Diagnostics Drawer. */
+	getStats(): WorkerPoolStats {
+		this.pruneCrashTimestamps();
+		return {
+			scope: this.scope,
+			activeWorkers: this.pool.length,
+			busyOps: this.pending.size,
+			targetSize: computePoolSize(this.config.maxPoolSize ?? 4),
+			respawnsLastMinute: this.crashTimestamps.length,
+			idleShutdownMs: this.idleShutdownMs,
+		};
 	}
 
 	// ── Terminate ─────────────────────────────────────────────────────────
 
-	/** Terminate all workers and reset state. */
+	/** Terminate all workers, clear timers, and reject pending operations. */
 	terminate(): void {
-		this.pool.forEach((s) => s.worker.terminate());
+		if (this.idleTimer !== null) {
+			clearInterval(this.idleTimer);
+			this.idleTimer = null;
+		}
+		for (const slot of this.pool) {
+			slot.worker.terminate();
+		}
 		this.pool = [];
 		this.initPromise = null;
 		this.rejectAllPending('Workers terminated');

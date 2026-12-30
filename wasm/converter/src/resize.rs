@@ -49,16 +49,21 @@ pub fn area_average(rgba: &[u8], sw: usize, sh: usize, dw: usize, dh: usize) -> 
 
     let mut out = vec![0u8; dw * dh * 4];
 
-    let x_ratio = sw as f64 / dw as f64;
-    let y_ratio = sh as f64 / dh as f64;
+    let src_width = u32::try_from(sw).expect("source width exceeds u32");
+    let src_height = u32::try_from(sh).expect("source height exceeds u32");
+    let dst_width = u32::try_from(dw).expect("destination width exceeds u32");
+    let dst_height = u32::try_from(dh).expect("destination height exceeds u32");
 
-    for dy in 0..dh {
-        let src_y0 = dy as f64 * y_ratio;
-        let src_y1 = (dy + 1) as f64 * y_ratio;
+    let x_ratio = f64::from(src_width) / f64::from(dst_width);
+    let y_ratio = f64::from(src_height) / f64::from(dst_height);
 
-        for dx in 0..dw {
-            let src_x0 = dx as f64 * x_ratio;
-            let src_x1 = (dx + 1) as f64 * x_ratio;
+    for dy in 0..dst_height {
+        let row_start = f64::from(dy) * y_ratio;
+        let row_end = f64::from(dy + 1) * y_ratio;
+
+        for dx in 0..dst_width {
+            let col_start = f64::from(dx) * x_ratio;
+            let col_end = f64::from(dx + 1) * x_ratio;
 
             let mut r_sum = 0.0_f64;
             let mut g_sum = 0.0_f64;
@@ -66,40 +71,48 @@ pub fn area_average(rgba: &[u8], sw: usize, sh: usize, dw: usize, dh: usize) -> 
             let mut a_sum = 0.0_f64;
             let mut weight_sum = 0.0_f64;
 
-            // Iterate over all source pixels that overlap the mapped rectangle
-            let sy_start = src_y0.floor() as usize;
-            let sy_end = (src_y1.ceil() as usize).min(sh);
-            let sx_start = src_x0.floor() as usize;
-            let sx_end = (src_x1.ceil() as usize).min(sw);
+            // Iterate over all source pixels that overlap the mapped rectangle.
+            // Coordinates are non-negative and bounded by image dimensions (<= u32::MAX).
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let (row_min, row_max, col_min, col_max) = (
+                row_start.floor() as u32,
+                (row_end.ceil() as u32).min(src_height),
+                col_start.floor() as u32,
+                (col_end.ceil() as u32).min(src_width),
+            );
 
-            for sy in sy_start..sy_end {
+            for sy in row_min..row_max {
                 // Fractional vertical overlap with this source row
-                let y_overlap = f64_min(src_y1, (sy + 1) as f64) - f64_max(src_y0, sy as f64);
+                let y_overlap =
+                    f64_min(row_end, f64::from(sy + 1)) - f64_max(row_start, f64::from(sy));
                 if y_overlap <= 0.0 {
                     continue;
                 }
+                let row_off = usize::try_from(sy).expect("row index fits in usize") * sw;
 
-                for sx in sx_start..sx_end {
+                for sx in col_min..col_max {
                     // Fractional horizontal overlap with this source column
                     let x_overlap =
-                        f64_min(src_x1, (sx + 1) as f64) - f64_max(src_x0, sx as f64);
+                        f64_min(col_end, f64::from(sx + 1)) - f64_max(col_start, f64::from(sx));
                     if x_overlap <= 0.0 {
                         continue;
                     }
 
                     // Weight = overlap area (product of fractional overlaps)
                     let weight = x_overlap * y_overlap;
-                    let idx = (sy * sw + sx) * 4;
+                    let idx = (row_off + usize::try_from(sx).expect("col index fits in usize")) * 4;
 
-                    r_sum += rgba[idx] as f64 * weight;
-                    g_sum += rgba[idx + 1] as f64 * weight;
-                    b_sum += rgba[idx + 2] as f64 * weight;
-                    a_sum += rgba[idx + 3] as f64 * weight;
+                    r_sum += f64::from(rgba[idx]) * weight;
+                    g_sum += f64::from(rgba[idx + 1]) * weight;
+                    b_sum += f64::from(rgba[idx + 2]) * weight;
+                    a_sum += f64::from(rgba[idx + 3]) * weight;
                     weight_sum += weight;
                 }
             }
 
-            let dst_idx = (dy * dw + dx) * 4;
+            let dst_idx = (usize::try_from(dy).expect("dst row fits in usize") * dw
+                + usize::try_from(dx).expect("dst col fits in usize"))
+                * 4;
             if weight_sum > 0.0 {
                 let inv = 1.0 / weight_sum;
                 out[dst_idx] = clamp_u8(r_sum * inv + 0.5);
@@ -113,7 +126,7 @@ pub fn area_average(rgba: &[u8], sw: usize, sh: usize, dw: usize, dh: usize) -> 
     out
 }
 
-#[inline(always)]
+#[inline]
 fn f64_min(a: f64, b: f64) -> f64 {
     if a < b {
         a
@@ -122,7 +135,7 @@ fn f64_min(a: f64, b: f64) -> f64 {
     }
 }
 
-#[inline(always)]
+#[inline]
 fn f64_max(a: f64, b: f64) -> f64 {
     if a > b {
         a
@@ -131,14 +144,17 @@ fn f64_max(a: f64, b: f64) -> f64 {
     }
 }
 
-#[inline(always)]
+#[inline]
 fn clamp_u8(v: f64) -> u8 {
     if v < 0.0 {
         0
     } else if v > 255.0 {
         255
     } else {
-        v as u8
+        // Value is bounded to [0.0, 255.0], so truncation and sign loss cannot occur.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let byte = v as u8;
+        byte
     }
 }
 
@@ -189,7 +205,7 @@ mod tests {
         // Each 2×2 block has 2 white + 2 black pixels = average ≈ 128
         for i in 0..4 {
             let idx = i * 4;
-            assert!((out[idx] as i32 - 128).abs() <= 1);
+            assert!((i32::from(out[idx]) - 128).abs() <= 1);
             assert_eq!(out[idx + 3], 255);
         }
     }
@@ -197,6 +213,6 @@ mod tests {
     #[test]
     fn test_empty() {
         let out = area_average(&[], 0, 0, 0, 0);
-        assert!(out.is_empty());
+        assert_eq!(out, [0u8; 0]);
     }
 }

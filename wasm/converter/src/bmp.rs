@@ -20,7 +20,7 @@
 
 /// Encode RGBA pixels as a 24-bit BMP file (BGR, no alpha).
 ///
-/// Uses BITMAPINFOHEADER (40-byte DIB header) with BI_RGB compression.
+/// Uses `BITMAPINFOHEADER` (40-byte DIB header) with `BI_RGB` compression.
 /// Alpha channel is discarded — callers should pre-composite if needed.
 pub fn encode_bmp24(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
     // Row stride: 3 bytes per pixel, rounded up to 4-byte boundary
@@ -32,18 +32,34 @@ pub fn encode_bmp24(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
 
     // ── BMP File Header (14 bytes) ──────────────────────────────────
     buf.extend_from_slice(b"BM"); // Signature
-    buf.extend_from_slice(&(file_size as u32).to_le_bytes()); // File size
+    buf.extend_from_slice(
+        &u32::try_from(file_size)
+            .expect("BMP file size exceeds u32")
+            .to_le_bytes(),
+    ); // File size
     buf.extend_from_slice(&[0u8; 4]); // Reserved
     buf.extend_from_slice(&54u32.to_le_bytes()); // Pixel data offset (14 + 40)
 
     // ── BITMAPINFOHEADER (40 bytes) ─────────────────────────────────
     buf.extend_from_slice(&40u32.to_le_bytes()); // Header size
-    buf.extend_from_slice(&(w as i32).to_le_bytes()); // Width
-    buf.extend_from_slice(&(h as i32).to_le_bytes()); // Height (positive = bottom-up)
+    buf.extend_from_slice(
+        &i32::try_from(w)
+            .expect("BMP width exceeds i32")
+            .to_le_bytes(),
+    ); // Width
+    buf.extend_from_slice(
+        &i32::try_from(h)
+            .expect("BMP height exceeds i32")
+            .to_le_bytes(),
+    ); // Height (positive = bottom-up)
     buf.extend_from_slice(&1u16.to_le_bytes()); // Color planes (always 1)
     buf.extend_from_slice(&24u16.to_le_bytes()); // Bits per pixel
     buf.extend_from_slice(&0u32.to_le_bytes()); // Compression: BI_RGB (none)
-    buf.extend_from_slice(&(pixel_data_size as u32).to_le_bytes()); // Image size
+    buf.extend_from_slice(
+        &u32::try_from(pixel_data_size)
+            .expect("BMP pixel data size exceeds u32")
+            .to_le_bytes(),
+    ); // Image size
     buf.extend_from_slice(&2835u32.to_le_bytes()); // H resolution: 72 DPI ≈ 2835 px/m
     buf.extend_from_slice(&2835u32.to_le_bytes()); // V resolution: 72 DPI ≈ 2835 px/m
     buf.extend_from_slice(&0u32.to_le_bytes()); // Colors in palette (0 = default)
@@ -60,9 +76,7 @@ pub fn encode_bmp24(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
             buf.push(rgba[px]); // Red
         }
         // Pad row to 4-byte boundary
-        for _ in 0..pad_bytes {
-            buf.push(0);
-        }
+        buf.resize(buf.len() + pad_bytes, 0);
     }
 
     buf
@@ -70,7 +84,7 @@ pub fn encode_bmp24(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
 
 /// Encode RGBA pixels as a 32-bit BMP file (BGRA with alpha channel).
 ///
-/// Uses BITMAPV4HEADER (108-byte DIB header) with BI_BITFIELDS compression
+/// Uses `BITMAPV4HEADER` (108-byte DIB header) with `BI_BITFIELDS` compression
 /// for proper alpha channel support. Channel masks define BGRA layout.
 /// Color space is declared as sRGB.
 pub fn encode_bmp32(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
@@ -83,18 +97,34 @@ pub fn encode_bmp32(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
 
     // ── BMP File Header (14 bytes) ──────────────────────────────────
     buf.extend_from_slice(b"BM");
-    buf.extend_from_slice(&(file_size as u32).to_le_bytes());
+    buf.extend_from_slice(
+        &u32::try_from(file_size)
+            .expect("BMP file size exceeds u32")
+            .to_le_bytes(),
+    );
     buf.extend_from_slice(&[0u8; 4]);
-    buf.extend_from_slice(&(header_size as u32).to_le_bytes());
+    buf.extend_from_slice(&122u32.to_le_bytes());
 
     // ── BITMAPV4HEADER (108 bytes) ──────────────────────────────────
     buf.extend_from_slice(&108u32.to_le_bytes()); // Header size
-    buf.extend_from_slice(&(w as i32).to_le_bytes()); // Width
-    buf.extend_from_slice(&(h as i32).to_le_bytes()); // Height (positive = bottom-up)
+    buf.extend_from_slice(
+        &i32::try_from(w)
+            .expect("BMP width exceeds i32")
+            .to_le_bytes(),
+    ); // Width
+    buf.extend_from_slice(
+        &i32::try_from(h)
+            .expect("BMP height exceeds i32")
+            .to_le_bytes(),
+    ); // Height (positive = bottom-up)
     buf.extend_from_slice(&1u16.to_le_bytes()); // Color planes
     buf.extend_from_slice(&32u16.to_le_bytes()); // Bits per pixel
     buf.extend_from_slice(&3u32.to_le_bytes()); // Compression: BI_BITFIELDS
-    buf.extend_from_slice(&(pixel_data_size as u32).to_le_bytes()); // Image size
+    buf.extend_from_slice(
+        &u32::try_from(pixel_data_size)
+            .expect("BMP pixel data size exceeds u32")
+            .to_le_bytes(),
+    ); // Image size
     buf.extend_from_slice(&2835u32.to_le_bytes()); // H resolution (72 DPI)
     buf.extend_from_slice(&2835u32.to_le_bytes()); // V resolution (72 DPI)
     buf.extend_from_slice(&0u32.to_le_bytes()); // Colors in palette
@@ -164,7 +194,7 @@ mod tests {
     #[test]
     fn test_bmp24_row_padding() {
         // 3 pixels wide = 9 bytes per row, needs 3 bytes padding to reach 12
-        let rgba = vec![0u8; 3 * 1 * 4]; // 3×1
+        let rgba = vec![0u8; 3 * 4]; // 3×1
         let bmp = encode_bmp24(&rgba, 3, 1);
         let pixel_offset = u32::from_le_bytes([bmp[10], bmp[11], bmp[12], bmp[13]]) as usize;
         let pixel_data = &bmp[pixel_offset..];

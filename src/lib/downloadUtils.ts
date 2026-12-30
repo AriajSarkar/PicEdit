@@ -1,27 +1,32 @@
 // ═══════════════════════════════════════════════════════════════════
 // PicEdit — Shared Download Utilities
-//
-// Common download helpers used by compressor and resizer hooks.
 // ═══════════════════════════════════════════════════════════════════
 
-import { createZip, downloadBlob } from '@/lib/zipUtil';
+import { getOutputFilename } from './fileUtils';
+import {
+	DOWNLOAD_REVOKE_DELAY_MS,
+	createZipFromBlobs,
+	streamZipToFilePicker,
+	triggerBlobDownload,
+	type StreamingZipOptions,
+} from './zipUtils';
+
+export { DOWNLOAD_REVOKE_DELAY_MS, triggerBlobDownload };
 
 interface DownloadableItem {
 	id: string;
 	file: File;
 	status: string;
-	result?: {
-		blob: Blob;
-		format: string;
-	};
+	result?:
+		| {
+				blob: Blob;
+				format: string;
+		  }
+		| undefined;
 }
 
 /**
- * Download a single processed item.
- *
- * @param items - All items (searched by ID)
- * @param id - Item ID to download
- * @param suffix - Filename suffix (e.g. 'compressed', 'resized')
+ * Download a single processed item with delayed Object URL revocation.
  */
 export function downloadOne<T extends DownloadableItem>(
 	items: T[],
@@ -30,48 +35,44 @@ export function downloadOne<T extends DownloadableItem>(
 ): void {
 	const item = items.find((i) => i.id === id);
 	if (!item?.result) return;
-	const ext = item.result.format === 'jpeg' ? 'jpg' : item.result.format;
-	const name = item.file.name.replace(/\.[^.]+$/, '') + `-${suffix}.${ext}`;
-	const url = URL.createObjectURL(item.result.blob);
-	const a = document.createElement('a');
-	a.href = url;
-	a.download = name;
-	a.click();
-	URL.revokeObjectURL(url);
+	const name = getOutputFilename(item.file.name, suffix, item.result.format);
+	triggerBlobDownload(item.result.blob, name);
 }
 
 /**
- * Download all completed items — single file directly, or ZIP for multiple.
- *
- * @param items - All items
- * @param suffix - Filename suffix (e.g. 'compressed', 'resized')
- * @param zipPrefix - ZIP filename prefix (e.g. 'PicEdit', 'PicEdit-resized')
- * @param downloadOneFn - Function to download a single item by ID
+ * Download all completed items — single file directly, or streaming/chunked ZIP for multiple.
+ * Deduplicates filenames case-insensitively and sanitizes against zip-slip.
  */
 export async function downloadAll<T extends DownloadableItem>(
 	items: T[],
 	suffix: string,
 	zipPrefix: string,
 	downloadOneFn: (id: string) => void,
+	options?: StreamingZipOptions,
 ): Promise<void> {
 	const done = items.filter((i) => i.status === 'done' && i.result);
 	if (done.length === 0) return;
 
 	if (done.length === 1) {
-		downloadOneFn(done[0].id);
+		const first = done[0];
+		if (first) downloadOneFn(first.id);
 		return;
 	}
 
-	const entries = await Promise.all(
-		done.map(async (item) => {
-			const ext = item.result!.format === 'jpeg' ? 'jpg' : item.result!.format;
-			const name = item.file.name.replace(/\.[^.]+$/, '') + `-${suffix}.${ext}`;
-			const buf = await item.result!.blob.arrayBuffer();
-			return { name, data: new Uint8Array(buf) };
-		}),
-	);
+	const entries = done.map((item) => {
+		const result = item.result!;
+		return {
+			name: getOutputFilename(item.file.name, suffix, result.format),
+			blob: result.blob,
+		};
+	});
 
 	const randomSuffix = Math.random().toString(36).substring(2, 8);
-	const zip = createZip(entries);
-	downloadBlob(zip, `${zipPrefix}-${randomSuffix}.zip`);
+	const zipName = `${zipPrefix}-${randomSuffix}.zip`;
+
+	const streamed = await streamZipToFilePicker(entries, zipName, options);
+	if (streamed === 'saved' || streamed === 'cancelled') return;
+
+	const zip = await createZipFromBlobs(entries, options);
+	triggerBlobDownload(zip, zipName);
 }

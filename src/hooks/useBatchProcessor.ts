@@ -1,47 +1,51 @@
 'use client';
 
 import { useState, useCallback, useRef, useMemo, useEffect } from 'react';
+import type { BatchItem, BatchItemStatus, ProcessFn } from '@/types/batch';
 
-// ─── Types ───────────────────────────────────────────────────────────────────
-
-export type BatchItemStatus = 'pending' | 'processing' | 'done' | 'error';
-
-export interface BatchItem {
-	id: string;
-	status: BatchItemStatus;
-	progress: number;
-	stage: string;
-	error?: string;
-}
-
-/**
- * Process function signature.
- * Receives the item, an AbortSignal for cancellation, and a progress callback.
- * Should return a partial update to merge into the item on success.
- */
-export type ProcessFn<T extends BatchItem> = (
-	item: T,
-	signal: AbortSignal,
-	onProgress: (stage: string, percent: number) => void,
-) => Promise<Partial<T>>;
+export type { BatchItem, BatchItemStatus, ProcessFn };
 
 interface UseBatchProcessorOptions<T extends BatchItem> {
 	/** The async function that processes a single item */
 	processFn: ProcessFn<T>;
 	/** Max concurrent items (defaults to min(hardwareConcurrency, 6)) */
 	maxConcurrency?: number;
+	/** Optional decoded-byte estimator enabling memory-aware backpressure */
+	estimateBytes?: (item: T) => number;
 	/** Called when an item is removed (for cleanup like revoking URLs) */
 	onRemove?: (item: T) => void;
 	/** Called when all items are cleared */
 	onClear?: (items: T[]) => void;
 }
 
-// ── Adaptive progress throttle ──────────────────────────────────────────────
-// Fewer items → snappy updates; many items → reduce cascading re-renders
+// ── Adaptive progress throttle & memory budget ──────────────────────────────
+
+const MOBILE_MEMORY_BUDGET_BYTES = 128 * 1024 * 1024;
+const DESKTOP_MEMORY_BUDGET_BYTES = 384 * 1024 * 1024;
+
 function getProgressThrottleMs(itemCount: number): number {
 	if (itemCount <= 10) return 50;
 	if (itemCount <= 30) return 150;
 	return 300;
+}
+
+function getMemoryBudgetBytes(): number {
+	if (typeof navigator === 'undefined') return DESKTOP_MEMORY_BUDGET_BYTES;
+	const memGb = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+	const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+	return isMobile || (memGb !== undefined && memGb <= 4)
+		? MOBILE_MEMORY_BUDGET_BYTES
+		: DESKTOP_MEMORY_BUDGET_BYTES;
+}
+
+function resetItemToPending<T extends BatchItem>(item: T): T {
+	return {
+		...item,
+		status: 'pending' as const,
+		progress: 0,
+		stage: '',
+		error: undefined,
+	};
 }
 
 // ─── Hook ────────────────────────────────────────────────────────────────────
@@ -51,10 +55,10 @@ export function useBatchProcessor<T extends BatchItem>({
 	maxConcurrency: rawMaxConcurrency = typeof navigator !== 'undefined'
 		? (navigator.hardwareConcurrency ?? 4)
 		: 4,
+	estimateBytes,
 	onRemove,
 	onClear,
 }: UseBatchProcessorOptions<T>) {
-	// Normalize: finite integer clamped to [1, 6]
 	const maxConcurrency = Math.max(
 		1,
 		Math.min(Number.isFinite(rawMaxConcurrency) ? Math.floor(rawMaxConcurrency) : 4, 6),
@@ -62,57 +66,86 @@ export function useBatchProcessor<T extends BatchItem>({
 	const [items, setItems] = useState<T[]>([]);
 	const [isProcessing, setIsProcessing] = useState(false);
 
-	// Refs for stable access in callbacks
 	const itemsRef = useRef(items);
 	useEffect(() => {
 		itemsRef.current = items;
 	}, [items]);
 
-	// Throttled progress tracking — batches setItems calls to avoid thrashing
+	// Coalesced progress updates via requestAnimationFrame (with adaptive throttle)
 	const progressQueue = useRef<Map<string, { stage: string; progress: number }>>(new Map());
-	const progressFlushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const progressRafRef = useRef<number | null>(null);
+	const progressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const lastFlushAtRef = useRef(0);
 
-	// Cleanup pending progress timer on unmount.
-	useEffect(() => {
-		return () => {
-			if (progressFlushTimer.current) {
-				clearTimeout(progressFlushTimer.current);
-				progressFlushTimer.current = null;
-			}
-		};
+	// Memory-aware backpressure state
+	const inFlightBytesRef = useRef(0);
+	const inFlightCountRef = useRef(0);
+	const memoryWaitersRef = useRef<(() => void)[]>([]);
+
+	const abortControllers = useRef<Map<string, AbortController>>(new Map());
+	const batchAbortRef = useRef<AbortController | null>(null);
+
+	const cancelScheduledFlush = useCallback(() => {
+		if (progressRafRef.current !== null && typeof cancelAnimationFrame === 'function') {
+			cancelAnimationFrame(progressRafRef.current);
+			progressRafRef.current = null;
+		}
+		if (progressTimerRef.current !== null) {
+			clearTimeout(progressTimerRef.current);
+			progressTimerRef.current = null;
+		}
 	}, []);
 
+	const notifyMemoryWaiters = useCallback(() => {
+		const waiters = memoryWaitersRef.current;
+		if (waiters.length === 0) return;
+		memoryWaitersRef.current = [];
+		for (const wake of waiters) wake();
+	}, []);
+
+	useEffect(() => cancelScheduledFlush, [cancelScheduledFlush]);
+
 	const flushProgress = useCallback(() => {
+		cancelScheduledFlush();
 		const updates = new Map(progressQueue.current);
 		progressQueue.current.clear();
-		progressFlushTimer.current = null;
 		if (updates.size === 0) return;
+		lastFlushAtRef.current = Date.now();
 		setItems((prev) =>
 			prev.map((i) => {
 				const u = updates.get(i.id);
 				if (!u) return i;
-				// Don't overwrite terminal state (done/error) with stale progress
 				if (i.status === 'done' || i.status === 'error') return i;
-				// Don't regress progress
 				if (u.progress <= i.progress && i.stage === u.stage) return i;
 				return { ...i, stage: u.stage, progress: u.progress };
 			}),
 		);
-	}, []);
+	}, [cancelScheduledFlush]);
 
 	const throttledProgress = useCallback(
 		(id: string, stage: string, percent: number) => {
 			progressQueue.current.set(id, { stage, progress: percent });
-			if (!progressFlushTimer.current) {
-				const throttle = getProgressThrottleMs(itemsRef.current.length);
-				progressFlushTimer.current = setTimeout(flushProgress, throttle);
+			if (progressRafRef.current !== null || progressTimerRef.current !== null) return;
+
+			const throttle = getProgressThrottleMs(itemsRef.current.length);
+			const elapsed = Date.now() - lastFlushAtRef.current;
+			const waitMs = Math.max(0, throttle - elapsed);
+
+			if (waitMs === 0 && typeof requestAnimationFrame === 'function') {
+				progressRafRef.current = requestAnimationFrame(flushProgress);
+			} else {
+				progressTimerRef.current = setTimeout(() => {
+					progressTimerRef.current = null;
+					if (typeof requestAnimationFrame === 'function') {
+						progressRafRef.current = requestAnimationFrame(flushProgress);
+					} else {
+						flushProgress();
+					}
+				}, waitMs);
 			}
 		},
 		[flushProgress],
 	);
-
-	const abortControllers = useRef<Map<string, AbortController>>(new Map());
-	const batchAbortRef = useRef<AbortController | null>(null);
 
 	// ── Add / Remove ────────────────────────────────────────────────────────
 
@@ -130,29 +163,27 @@ export function useBatchProcessor<T extends BatchItem>({
 			setItems((prev) => {
 				const item = prev.find((i) => i.id === id);
 				if (item && onRemove) onRemove(item);
-				return prev.filter((i) => i.id !== id);
+				const next = prev.filter((i) => i.id !== id);
+				itemsRef.current = next;
+				return next;
 			});
 		},
 		[onRemove],
 	);
 
 	const clearAll = useCallback(() => {
-		abortControllers.current.forEach((ctrl) => {
-			ctrl.abort();
-		});
+		abortControllers.current.forEach((ctrl) => ctrl.abort());
 		abortControllers.current.clear();
 		batchAbortRef.current?.abort();
 		batchAbortRef.current = null;
-		// Purge any queued progress so stale updates don't apply to future items
 		progressQueue.current.clear();
-		if (progressFlushTimer.current) {
-			clearTimeout(progressFlushTimer.current);
-			progressFlushTimer.current = null;
-		}
+		cancelScheduledFlush();
 		if (onClear) onClear(itemsRef.current);
+		itemsRef.current = [];
 		setItems([]);
 		setIsProcessing(false);
-	}, [onClear]);
+		notifyMemoryWaiters();
+	}, [onClear, cancelScheduledFlush, notifyMemoryWaiters]);
 
 	// ── Process ─────────────────────────────────────────────────────────────
 
@@ -161,18 +192,38 @@ export function useBatchProcessor<T extends BatchItem>({
 			const item = itemsRef.current.find((i) => i.id === id);
 			if (!item) return;
 
+			const estBytes = estimateBytes ? Math.max(0, estimateBytes(item)) : 0;
+			const budgetBytes = getMemoryBudgetBytes();
+
+			while (
+				estBytes > 0 &&
+				inFlightCountRef.current >= 1 &&
+				inFlightBytesRef.current + estBytes > budgetBytes &&
+				!batchAbortRef.current?.signal.aborted
+			) {
+				await new Promise<void>((resolve) => {
+					memoryWaitersRef.current.push(resolve);
+				});
+			}
+
+			if (batchAbortRef.current?.signal.aborted) return;
+			if (!itemsRef.current.some((i) => i.id === id)) return;
+
 			const controller = new AbortController();
 			abortControllers.current.set(id, controller);
 
-			// Link batch abort to this item
-			if (batchAbortRef.current) {
-				const batchSignal = batchAbortRef.current.signal;
+			const batchSignal = batchAbortRef.current?.signal ?? null;
+			const onBatchAbort = () => controller.abort();
+			if (batchSignal) {
 				if (batchSignal.aborted) {
 					controller.abort();
 				} else {
-					batchSignal.addEventListener('abort', () => controller.abort(), { once: true });
+					batchSignal.addEventListener('abort', onBatchAbort, { once: true });
 				}
 			}
+
+			inFlightCountRef.current += 1;
+			inFlightBytesRef.current += estBytes;
 
 			setItems((prev) =>
 				prev.map((i) =>
@@ -193,14 +244,13 @@ export function useBatchProcessor<T extends BatchItem>({
 					throw new DOMException('Cancelled', 'AbortError');
 				}
 
+				const freshItem = itemsRef.current.find((i) => i.id === id) ?? item;
 				const updates = await processFn(
-					// Read fresh item state
-					{ ...(itemsRef.current.find((i) => i.id === id) || item) },
+					{ ...freshItem },
 					controller.signal,
-					(stage, percent) => {
+					(stage, pct) => {
 						if (controller.signal.aborted) return;
-						// Use throttled progress to avoid excessive re-renders during batch
-						throttledProgress(id, stage, percent);
+						throttledProgress(id, stage, pct);
 					},
 				);
 
@@ -208,9 +258,7 @@ export function useBatchProcessor<T extends BatchItem>({
 					throw new DOMException('Cancelled', 'AbortError');
 				}
 
-				// Flush any remaining progress for this item before marking done
 				progressQueue.current.delete(id);
-
 				setItems((prev) =>
 					prev.map((i) =>
 						i.id === id
@@ -230,7 +278,6 @@ export function useBatchProcessor<T extends BatchItem>({
 					(err instanceof DOMException && err.name === 'AbortError');
 
 				progressQueue.current.delete(id);
-
 				setItems((prev) =>
 					prev.map((i) =>
 						i.id === id
@@ -245,150 +292,99 @@ export function useBatchProcessor<T extends BatchItem>({
 					),
 				);
 			} finally {
+				batchSignal?.removeEventListener('abort', onBatchAbort);
 				abortControllers.current.delete(id);
+				inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
+				inFlightBytesRef.current = Math.max(0, inFlightBytesRef.current - estBytes);
+				notifyMemoryWaiters();
 			}
 		},
-		[processFn, throttledProgress],
+		[processFn, throttledProgress, estimateBytes, notifyMemoryWaiters],
 	);
 
-	/**
-	 * Pool-based concurrency: as soon as one slot frees up, the next pending
-	 * item starts immediately. This eliminates idle slots from chunk-based
-	 * batching where all items in a chunk must finish before the next starts.
-	 */
-	const processAll = useCallback(async () => {
-		setIsProcessing(true);
-		batchAbortRef.current = new AbortController();
+	const runQueue = useCallback(
+		async (queueIds: string[]) => {
+			if (queueIds.length === 0) return;
 
-		const pending = itemsRef.current
+			setIsProcessing(true);
+			batchAbortRef.current = new AbortController();
+
+			let cursor = 0;
+			const runNext = async (): Promise<void> => {
+				while (cursor < queueIds.length) {
+					if (batchAbortRef.current?.signal.aborted) return;
+					const id = queueIds[cursor++];
+					if (!id) continue;
+					if (!itemsRef.current.some((i) => i.id === id)) continue;
+					await processOne(id);
+				}
+			};
+
+			const workerCount = Math.min(maxConcurrency, queueIds.length);
+			await Promise.all(Array.from({ length: workerCount }, () => runNext()));
+
+			flushProgress();
+			batchAbortRef.current = null;
+			setIsProcessing(false);
+		},
+		[processOne, maxConcurrency, flushProgress],
+	);
+
+	const processAll = useCallback(async () => {
+		const pendingIds = itemsRef.current
 			.filter((i) => i.status === 'pending' || i.status === 'error')
 			.map((i) => i.id);
+		await runQueue(pendingIds);
+	}, [runQueue]);
 
-		let cursor = 0;
-
-		const runNext = async (): Promise<void> => {
-			while (cursor < pending.length) {
-				if (batchAbortRef.current?.signal.aborted) return;
-				const id = pending[cursor++];
-				// Skip if item was removed while waiting
-				if (!itemsRef.current.find((i) => i.id === id)) continue;
-				await processOne(id);
-			}
-		};
-
-		// Launch `maxConcurrency` workers that each pull from the shared queue
-		const workers = Array.from({ length: Math.min(maxConcurrency, pending.length) }, () =>
-			runNext(),
-		);
-		await Promise.all(workers);
-
-		// Flush any remaining throttled progress
-		if (progressFlushTimer.current) {
-			clearTimeout(progressFlushTimer.current);
-			progressFlushTimer.current = null;
-		}
-		flushProgress();
-
-		batchAbortRef.current = null;
-		setIsProcessing(false);
-	}, [processOne, maxConcurrency, flushProgress]);
-
-	// ── Retry ───────────────────────────────────────────────────────────────
+	// ── Retry (synchronous ref update — no setTimeout(0) race) ─────────────
 
 	const retryOne = useCallback(
 		async (id: string) => {
-			// Reset to pending, then process
-			setItems((prev) =>
-				prev.map((i) =>
-					i.id === id
-						? {
-								...i,
-								status: 'pending' as const,
-								progress: 0,
-								stage: '',
-								error: undefined,
-							}
-						: i,
-				),
+			itemsRef.current = itemsRef.current.map((i) =>
+				i.id === id ? resetItemToPending(i) : i,
 			);
-			// Yield to the event loop so React flushes the pending state update
-			// before we read itemsRef — without this the ref may still hold stale data.
-			await new Promise((r) => setTimeout(r, 0));
+			setItems((prev) => prev.map((i) => (i.id === id ? resetItemToPending(i) : i)));
 			await processOne(id);
 		},
 		[processOne],
 	);
 
 	const retryAll = useCallback(async () => {
-		const retryable = itemsRef.current.filter(
-			(i) => i.status === 'error' || i.status === 'done',
+		const retryIds = new Set(
+			itemsRef.current
+				.filter((i) => i.status === 'error' || i.status === 'done')
+				.map((i) => i.id),
 		);
-		if (retryable.length === 0) return;
+		if (retryIds.size === 0) return;
 
-		// Reset all retryable to pending
-		const retryIds = new Set(retryable.map((i) => i.id));
-		setItems((prev) =>
-			prev.map((i) =>
-				retryIds.has(i.id)
-					? { ...i, status: 'pending' as const, progress: 0, stage: '', error: undefined }
-					: i,
-			),
+		itemsRef.current = itemsRef.current.map((i) =>
+			retryIds.has(i.id) ? resetItemToPending(i) : i,
 		);
+		setItems((prev) => prev.map((i) => (retryIds.has(i.id) ? resetItemToPending(i) : i)));
 
-		setIsProcessing(true);
-		batchAbortRef.current = new AbortController();
-
-		// Yield to the event loop so React flushes the pending state update
-		// before we read itemsRef — without this the ref may still hold stale data.
-		await new Promise((r) => setTimeout(r, 0));
-		const toRetry = itemsRef.current.filter((i) => retryIds.has(i.id)).map((i) => i.id);
-
-		// Pool-based concurrency for retries too
-		let cursor = 0;
-		const runNext = async (): Promise<void> => {
-			while (cursor < toRetry.length) {
-				if (batchAbortRef.current?.signal.aborted) return;
-				const id = toRetry[cursor++];
-				if (!itemsRef.current.find((i) => i.id === id)) continue;
-				await processOne(id);
-			}
-		};
-
-		const workers = Array.from({ length: Math.min(maxConcurrency, toRetry.length) }, () =>
-			runNext(),
-		);
-		await Promise.all(workers);
-
-		if (progressFlushTimer.current) {
-			clearTimeout(progressFlushTimer.current);
-			progressFlushTimer.current = null;
-		}
-		flushProgress();
-
-		batchAbortRef.current = null;
-		setIsProcessing(false);
-	}, [processOne, maxConcurrency, flushProgress]);
+		const orderedIds = itemsRef.current.filter((i) => retryIds.has(i.id)).map((i) => i.id);
+		await runQueue(orderedIds);
+	}, [runQueue]);
 
 	// ── Cancel ──────────────────────────────────────────────────────────────
 
-	const cancelOne = useCallback((id: string) => {
-		const ctrl = abortControllers.current.get(id);
-		if (ctrl) ctrl.abort();
-	}, []);
+	const cancelOne = useCallback(
+		(id: string) => {
+			abortControllers.current.get(id)?.abort();
+			notifyMemoryWaiters();
+		},
+		[notifyMemoryWaiters],
+	);
 
 	const cancelAll = useCallback(() => {
 		batchAbortRef.current?.abort();
-		abortControllers.current.forEach((ctrl) => {
-			ctrl.abort();
-		});
-		// Purge queued progress to prevent stale updates
+		abortControllers.current.forEach((ctrl) => ctrl.abort());
 		progressQueue.current.clear();
-		if (progressFlushTimer.current) {
-			clearTimeout(progressFlushTimer.current);
-			progressFlushTimer.current = null;
-		}
+		cancelScheduledFlush();
 		setIsProcessing(false);
-	}, []);
+		notifyMemoryWaiters();
+	}, [cancelScheduledFlush, notifyMemoryWaiters]);
 
 	// ── Derived counts ─────────────────────────────────────────────────────
 
@@ -396,13 +392,9 @@ export function useBatchProcessor<T extends BatchItem>({
 		() => items.filter((i) => i.status === 'processing').length,
 		[items],
 	);
-
 	const pendingCount = useMemo(() => items.filter((i) => i.status === 'pending').length, [items]);
-
 	const doneCount = useMemo(() => items.filter((i) => i.status === 'done').length, [items]);
-
 	const errorCount = useMemo(() => items.filter((i) => i.status === 'error').length, [items]);
-
 	const retryableCount = useMemo(
 		() => items.filter((i) => i.status === 'done' || i.status === 'error').length,
 		[items],

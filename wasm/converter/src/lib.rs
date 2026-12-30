@@ -40,6 +40,7 @@ use wasm_bindgen::prelude::*;
 /// (gamma-ignorant) compositing produces at semi-transparent edges.
 ///
 /// Returns an RGBA buffer with all alpha values set to 255.
+#[must_use]
 #[wasm_bindgen]
 pub fn alpha_composite(
     rgba: &[u8],
@@ -63,9 +64,10 @@ pub fn alpha_composite(
 ///
 /// `bits_per_pixel`:
 ///   - 24 → RGB output (alpha stripped, uses BITMAPINFOHEADER)
-///   - 32 → BGRA output (alpha preserved, uses BITMAPV4HEADER with BI_BITFIELDS)
+///   - 32 → BGRA output (alpha preserved, uses `BITMAPV4HEADER` with `BI_BITFIELDS`)
 ///
 /// Pixel data is stored bottom-up with proper row padding per the BMP spec.
+#[must_use]
 #[wasm_bindgen]
 pub fn encode_bmp(rgba: &[u8], width: u32, height: u32, bits_per_pixel: u32) -> Vec<u8> {
     let w = width as usize;
@@ -89,6 +91,7 @@ pub fn encode_bmp(rgba: &[u8], width: u32, height: u32, bits_per_pixel: u32) -> 
 /// every source pixel's contribution to each destination pixel.
 ///
 /// Each entry is embedded as a 32-bit BMP with XOR + AND masks.
+#[must_use]
 #[wasm_bindgen]
 pub fn encode_ico(rgba: &[u8], width: u32, height: u32, sizes_js: &[u32]) -> Vec<u8> {
     let w = width as usize;
@@ -104,9 +107,10 @@ pub fn encode_ico(rgba: &[u8], width: u32, height: u32, sizes_js: &[u32]) -> Vec
 ///
 /// Downscales the source RGBA image to `target_size × target_size` using
 /// area-average resampling, then produces the BMP-embedded data (no file header,
-/// height×2, XOR+AND masks). Returns empty Vec if target_size > 256.
+/// height×2, XOR+AND masks). Returns empty Vec if `target_size` > 256.
 ///
 /// Used by JavaScript to assemble ICO files mixing BMP (≤256) and PNG (>256) entries.
+#[must_use]
 #[wasm_bindgen]
 pub fn encode_ico_entry(rgba: &[u8], width: u32, height: u32, target_size: u32) -> Vec<u8> {
     let w = width as usize;
@@ -125,8 +129,9 @@ pub fn encode_ico_entry(rgba: &[u8], width: u32, height: u32, target_size: u32) 
 
 /// Downscale RGBA to a given square size via area-average resampling.
 ///
-/// Returns the resized RGBA pixel data (target_size × target_size × 4 bytes).
+/// Returns the resized RGBA pixel data (`target_size` × `target_size` × 4 bytes).
 /// Used to generate PNG data for large ICO entries (>256px).
+#[must_use]
 #[wasm_bindgen]
 pub fn resize_for_ico(rgba: &[u8], width: u32, height: u32, target_size: u32) -> Vec<u8> {
     let w = width as usize;
@@ -151,10 +156,11 @@ pub fn resize_for_ico(rgba: &[u8], width: u32, height: u32, target_size: u32) ->
 ///   - Uncompressed (Compression=1) for maximum viewer compatibility
 ///
 /// When `has_alpha` is true:
-///   - RGBA, 4 samples per pixel, ExtraSamples = 2 (unassociated alpha)
+///   - RGBA, 4 samples per pixel, `ExtraSamples` = 2 (unassociated alpha)
 /// When `has_alpha` is false:
 ///   - RGB, 3 samples per pixel (alpha stripped)
 ///   - Compatible with Windows 11 Photos, macOS Preview, etc.
+#[must_use]
 #[wasm_bindgen]
 pub fn encode_tiff(rgba: &[u8], width: u32, height: u32, has_alpha: bool) -> Vec<u8> {
     let w = width as usize;
@@ -173,6 +179,7 @@ pub fn encode_tiff(rgba: &[u8], width: u32, height: u32, has_alpha: bool) -> Vec
 ///
 /// Returns RGBA with R = G = B = luminance, alpha channel preserved.
 /// Uses fixed-point integer arithmetic for speed (±1 LSB accuracy).
+#[must_use]
 #[wasm_bindgen]
 pub fn to_grayscale(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
     let w = width as usize;
@@ -184,6 +191,7 @@ pub fn to_grayscale(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
 }
 
 /// Strip alpha channel: RGBA (4 bytes/pixel) → RGB (3 bytes/pixel).
+#[must_use]
 #[wasm_bindgen]
 pub fn strip_alpha(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
     let w = width as usize;
@@ -204,6 +212,9 @@ pub fn strip_alpha(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
 /// - `speed`: 1–10 (1 = slowest/best compression, 10 = fastest)
 ///
 /// Returns the AVIF file bytes.
+///
+/// # Errors
+/// Returns a `JsError` if the RGBA buffer length is invalid or AVIF encoding fails.
 #[wasm_bindgen]
 pub fn encode_avif(
     rgba: &[u8],
@@ -235,6 +246,11 @@ pub fn encode_avif(
 /// - `path_precision`: decimal precision for path coordinates, 0 = auto
 ///
 /// Returns SVG string on success.
+///
+/// # Errors
+/// Returns a `JsError` if the RGBA buffer length is invalid or SVG tracing fails.
+// Argument count is fixed by the public wasm-bindgen JS API contract.
+#[allow(clippy::too_many_arguments)]
 #[wasm_bindgen]
 pub fn trace_to_svg(
     rgba: &[u8],
@@ -255,16 +271,18 @@ pub fn trace_to_svg(
         rgba,
         width as usize,
         height as usize,
-        color_mode,
-        hierarchical,
-        filter_speckle as usize,
-        color_precision,
-        layer_difference,
-        corner_threshold,
-        length_threshold,
-        splice_threshold,
-        max_iterations as usize,
-        path_precision,
+        &svg_trace::TraceOptions {
+            color_mode,
+            hierarchical,
+            filter_speckle: filter_speckle as usize,
+            color_precision,
+            layer_difference,
+            corner_threshold,
+            length_threshold,
+            splice_threshold,
+            max_iterations: max_iterations as usize,
+            path_precision,
+        },
     )
     .map_err(|e| JsError::new(&e))
 }

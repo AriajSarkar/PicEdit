@@ -1,5 +1,7 @@
 import type { Metadata, Viewport } from 'next';
 import { Outfit, Fira_Code } from 'next/font/google';
+import { DiagnosticsShortcut } from '@/components/DiagnosticsShortcut';
+import { BASE_PATH, SITE_URL } from '@/lib/siteUrl';
 import './globals.css';
 
 const outfit = Outfit({
@@ -16,11 +18,11 @@ const firaCode = Fira_Code({
 	display: 'swap',
 });
 
-const siteUrl = 'https://ariajsarkar.github.io/PicEdit';
-const basePath = process.env.NEXT_PUBLIC_BASE_PATH || '';
+const siteUrl = SITE_URL;
+const basePath = BASE_PATH;
 
 export const viewport: Viewport = {
-	themeColor: '#e07a5f',
+	themeColor: '#a8573e',
 	width: 'device-width',
 	initialScale: 1,
 	viewportFit: 'cover',
@@ -132,6 +134,7 @@ export default function RootLayout({
 				{/* JSON-LD Structured Data for SEO */}
 				<script
 					type="application/ld+json"
+					// oxlint-disable-next-line react/no-danger
 					dangerouslySetInnerHTML={{
 						__html: JSON.stringify({
 							'@context': 'https://schema.org',
@@ -169,6 +172,7 @@ export default function RootLayout({
 			</head>
 			<body className={`${outfit.variable} ${firaCode.variable} antialiased`}>
 				{children}
+				<DiagnosticsShortcut />
 			</body>
 		</html>
 	);
