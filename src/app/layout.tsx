@@ -17,8 +17,10 @@ const firaCode = Fira_Code({
 	display: 'swap',
 });
 
-const siteUrl = 'https://ariajsarkar.github.io/PicEdit';
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH || '';
+const siteUrl =
+	process.env.NEXT_PUBLIC_SITE_URL ||
+	(basePath ? `https://ariajsarkar.github.io${basePath}` : 'https://piceditbyajs.vercel.app');
 
 export const viewport: Viewport = {
 	themeColor: '#a8573e',

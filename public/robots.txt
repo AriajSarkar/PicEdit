@@ -1,6 +1,4 @@
-# Deployed at https://ariajsarkar.github.io/PicEdit/
-# Update the Sitemap URL if hosting on a custom domain or Vercel root.
 User-agent: *
 Allow: /
 
-Sitemap: https://ariajsarkar.github.io/PicEdit/sitemap.xml
+Sitemap: https://piceditbyajs.vercel.app/sitemap.xml
