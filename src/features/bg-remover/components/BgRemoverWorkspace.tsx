@@ -576,6 +576,7 @@ export function BgRemoverWorkspace() {
 									hasLocks={refinement.hasLocks}
 									onUndoLocks={refinement.handleUndoLocks}
 									onResetLocks={refinement.handleResetLocks}
+									onResetDefaults={refinement.handleResetDefaults}
 								/>
 								<EditorToolbar
 									state={state}

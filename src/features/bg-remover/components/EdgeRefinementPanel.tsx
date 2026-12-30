@@ -1,16 +1,27 @@
 'use client';
 
 import { memo, useId } from 'react';
-import type {
-	ClassicCutoutConfig,
-	RefinementConfig,
-	RemovalMode,
-	ResolvedRemovalMode,
-	SoftAlphaBgMode,
-	SoftAlphaConfig,
-	TouchUpTool,
-	WandConfig,
+import {
+	DEFAULT_CLASSIC_CONFIG,
+	DEFAULT_REFINEMENT_CONFIG,
+	DEFAULT_SOFT_ALPHA_CONFIG,
+	DEFAULT_WAND_CONFIG,
+	type ClassicCutoutConfig,
+	type RefinementConfig,
+	type RemovalMode,
+	type ResolvedRemovalMode,
+	type SoftAlphaBgMode,
+	type SoftAlphaConfig,
+	type TouchUpTool,
+	type WandConfig,
 } from '@/features/bg-remover/types';
+
+function shallowEqual<T extends object>(a: T, b: T): boolean {
+	for (const key of Object.keys(b) as (keyof T)[]) {
+		if (!Object.is(a[key], b[key])) return false;
+	}
+	return true;
+}
 
 interface SliderRowProps {
 	label: string;
@@ -105,6 +116,7 @@ interface EdgeRefinementPanelProps {
 	hasLocks: boolean;
 	onUndoLocks: () => void;
 	onResetLocks: () => void;
+	onResetDefaults?: () => void;
 }
 
 const SOFT_ALPHA_BG_OPTIONS: { id: SoftAlphaBgMode; label: string; title: string }[] = [
@@ -142,18 +154,37 @@ export const EdgeRefinementPanel = memo(function EdgeRefinementPanel({
 	hasLocks,
 	onUndoLocks,
 	onResetLocks,
+	onResetDefaults,
 }: EdgeRefinementPanelProps) {
 	const effectiveMode = mode === 'auto' ? resolvedMode : mode;
 	const isSoftAlpha = effectiveMode === 'soft-alpha';
 	const isInstant = effectiveMode === 'instant';
 	const isLocalZeroMb = isSoftAlpha || isInstant;
 	const controlsDisabled = disabled || !hasRawBuffers;
+	const hasCustomSettings =
+		!shallowEqual(classic, DEFAULT_CLASSIC_CONFIG) ||
+		!shallowEqual(softAlpha, DEFAULT_SOFT_ALPHA_CONFIG) ||
+		!shallowEqual(refinement, DEFAULT_REFINEMENT_CONFIG) ||
+		!shallowEqual(wand, DEFAULT_WAND_CONFIG);
 
 	return (
 		<div className="bg-surface border-border space-y-4 rounded-2xl border p-4">
 			<div className="flex items-center justify-between gap-2">
 				<h2 className="text-foreground text-sm font-medium">Refinement & Touch-Up</h2>
-				{isRefining && <span className="text-accent-text text-[11px]">Updating…</span>}
+				<div className="flex items-center gap-2">
+					{isRefining && <span className="text-accent-text text-[11px]">Updating…</span>}
+					{onResetDefaults && (
+						<button
+							type="button"
+							disabled={disabled || !hasCustomSettings}
+							onClick={onResetDefaults}
+							title="Reset all refinement sliders and toggles to recommended defaults"
+							className="text-muted hover:text-foreground border-border min-h-10 rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors hover:bg-white/5 disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-7 sm:px-2"
+						>
+							Reset defaults
+						</button>
+					)}
+				</div>
 			</div>
 
 			{!hasRawBuffers && (

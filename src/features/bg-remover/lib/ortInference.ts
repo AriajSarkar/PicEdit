@@ -155,6 +155,8 @@ function resizeRgbaWithCanvas(
 function configureOrtEnv(ort: OrtModule, wasmBasePath?: string): void {
 	ort.env.wasm.wasmPaths = resolveOrtWasmPaths(wasmBasePath);
 	ort.env.wasm.proxy = false;
+	// Suppress benign `[W:onnxruntime:]` constant-folding warnings on CPU fallback.
+	ort.env.logLevel = 'error';
 	const isolated = typeof self !== 'undefined' && self.crossOriginIsolated;
 	const hw = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 2 : 1;
 	ort.env.wasm.numThreads = isolated ? Math.min(Math.max(1, hw), 4) : 1;
@@ -199,6 +201,7 @@ async function getOrCreateSession(
 	const session = await ort.InferenceSession.create(bytes, {
 		executionProviders: [provider],
 		graphOptimizationLevel: 'all',
+		logSeverityLevel: 3,
 	});
 
 	activeSession = { key, provider, ort, session };

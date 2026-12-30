@@ -2,16 +2,17 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useMaskLocks } from '@/features/bg-remover/hooks/useMaskLocks';
-import type {
-	BgProcessingPrefs,
-	ClassicCutoutConfig,
-	RefinementConfig,
-	RemovalMode,
-	ResolvedRemovalMode,
-	RgbaBuffer,
-	SoftAlphaConfig,
-	TouchUpTool,
-	WandConfig,
+import {
+	DEFAULT_BG_PROCESSING_PREFS,
+	type BgProcessingPrefs,
+	type ClassicCutoutConfig,
+	type RefinementConfig,
+	type RemovalMode,
+	type ResolvedRemovalMode,
+	type RgbaBuffer,
+	type SoftAlphaConfig,
+	type TouchUpTool,
+	type WandConfig,
 } from '@/features/bg-remover/types';
 
 interface UseBgRefinementOptions {
@@ -297,6 +298,71 @@ export function useBgRefinement({
 		if (updated) void runNonDestructiveRefine(processingPrefs.refinement, updated, false);
 	}, [locks, processingPrefs.refinement, runNonDestructiveRefine]);
 
+	const handleResetDefaults = useCallback(() => {
+		clearTimeout(refineTimerRef.current);
+		const defaults = DEFAULT_BG_PROCESSING_PREFS;
+		setProcessingPrefs((prev) => ({
+			...prev,
+			classic: defaults.classic,
+			softAlpha: defaults.softAlpha,
+			refinement: defaults.refinement,
+			wand: defaults.wand,
+		}));
+		const origRgba = originalRgbaRef.current;
+		if (!origRgba) return;
+		if (effectiveMode === 'instant') {
+			void (async () => {
+				const seq = ++refineSeqRef.current;
+				setIsRefining(true);
+				try {
+					const { dataUrl, baseMask } = await recomputeClassic(
+						origRgba,
+						defaults.classic,
+						locks.maskRef.current,
+						defaults.refinement,
+					);
+					if (seq === refineSeqRef.current) {
+						baseMaskRef.current = baseMask;
+						onRefinedImage(dataUrl);
+					}
+				} finally {
+					if (seq === refineSeqRef.current) setIsRefining(false);
+				}
+			})();
+			return;
+		}
+		if (effectiveMode === 'soft-alpha') {
+			void (async () => {
+				const seq = ++refineSeqRef.current;
+				setIsRefining(true);
+				try {
+					const { dataUrl, baseMask } = await recomputeSoftAlpha(
+						origRgba,
+						defaults.softAlpha,
+						locks.maskRef.current,
+						defaults.refinement,
+					);
+					if (seq === refineSeqRef.current) {
+						baseMaskRef.current = baseMask;
+						onRefinedImage(dataUrl);
+					}
+				} finally {
+					if (seq === refineSeqRef.current) setIsRefining(false);
+				}
+			})();
+			return;
+		}
+		void runNonDestructiveRefine(defaults.refinement, locks.maskRef.current, false);
+	}, [
+		effectiveMode,
+		locks.maskRef,
+		onRefinedImage,
+		recomputeClassic,
+		recomputeSoftAlpha,
+		runNonDestructiveRefine,
+		setProcessingPrefs,
+	]);
+
 	return {
 		activeTool,
 		setActiveTool,
@@ -318,5 +384,6 @@ export function useBgRefinement({
 		handleWandClick,
 		handleUndoLocks,
 		handleResetLocks,
+		handleResetDefaults,
 	};
 }
