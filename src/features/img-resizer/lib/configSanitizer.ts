@@ -128,6 +128,26 @@ export function sanitizeResizerConfig(
 }
 
 /**
+ * Return true if an item carries at least one per-file config override key.
+ */
+export function hasItemOverride(override?: Partial<ResizerConfig>): boolean {
+	if (!override) return false;
+	return Object.keys(override).length > 0;
+}
+
+/**
+ * Resolve effective per-file config by merging an optional partial override
+ * on top of the global config. Returns `globalConfig` directly when unoverridden.
+ */
+export function resolveItemResizerConfig(
+	globalConfig: ResizerConfig,
+	override?: Partial<ResizerConfig>,
+): ResizerConfig {
+	if (!override || Object.keys(override).length === 0) return globalConfig;
+	return sanitizeResizerConfig({ ...globalConfig, ...override }, globalConfig);
+}
+
+/**
  * Return true only when geometry-defining settings changed.
  * Non-geometry tweaks (quality, outputFormat, filter, autoSharpen, filenameTemplate,
  * targetMaxKB, targetMinKB, fillColor, cropMode) NEVER wipe manual per-image crops!

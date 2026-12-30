@@ -12,9 +12,7 @@ import type { BatchItem } from '@/types/batch';
 export type ConvertOutputFormat = 'jpeg' | 'png' | 'webp' | 'avif' | 'bmp' | 'tiff' | 'ico' | 'pdf';
 
 /** Optional per-file overrides layered on top of global ConverterConfig */
-export interface PerFileOverride {
-	outputFormat?: ConvertOutputFormat;
-}
+export type PerFileOverride = Partial<ConverterConfig>;
 
 // ── Configuration ───────────────────────────────────────────────────────────
 

@@ -4,6 +4,7 @@ import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { AnimatePresence } from 'motion/react';
 
 import { Header } from '@/features/bg-remover/components/Header';
+import { ModeBar } from '@/features/bg-remover/components/ModeBar';
 import { ModePicker } from '@/features/bg-remover/components/ModePicker';
 import { ImageUploader } from '@/features/bg-remover/components/ImageUploader';
 import { CompareSlider } from '@/features/bg-remover/components/CompareSlider';
@@ -101,6 +102,7 @@ export function BgRemoverWorkspace() {
 		recomputeClassic,
 		runMagicWand,
 		cachedModes,
+		webGpuStatus,
 		progress,
 		isProcessing,
 		cancel,
@@ -394,13 +396,7 @@ export function BgRemoverWorkspace() {
 
 	return (
 		<div className="bg-background text-foreground min-h-screen">
-			<Header
-				device={device}
-				setDevice={setDevice}
-				model={model}
-				setModel={setModel}
-				cachedModes={cachedModes}
-			/>
+			<Header />
 
 			<main className="mx-auto max-w-7xl px-4 py-6">
 				{!hasImage ? (
@@ -411,6 +407,7 @@ export function BgRemoverWorkspace() {
 							device={device}
 							onDeviceChange={setDevice}
 							cachedModes={cachedModes}
+							webGpuStatus={webGpuStatus}
 							disabled={isProcessing}
 						/>
 						<ImageUploader
@@ -431,6 +428,15 @@ export function BgRemoverWorkspace() {
 				) : (
 					<div className="space-y-4">
 						<FeedbackBanner feedback={shareFeedback} onDismiss={clearShareFeedback} />
+						<ModeBar
+							mode={model}
+							onModeChange={setModel}
+							device={device}
+							onDeviceChange={setDevice}
+							cachedModes={cachedModes}
+							webGpuStatus={webGpuStatus}
+							disabled={isProcessing}
+						/>
 						<div className="grid gap-6 lg:grid-cols-[1fr_340px]">
 							<div className="bg-surface border-border relative overflow-hidden rounded-2xl border">
 								<AnimatePresence>

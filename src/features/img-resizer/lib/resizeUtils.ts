@@ -19,6 +19,8 @@ export {
 export { resizeImage } from './resizeImage';
 export {
 	RESIZER_CONFIG_STORAGE_KEY,
+	hasItemOverride,
+	resolveItemResizerConfig,
 	sanitizeResizerConfig,
 	shouldClearManualCrops,
 } from './configSanitizer';

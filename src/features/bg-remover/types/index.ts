@@ -1,4 +1,5 @@
 export type DeviceType = 'cpu' | 'gpu';
+export type WebGpuStatus = 'checking' | 'available' | 'unavailable';
 export type ModelType = 'isnet' | 'isnet_fp16' | 'isnet_quint8';
 export type RemovalMode = 'instant' | ModelType;
 export type OutputFormat = 'image/png' | 'image/jpeg' | 'image/webp';

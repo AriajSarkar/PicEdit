@@ -5,6 +5,7 @@ import { ShareButton } from '@/components/ShareButton';
 import type { PackOutputItem, ResizerConfig } from '@/features/img-resizer/types';
 import { resolvePackPresets } from '@/features/img-resizer/lib/resizeUtils';
 import { formatBytes } from '@/lib/imageUtils';
+import { PlatformIcon } from './controls/PlatformIcons';
 
 interface MultiPackPreviewProps {
 	config: ResizerConfig;
@@ -108,8 +109,12 @@ export const MultiPackPreview = memo(function MultiPackPreview({
 									/>
 								</div>
 								<div className="space-y-1 p-2.5">
-									<div className="text-foreground truncate text-xs font-medium">
-										{item.label}
+									<div className="text-foreground flex items-center gap-1.5 text-xs font-medium">
+										<PlatformIcon
+											platform={item.platform}
+											className="text-secondary h-3.5 w-3.5 shrink-0"
+										/>
+										<span className="truncate">{item.label}</span>
 									</div>
 									<div className="text-muted flex items-center justify-between font-mono text-[10px]">
 										<span>
@@ -144,8 +149,12 @@ export const MultiPackPreview = memo(function MultiPackPreview({
 							key={p.id}
 							className="bg-background border-border rounded-lg border px-2.5 py-2"
 						>
-							<div className="text-foreground truncate text-[11px] font-medium">
-								{p.label}
+							<div className="text-foreground flex items-center gap-1.5 text-[11px] font-medium">
+								<PlatformIcon
+									platform={p.platform}
+									className="text-secondary h-3.5 w-3.5 shrink-0"
+								/>
+								<span className="truncate">{p.label}</span>
 							</div>
 							<div className="text-muted font-mono text-[10px]">
 								{p.width}×{p.height}

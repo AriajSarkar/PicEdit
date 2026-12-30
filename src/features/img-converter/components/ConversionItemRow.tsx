@@ -3,14 +3,16 @@
 import { memo } from 'react';
 import { motion } from 'motion/react';
 import type { ConversionItem } from '@/features/img-converter/hooks/useConversion';
-import { FORMAT_INFO, type ConvertOutputFormat } from '@/features/img-converter/types';
+import { FORMAT_INFO, type ConverterConfig } from '@/features/img-converter/types';
 import { FormatOverrideChip } from '@/features/img-converter/components/FormatOverrideChip';
+import { hasConverterOverride } from '@/features/img-converter/lib/converterActionUtils';
 import { formatBytes } from '@/lib/imageUtils';
 
 interface ConversionItemRowProps {
 	item: ConversionItem;
-	globalFormat: ConvertOutputFormat;
-	onSetItemFormat: (id: string, format: ConvertOutputFormat | null) => void;
+	globalConfig: ConverterConfig;
+	isSelected: boolean;
+	onSelect: (id: string) => void;
 	onRemove: (id: string) => void;
 	onDownload: (id: string) => void;
 	onConvert: (id: string) => void;
@@ -25,16 +27,17 @@ const EMPTY_PIXEL =
 
 function toOutputFormat(
 	raw: string | undefined,
-	fallback: ConvertOutputFormat,
-): ConvertOutputFormat {
-	if (raw && raw in FORMAT_INFO) return raw as ConvertOutputFormat;
+	fallback: ConverterConfig['outputFormat'],
+): ConverterConfig['outputFormat'] {
+	if (raw && raw in FORMAT_INFO) return raw as ConverterConfig['outputFormat'];
 	return fallback;
 }
 
 export const ConversionItemRow = memo(function ConversionItemRow({
 	item,
-	globalFormat,
-	onSetItemFormat,
+	globalConfig,
+	isSelected,
+	onSelect,
 	onRemove,
 	onDownload,
 	onConvert,
@@ -50,13 +53,20 @@ export const ConversionItemRow = memo(function ConversionItemRow({
 
 	const thumbnailSrc = convertPreviewUrl || item.thumbnail || item.preview || EMPTY_PIXEL;
 
-	const targetFormat = item.override?.outputFormat ?? globalFormat;
+	const targetFormat = item.override?.outputFormat ?? globalConfig.outputFormat;
 	const displayFormat =
 		item.status === 'done' && item.result
 			? toOutputFormat(item.result.outputFormat, targetFormat)
 			: targetFormat;
-	const isOverridden =
-		item.override?.outputFormat !== undefined && item.override.outputFormat !== globalFormat;
+	const isOverridden = hasConverterOverride(item.override, globalConfig);
+
+	const handleRowKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+		if (e.target !== e.currentTarget) return;
+		if (e.key === 'Enter' || e.key === ' ') {
+			e.preventDefault();
+			onSelect(item.id);
+		}
+	};
 
 	return (
 		<motion.div
@@ -64,7 +74,17 @@ export const ConversionItemRow = memo(function ConversionItemRow({
 			animate={{ opacity: 1, x: 0 }}
 			exit={{ opacity: 0, x: 16 }}
 			transition={{ duration: 0.18 }}
-			className="bg-elevated border-border group flex flex-col gap-2.5 rounded-xl border p-3 sm:flex-row sm:items-center sm:gap-3"
+			role="button"
+			tabIndex={0}
+			aria-pressed={isSelected}
+			aria-label={`Select ${item.file.name} to edit settings${isOverridden ? ' (custom settings)' : ''}`}
+			onClick={() => onSelect(item.id)}
+			onKeyDown={handleRowKeyDown}
+			className={`bg-elevated group focus-visible:ring-accent/60 flex cursor-pointer flex-col gap-2.5 rounded-xl border p-3 transition-colors outline-none focus-visible:ring-2 sm:flex-row sm:items-center sm:gap-3 ${
+				isSelected
+					? 'border-accent ring-accent/40 ring-1'
+					: 'border-border hover:border-border-light'
+			}`}
 			style={{ contentVisibility: 'auto', containIntrinsicSize: '0 84px' }}
 		>
 			<div className="flex min-w-0 flex-1 items-center gap-3">
@@ -102,12 +122,8 @@ export const ConversionItemRow = memo(function ConversionItemRow({
 								{item.result.originalFormat}
 							</span>
 							<FormatOverrideChip
-								itemId={item.id}
-								filename={item.file.name}
 								displayFormat={displayFormat}
-								globalFormat={globalFormat}
 								isOverridden={isOverridden}
-								onChangeFormat={onSetItemFormat}
 							/>
 							<span className="text-muted text-xs tabular-nums">
 								{formatBytes(item.result.originalSize)}
@@ -131,12 +147,8 @@ export const ConversionItemRow = memo(function ConversionItemRow({
 						<div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
 							<p className="text-xs wrap-break-word text-red-400">{item.error}</p>
 							<FormatOverrideChip
-								itemId={item.id}
-								filename={item.file.name}
 								displayFormat={displayFormat}
-								globalFormat={globalFormat}
 								isOverridden={isOverridden}
-								onChangeFormat={onSetItemFormat}
 							/>
 						</div>
 					)}
@@ -147,16 +159,12 @@ export const ConversionItemRow = memo(function ConversionItemRow({
 								{formatBytes(item.file.size)}
 							</span>
 							<FormatOverrideChip
-								itemId={item.id}
-								filename={item.file.name}
 								displayFormat={displayFormat}
-								globalFormat={globalFormat}
 								isOverridden={isOverridden}
-								onChangeFormat={onSetItemFormat}
 							/>
 							{item.isStale && (
 								<span className="text-accent-text text-[11px]">
-									Format changed — ready
+									Settings changed — ready
 								</span>
 							)}
 						</div>
@@ -169,7 +177,10 @@ export const ConversionItemRow = memo(function ConversionItemRow({
 					<button
 						type="button"
 						aria-label={`Convert ${item.file.name}`}
-						onClick={() => onConvert(item.id)}
+						onClick={(e) => {
+							e.stopPropagation();
+							onConvert(item.id);
+						}}
 						className="hover:bg-accent/10 text-accent-text inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors sm:min-h-0 sm:min-w-0 sm:p-1.5"
 						title="Convert"
 					>
@@ -194,7 +205,10 @@ export const ConversionItemRow = memo(function ConversionItemRow({
 					<button
 						type="button"
 						aria-label={`Cancel processing ${item.file.name}`}
-						onClick={() => onCancel(item.id)}
+						onClick={(e) => {
+							e.stopPropagation();
+							onCancel(item.id);
+						}}
 						className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 text-red-400 transition-colors hover:bg-red-500/10 sm:min-h-0 sm:min-w-0 sm:p-1.5"
 						title="Cancel"
 					>
@@ -217,7 +231,10 @@ export const ConversionItemRow = memo(function ConversionItemRow({
 						<button
 							type="button"
 							aria-label={`Retry ${item.file.name}`}
-							onClick={() => onRetry(item.id)}
+							onClick={(e) => {
+								e.stopPropagation();
+								onRetry(item.id);
+							}}
 							className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 text-amber-400 transition-colors hover:bg-amber-500/10 sm:min-h-0 sm:min-w-0 sm:p-1.5"
 							title="Re-convert with current settings"
 						>
@@ -239,7 +256,10 @@ export const ConversionItemRow = memo(function ConversionItemRow({
 						<button
 							type="button"
 							aria-label={`Download ${item.file.name}`}
-							onClick={() => onDownload(item.id)}
+							onClick={(e) => {
+								e.stopPropagation();
+								onDownload(item.id);
+							}}
 							className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 text-green-400 transition-colors hover:bg-green-500/10 sm:min-h-0 sm:min-w-0 sm:p-1.5"
 							title="Download"
 						>
@@ -262,7 +282,10 @@ export const ConversionItemRow = memo(function ConversionItemRow({
 							<button
 								type="button"
 								aria-label={`Share ${item.file.name}`}
-								onClick={() => onShare(item.id)}
+								onClick={(e) => {
+									e.stopPropagation();
+									onShare(item.id);
+								}}
 								className="hover:bg-accent/10 text-accent-text inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors sm:min-h-0 sm:min-w-0 sm:p-1.5"
 								title={canShare ? 'Share' : 'Share (mobile HTTPS)'}
 							>
@@ -289,7 +312,10 @@ export const ConversionItemRow = memo(function ConversionItemRow({
 					<button
 						type="button"
 						aria-label={`Retry ${item.file.name}`}
-						onClick={() => onRetry(item.id)}
+						onClick={(e) => {
+							e.stopPropagation();
+							onRetry(item.id);
+						}}
 						className="inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 text-amber-400 transition-colors hover:bg-amber-500/10 sm:min-h-0 sm:min-w-0 sm:p-1.5"
 						title="Retry"
 					>
@@ -313,7 +339,10 @@ export const ConversionItemRow = memo(function ConversionItemRow({
 				<button
 					type="button"
 					aria-label={`Remove ${item.file.name}`}
-					onClick={() => onRemove(item.id)}
+					onClick={(e) => {
+						e.stopPropagation();
+						onRemove(item.id);
+					}}
 					className="text-muted inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 opacity-100 transition-colors hover:bg-red-500/10 hover:text-red-400 focus-visible:opacity-100 sm:min-h-0 sm:min-w-0 sm:p-1.5 sm:opacity-0 sm:group-hover:opacity-100"
 					title="Remove"
 				>

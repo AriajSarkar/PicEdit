@@ -65,14 +65,102 @@ interface DownloadableItem {
 
 const FORMAT_ORDER = Object.keys(FORMAT_INFO) as ConvertOutputFormat[];
 
+const CONVERTER_CONFIG_KEYS: readonly (keyof ConverterConfig)[] = [
+	'outputFormat',
+	'quality',
+	'backgroundColor',
+	'preserveTransparency',
+	'grayscale',
+	'icoSizes',
+	'pdfDpi',
+	'pdfPageSize',
+	'pdfFitMode',
+	'pdfOrientation',
+];
+
+function areIcoSizesEqual(a: readonly number[], b: readonly number[]): boolean {
+	return a.length === b.length && a.every((val, idx) => val === b[idx]);
+}
+
+function areConverterValuesEqual<K extends keyof ConverterConfig>(
+	key: K,
+	a: ConverterConfig[K],
+	b: ConverterConfig[K],
+): boolean {
+	if (key === 'icoSizes') {
+		return areIcoSizesEqual(a as readonly number[], b as readonly number[]);
+	}
+	return a === b;
+}
+
 /** Return the effective ConverterConfig for a single queue item. */
 export function resolveItemConfig(
 	item: Pick<ItemWithOverride, 'override'>,
 	globalConfig: ConverterConfig,
 ): ConverterConfig {
-	const fmt = item.override?.outputFormat;
-	if (!fmt || fmt === globalConfig.outputFormat) return globalConfig;
-	return { ...globalConfig, outputFormat: fmt };
+	const override = item.override;
+	if (!override) return globalConfig;
+	const merged: ConverterConfig = { ...globalConfig };
+	for (const key of CONVERTER_CONFIG_KEYS) {
+		const val = override[key];
+		if (val !== undefined) {
+			Object.assign(merged, { [key]: val });
+		}
+	}
+	return merged;
+}
+
+/** True when any defined override field differs from the global ConverterConfig. */
+export function hasConverterOverride(
+	override: PerFileOverride | undefined,
+	globalConfig: ConverterConfig,
+): boolean {
+	if (!override) return false;
+	for (const key of CONVERTER_CONFIG_KEYS) {
+		const val = override[key];
+		if (val !== undefined && !areConverterValuesEqual(key, val, globalConfig[key])) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/** Merge a patch onto an existing per-file override, pruning keys equal to globalConfig. */
+export function mergeConverterOverride(
+	prev: PerFileOverride | undefined,
+	patch: Partial<ConverterConfig>,
+	globalConfig: ConverterConfig,
+): PerFileOverride | undefined {
+	const candidate: PerFileOverride = { ...prev, ...patch };
+	const next: PerFileOverride = {};
+	let hasAny = false;
+	for (const key of CONVERTER_CONFIG_KEYS) {
+		const val = candidate[key];
+		if (val !== undefined && !areConverterValuesEqual(key, val, globalConfig[key])) {
+			Object.assign(next, { [key]: val });
+			hasAny = true;
+		}
+	}
+	return hasAny ? next : undefined;
+}
+
+/** Return only the fields that changed between two ConverterConfig snapshots. */
+export function diffConverterConfig(
+	base: ConverterConfig,
+	next: ConverterConfig,
+): Partial<ConverterConfig> {
+	const patch: Partial<ConverterConfig> = {};
+	for (const key of CONVERTER_CONFIG_KEYS) {
+		if (!areConverterValuesEqual(key, base[key], next[key])) {
+			Object.assign(patch, { [key]: next[key] });
+		}
+	}
+	return patch;
+}
+
+/** Structural equality check for two resolved ConverterConfig objects. */
+export function areConverterConfigsEqual(a: ConverterConfig, b: ConverterConfig): boolean {
+	return CONVERTER_CONFIG_KEYS.every((key) => areConverterValuesEqual(key, a[key], b[key]));
 }
 
 /**

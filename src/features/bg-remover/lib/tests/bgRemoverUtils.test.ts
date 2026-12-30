@@ -8,8 +8,11 @@ import {
 } from '../../types';
 import {
 	applyLockBrushDelta,
+	computeDownloadPercent,
 	countLockedPixels,
+	formatDownloadEta,
 	formatModeDownloadHint,
+	getInferenceLoadMessage,
 	isModelCachedInMeta,
 	mapContainedPointToImage,
 	mergeWandIntoLockMask,
@@ -43,6 +46,30 @@ describe('MODEL_INFO & MODE_INFO honest sizes', () => {
 		);
 		expect(formatModeDownloadHint('isnet_quint8', 'gpu', false)).toBe(
 			'42.3 MiB + 22.0 MiB runtime',
+		);
+	});
+
+	test('computes clamped download percent and honest ETA strings', () => {
+		expect(computeDownloadPercent(0, 0)).toBe(0);
+		expect(computeDownloadPercent(50, 100)).toBe(50);
+		expect(computeDownloadPercent(120, 100)).toBe(99);
+		expect(computeDownloadPercent(-10, 100)).toBe(0);
+
+		expect(formatDownloadEta(0, 1024)).toBe('');
+		expect(formatDownloadEta(1024, 0)).toBe('');
+		expect(formatDownloadEta(11 * 1024 * 1024, 1024 * 1024)).toBe('~11s left');
+		expect(formatDownloadEta(125 * 1024 * 1024, 1024 * 1024)).toBe('~2m 5s left');
+		expect(formatDownloadEta(120 * 1024 * 1024, 1024 * 1024)).toBe('~2m left');
+	});
+
+	test('reports honest GPU fallback messages based on WebGPU probe status', () => {
+		expect(getInferenceLoadMessage('cpu', 'available')).toBe('Loading model into CPU...');
+		expect(getInferenceLoadMessage('gpu', 'available')).toBe('Loading model into WebGPU...');
+		expect(getInferenceLoadMessage('gpu', 'checking')).toBe(
+			'Loading model (checking WebGPU)...',
+		);
+		expect(getInferenceLoadMessage('gpu', 'unavailable')).toBe(
+			'WebGPU unavailable — running on WASM CPU fallback...',
 		);
 	});
 });

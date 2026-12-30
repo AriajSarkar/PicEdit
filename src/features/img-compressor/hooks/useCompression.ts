@@ -9,6 +9,13 @@ import {
 } from '@/features/img-compressor/types';
 import type { CompressedResult } from '@/features/img-compressor/lib/compressionUtils';
 import {
+	areCompressorConfigsEqual,
+	estimateCompressedSize,
+	hasCompressorOverride,
+	mergeCompressorOverride,
+	resolveItemCompressorConfig,
+} from '@/features/img-compressor/lib/compressorMeta';
+import {
 	initCompressionWorkers,
 	compressImageInWorker,
 	terminateCompressionWorkers,
@@ -44,38 +51,9 @@ export interface CompressionItem extends BatchItem {
 	preview: string;
 	/** Tiny ~88px JPEG thumbnail for list rendering (saves GPU memory vs full-res preview) */
 	thumbnail: string;
-	result?: CompressedResult;
-}
-
-// ── Estimate helper ──────────────────────────────────────────────────────────
-
-function estimateCompressedSize(originalSize: number, config: CompressorConfig): number {
-	const FORMAT_RATIO: Record<string, number> = { jpeg: 0.3, webp: 0.25, png: 0.85 };
-	const baseRatio = FORMAT_RATIO[config.format] ?? 0.5;
-
-	if (config.format === 'png') {
-		const quantRatio = config.maxColors > 0 ? Math.max(0.28, config.maxColors / 256) : 0.85;
-		const denoiseFactor = config.denoisePng ? 1 - config.optimizeStrength * 0.08 : 1;
-		return Math.max(Math.round(originalSize * baseRatio * quantRatio * denoiseFactor), 1024);
-	}
-
-	const qualityFactor = 0.15 + config.quality * 0.85;
-	let estimated = originalSize * baseRatio * qualityFactor;
-
-	if (config.enableWasmOptimize) {
-		estimated *= 1 - config.optimizeStrength * 0.15;
-	}
-	if (config.maxDimension > 0) {
-		const assumedDim = Math.sqrt(originalSize / 3);
-		if (assumedDim > config.maxDimension) {
-			const scale = config.maxDimension / assumedDim;
-			estimated *= scale * scale;
-		}
-	}
-	if (config.targetSize > 0) {
-		estimated = Math.min(estimated, config.targetSize);
-	}
-	return Math.max(Math.round(estimated), 1024);
+	/** Optional per-file settings layered over global CompressorConfig */
+	override?: Partial<CompressorConfig> | undefined;
+	result?: CompressedResult | undefined;
 }
 
 // ── Return type ──────────────────────────────────────────────────────────────
@@ -85,6 +63,11 @@ export interface UseCompressionReturn {
 	config: CompressorConfig;
 	setConfig: (config: CompressorConfig | ((prev: CompressorConfig) => CompressorConfig)) => void;
 	resetConfig: () => void;
+	selectedItemId: string | null;
+	setSelectedItemId: (id: string | null) => void;
+	setItemOverride: (id: string, patch: Partial<CompressorConfig>) => void;
+	resetItemOverride: (id: string) => void;
+	clearAllOverrides: () => void;
 	isHydrated: boolean;
 	addFiles: (files: File[]) => void;
 	removeItem: (id: string) => void;
@@ -131,6 +114,7 @@ export function useCompression(): UseCompressionReturn {
 		sanitizeCompressorConfig,
 	);
 	const canShare = useCanShareFiles();
+	const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
 	const [shareFeedback, setShareFeedback] = useState<ShareFeedback | null>(null);
 	const feedbackTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const idCounter = useRef(0);
@@ -159,9 +143,10 @@ export function useCompression(): UseCompressionReturn {
 		): Promise<Partial<CompressionItem>> => {
 			if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
 
+			const effectiveConfig = resolveItemCompressorConfig(configRef.current, item.override);
 			const result = await compressImageInWorker(
 				item.file,
-				configRef.current,
+				effectiveConfig,
 				(stage, percent) => {
 					if (signal.aborted) return;
 					onProgress(stage, percent);
@@ -184,11 +169,13 @@ export function useCompression(): UseCompressionReturn {
 		const resultUrl = item.result?.dataUrl;
 		if (resultUrl) prevResultUrlsRef.current.delete(resultUrl);
 		cleanupItemUrls(item);
+		setSelectedItemId((prev) => (prev === item.id ? null : prev));
 	}, []);
 
 	const handleClear = useCallback((allItems: CompressionItem[]) => {
 		prevResultUrlsRef.current.clear();
 		cleanupAllItemUrls(allItems);
+		setSelectedItemId(null);
 	}, []);
 
 	// ── Delegate to global batch processor ───────────────────────────────
@@ -203,6 +190,7 @@ export function useCompression(): UseCompressionReturn {
 		removeItem,
 		clearAll,
 		addItems,
+		setItems,
 		isProcessing,
 	} = useBatchProcessor<CompressionItem>({
 		processFn,
@@ -265,6 +253,79 @@ export function useCompression(): UseCompressionReturn {
 		},
 		[addItems],
 	);
+
+	// ── Per-file settings overrides ──────────────────────────────────────
+	const resetItemForOverride = (
+		item: CompressionItem,
+		override: Partial<CompressorConfig> | undefined,
+		resetDone: boolean,
+	): CompressionItem =>
+		resetDone && item.status === 'done'
+			? {
+					...item,
+					override,
+					status: 'pending' as const,
+					stage: '',
+					progress: 0,
+					error: undefined,
+					result: undefined,
+				}
+			: { ...item, override };
+
+	const setItemOverride = useCallback(
+		(id: string, patch: Partial<CompressorConfig>) => {
+			const globalConfig = configRef.current;
+			setItems((prev) =>
+				prev.map((item) => {
+					if (item.id !== id || item.status === 'processing') return item;
+					const nextOverride = mergeCompressorOverride(
+						item.override,
+						patch,
+						globalConfig,
+					);
+					const changed = !areCompressorConfigsEqual(
+						resolveItemCompressorConfig(globalConfig, item.override),
+						resolveItemCompressorConfig(globalConfig, nextOverride),
+					);
+					return resetItemForOverride(item, nextOverride, changed);
+				}),
+			);
+		},
+		[setItems],
+	);
+
+	const resetItemOverride = useCallback(
+		(id: string) => {
+			const globalConfig = configRef.current;
+			setItems((prev) =>
+				prev.map((item) =>
+					item.id !== id || item.status === 'processing' || !item.override
+						? item
+						: resetItemForOverride(
+								item,
+								undefined,
+								hasCompressorOverride(globalConfig, item.override),
+							),
+				),
+			);
+		},
+		[setItems],
+	);
+
+	const clearAllOverrides = useCallback(() => {
+		const globalConfig = configRef.current;
+		setItems((prev) =>
+			prev.map((item) =>
+				!item.override || item.status === 'processing'
+					? item
+					: resetItemForOverride(
+							item,
+							undefined,
+							hasCompressorOverride(globalConfig, item.override),
+						),
+			),
+		);
+	}, [setItems]);
 
 	// ── Downloads & Share ────────────────────────────────────────────────
 	const downloadOne = useCallback((id: string) => {
@@ -352,7 +413,10 @@ export function useCompression(): UseCompressionReturn {
 	const getEstimate = useCallback(
 		(item: CompressionItem) => {
 			if (item.status === 'done' && item.result) return item.result.compressedSize;
-			return estimateCompressedSize(item.file.size, config);
+			return estimateCompressedSize(
+				item.file.size,
+				resolveItemCompressorConfig(config, item.override),
+			);
 		},
 		[config],
 	);
@@ -361,7 +425,10 @@ export function useCompression(): UseCompressionReturn {
 		const totalOriginal = items.reduce((s, i) => s + i.file.size, 0);
 		const totalEstimated = items.reduce((s, i) => {
 			if (i.status === 'done' && i.result) return s + i.result.compressedSize;
-			return s + estimateCompressedSize(i.file.size, config);
+			return (
+				s +
+				estimateCompressedSize(i.file.size, resolveItemCompressorConfig(config, i.override))
+			);
 		}, 0);
 		const saved = totalOriginal - totalEstimated;
 		return {
@@ -381,6 +448,11 @@ export function useCompression(): UseCompressionReturn {
 		config,
 		setConfig,
 		resetConfig,
+		selectedItemId,
+		setSelectedItemId,
+		setItemOverride,
+		resetItemOverride,
+		clearAllOverrides,
 		isHydrated,
 		addFiles,
 		removeItem,

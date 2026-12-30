@@ -3,7 +3,8 @@
 import { memo, useMemo } from 'react';
 import { AnimatePresence } from 'motion/react';
 import type { ConversionItem } from '@/features/img-converter/hooks/useConversion';
-import { FORMAT_INFO, type ConvertOutputFormat } from '@/features/img-converter/types';
+import type { ConverterConfig } from '@/features/img-converter/types';
+import { hasConverterOverride } from '@/features/img-converter/lib/converterActionUtils';
 import { ConversionItemRow } from '@/features/img-converter/components/ConversionItemRow';
 import {
 	ScrollContainer,
@@ -14,8 +15,9 @@ import {
 
 interface ConversionResultsProps {
 	items: ConversionItem[];
-	globalFormat: ConvertOutputFormat;
-	onSetItemFormat: (id: string, format: ConvertOutputFormat | null) => void;
+	globalConfig: ConverterConfig;
+	selectedItemId: string | null;
+	onSelectItem: (id: string) => void;
 	onClearOverrides: () => void;
 	onRemove: (id: string) => void;
 	onDownload: (id: string) => void;
@@ -28,8 +30,9 @@ interface ConversionResultsProps {
 
 export const ConversionResults = memo(function ConversionResults({
 	items,
-	globalFormat,
-	onSetItemFormat,
+	globalConfig,
+	selectedItemId,
+	onSelectItem,
 	onClearOverrides,
 	onRemove,
 	onDownload,
@@ -48,21 +51,17 @@ export const ConversionResults = memo(function ConversionResults({
 			if (item.status === 'done') done++;
 			else if (item.status === 'processing') processing++;
 			else if (item.status === 'error') error++;
-			if (
-				item.override?.outputFormat !== undefined &&
-				item.override.outputFormat !== globalFormat
-			) {
+			if (hasConverterOverride(item.override, globalConfig)) {
 				custom++;
 			}
 		}
 		return { done, processing, error, custom };
-	}, [items, globalFormat]);
+	}, [items, globalConfig]);
 
 	if (items.length === 0) return null;
 
 	const needsScroll = items.length > MAX_VISIBLE;
 	const maxHeight = MAX_VISIBLE * ITEM_HEIGHT + (MAX_VISIBLE - 1) * ITEM_GAP;
-	const globalLabel = FORMAT_INFO[globalFormat].label;
 
 	return (
 		<div className="space-y-3">
@@ -94,18 +93,22 @@ export const ConversionResults = memo(function ConversionResults({
 			{counts.custom > 0 && (
 				<div className="border-accent/25 bg-accent-soft flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs">
 					<span className="text-secondary">
-						{counts.custom} {counts.custom === 1 ? 'file uses' : 'files use'} a custom
-						format
+						{counts.custom} {counts.custom === 1 ? 'file uses' : 'files use'} custom
+						settings
 					</span>
 					<button
 						type="button"
 						onClick={onClearOverrides}
 						className="text-accent-text hover:text-foreground font-medium transition-colors"
 					>
-						Apply {globalLabel} to all
+						Apply global to all
 					</button>
 				</div>
 			)}
+
+			<p className="text-muted text-xs">
+				Tap any file to customize its settings individually.
+			</p>
 
 			<ScrollContainer needsScroll={needsScroll} maxHeight={maxHeight}>
 				<div className="space-y-2">
@@ -114,8 +117,9 @@ export const ConversionResults = memo(function ConversionResults({
 							<ConversionItemRow
 								key={item.id}
 								item={item}
-								globalFormat={globalFormat}
-								onSetItemFormat={onSetItemFormat}
+								globalConfig={globalConfig}
+								isSelected={selectedItemId === item.id}
+								onSelect={onSelectItem}
 								onRemove={onRemove}
 								onDownload={onDownload}
 								onConvert={onConvert}

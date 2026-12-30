@@ -7,6 +7,7 @@ import {
 	ORT_RUNTIME_NOTE,
 	type DeviceType,
 	type RemovalMode,
+	type WebGpuStatus,
 } from '@/features/bg-remover/types';
 import { formatModeDownloadHint } from '@/features/bg-remover/lib/bgRemoverUtils';
 
@@ -16,6 +17,7 @@ interface ModePickerProps {
 	device: DeviceType;
 	onDeviceChange: (device: DeviceType) => void;
 	cachedModes: Record<RemovalMode, boolean>;
+	webGpuStatus?: WebGpuStatus;
 	disabled?: boolean;
 	compact?: boolean;
 }
@@ -26,10 +28,13 @@ export const ModePicker = memo(function ModePicker({
 	device,
 	onDeviceChange,
 	cachedModes,
+	webGpuStatus = 'checking',
 	disabled = false,
 	compact = false,
 }: ModePickerProps) {
 	const selectedMeta = MODE_INFO[mode];
+	const showCpuFallback = selectedMeta.isAi && device === 'gpu' && webGpuStatus === 'unavailable';
+	const effectiveDevice: DeviceType = showCpuFallback ? 'cpu' : device;
 
 	return (
 		<div
@@ -40,27 +45,37 @@ export const ModePicker = memo(function ModePicker({
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<span className="text-secondary text-xs font-medium">Removal Mode</span>
 				{selectedMeta.isAi && (
-					<div
-						className="bg-elevated border-border flex rounded-full border p-0.5"
-						role="group"
-						aria-label="AI compute device"
-					>
-						{(['gpu', 'cpu'] as DeviceType[]).map((d) => (
-							<button
-								type="button"
-								key={d}
-								disabled={disabled}
-								onClick={() => onDeviceChange(d)}
-								aria-pressed={device === d}
-								className={`min-h-8 rounded-full px-3 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50 ${
-									device === d
-										? 'bg-foreground text-background'
-										: 'text-muted hover:text-foreground'
-								}`}
+					<div className="flex flex-wrap items-center gap-2">
+						{showCpuFallback && (
+							<span
+								className="border-warning/30 bg-warning/10 text-warning rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
+								title="WebGPU unavailable in this browser — runs on WASM CPU"
 							>
-								{d.toUpperCase()}
-							</button>
-						))}
+								CPU fallback
+							</span>
+						)}
+						<div
+							className="bg-elevated border-border flex rounded-full border p-0.5"
+							role="group"
+							aria-label="AI compute device"
+						>
+							{(['gpu', 'cpu'] as DeviceType[]).map((d) => (
+								<button
+									type="button"
+									key={d}
+									disabled={disabled}
+									onClick={() => onDeviceChange(d)}
+									aria-pressed={device === d}
+									className={`min-h-8 rounded-full px-3 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50 ${
+										device === d
+											? 'bg-foreground text-background'
+											: 'text-muted hover:text-foreground'
+									}`}
+								>
+									{d.toUpperCase()}
+								</button>
+							))}
+						</div>
 					</div>
 				)}
 			</div>
@@ -114,7 +129,11 @@ export const ModePicker = memo(function ModePicker({
 
 			<p className="text-muted text-[11px] leading-relaxed">
 				{selectedMeta.isAi
-					? `${formatModeDownloadHint(mode, device, cachedModes[mode])}. ${ORT_RUNTIME_NOTE}.`
+					? `${formatModeDownloadHint(mode, effectiveDevice, cachedModes[mode])}. ${
+							showCpuFallback
+								? 'WebGPU unavailable in this browser — runs on WASM CPU.'
+								: `${ORT_RUNTIME_NOTE}.`
+						}`
 					: `${selectedMeta.description}. Zero network downloads.`}
 			</p>
 		</div>

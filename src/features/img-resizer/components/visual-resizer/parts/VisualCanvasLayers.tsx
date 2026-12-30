@@ -1,7 +1,7 @@
 'use client';
 
 import { memo } from 'react';
-import type { FocalPoint, SafeZoneType } from '@/features/img-resizer/types';
+import type { FocalPoint, ResizeFit, SafeZoneType } from '@/features/img-resizer/types';
 import type { GuideMode, Rect } from '../utils/types';
 import { SafeZoneOverlay } from './SafeZoneOverlay';
 import { SaliencyOverlay } from './SaliencyOverlay';
@@ -11,6 +11,7 @@ interface VisualCanvasLayersProps {
 	ir: Rect;
 	br: Rect;
 	cropModeActive: boolean;
+	fit: ResizeFit;
 	guideMode: GuideMode;
 	safeZone: SafeZoneType;
 	focalPoint: FocalPoint | null;
@@ -23,12 +24,20 @@ export const VisualCanvasLayers = memo(function VisualCanvasLayers({
 	ir,
 	br,
 	cropModeActive,
+	fit,
 	guideMode,
 	safeZone,
 	focalPoint,
 	showHeatmap,
 	heatmap,
 }: VisualCanvasLayersProps) {
+	const isResized =
+		!cropModeActive &&
+		(Math.abs(br.x - ir.x) > 0.5 ||
+			Math.abs(br.y - ir.y) > 0.5 ||
+			Math.abs(br.w - ir.w) > 0.5 ||
+			Math.abs(br.h - ir.h) > 0.5);
+
 	return (
 		<>
 			<img
@@ -40,25 +49,26 @@ export const VisualCanvasLayers = memo(function VisualCanvasLayers({
 					top: ir.y,
 					width: ir.w,
 					height: ir.h,
-					opacity: cropModeActive ? 0.25 : 1,
-					filter: cropModeActive ? 'grayscale(0.35)' : undefined,
+					opacity: cropModeActive || isResized ? 0.25 : 0,
+					filter: cropModeActive || isResized ? 'grayscale(0.35)' : undefined,
 				}}
 				draggable={false}
 			/>
 
-			{showHeatmap && <SaliencyOverlay heatmap={heatmap} imageRect={ir} />}
+			{cropModeActive && showHeatmap && <SaliencyOverlay heatmap={heatmap} imageRect={ir} />}
 
-			{cropModeActive && (
-				<div
-					className="absolute overflow-hidden"
-					style={{
-						left: br.x,
-						top: br.y,
-						width: br.w,
-						height: br.h,
-						boxShadow: '0 2px 24px rgba(0,0,0,0.45)',
-					}}
-				>
+			<div
+				className="pointer-events-none absolute overflow-hidden"
+				style={{
+					left: br.x,
+					top: br.y,
+					width: br.w,
+					height: br.h,
+					boxShadow:
+						cropModeActive || isResized ? '0 2px 24px rgba(0,0,0,0.45)' : undefined,
+				}}
+			>
+				{cropModeActive ? (
 					<img
 						src={imageSrc}
 						alt=""
@@ -72,14 +82,24 @@ export const VisualCanvasLayers = memo(function VisualCanvasLayers({
 						}}
 						draggable={false}
 					/>
-					{showHeatmap && (
-						<SaliencyOverlay
-							heatmap={heatmap}
-							imageRect={{ x: ir.x - br.x, y: ir.y - br.y, w: ir.w, h: ir.h }}
-						/>
-					)}
-				</div>
-			)}
+				) : (
+					<img
+						src={imageSrc}
+						alt=""
+						className="pointer-events-none h-full w-full max-w-none"
+						style={{ objectFit: fit === 'stretch' ? 'fill' : 'contain' }}
+						draggable={false}
+					/>
+				)}
+				{cropModeActive && showHeatmap && (
+					<SaliencyOverlay
+						heatmap={heatmap}
+						imageRect={{ x: ir.x - br.x, y: ir.y - br.y, w: ir.w, h: ir.h }}
+					/>
+				)}
+			</div>
+
+			{!cropModeActive && showHeatmap && <SaliencyOverlay heatmap={heatmap} imageRect={ir} />}
 
 			<div
 				className="pointer-events-none absolute"

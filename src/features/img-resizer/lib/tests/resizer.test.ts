@@ -7,10 +7,13 @@ import {
 	computeContainRect,
 	computeCropRectFromFocus,
 	findPreset,
+	hasItemOverride,
+	resolveItemResizerConfig,
 	resolvePackPresets,
 	sanitizeResizerConfig,
 	shouldClearManualCrops,
 } from '../resizeUtils';
+import { resizeBoxRect, MIN_VISUAL_BOX } from '../../components/visual-resizer/utils/geometry';
 
 describe('RESIZE_PRESETS & PLATFORM_PACKS', () => {
 	it('contains unique preset IDs with positive dimensions', () => {
@@ -152,5 +155,71 @@ describe('sanitizeResizerConfig & shouldClearManualCrops', () => {
 		).toBe(false);
 		expect(shouldClearManualCrops(base, { ...base, presetId: 'ig-story' })).toBe(true);
 		expect(shouldClearManualCrops(base, { ...base, fit: 'contain' })).toBe(true);
+	});
+});
+
+describe('resolveItemResizerConfig & hasItemOverride', () => {
+	it('returns global config reference unchanged when override is absent or empty', () => {
+		expect(hasItemOverride(undefined)).toBe(false);
+		expect(hasItemOverride({})).toBe(false);
+		expect(resolveItemResizerConfig(DEFAULT_RESIZER_CONFIG)).toBe(DEFAULT_RESIZER_CONFIG);
+		expect(resolveItemResizerConfig(DEFAULT_RESIZER_CONFIG, {})).toBe(DEFAULT_RESIZER_CONFIG);
+	});
+
+	it('merges partial overrides while inheriting non-overridden fields and sanitizing bounds', () => {
+		const globalCfg = {
+			...DEFAULT_RESIZER_CONFIG,
+			method: 'preset' as const,
+			presetId: 'ig-feed-45',
+			quality: 0.9,
+			targetMaxKB: 500,
+			targetMinKB: 100,
+		};
+		const override = { quality: 0.65, width: 99999, targetMaxKB: 0 };
+		expect(hasItemOverride(override)).toBe(true);
+		const resolved = resolveItemResizerConfig(globalCfg, override);
+		expect(resolved.presetId).toBe('ig-feed-45');
+		expect(resolved.method).toBe('preset');
+		expect(resolved.quality).toBe(0.65);
+		expect(resolved.width).toBe(16384);
+		expect(resolved.targetMaxKB).toBe(0);
+		expect(resolved.targetMinKB).toBe(0);
+		expect(globalCfg.quality).toBe(0.9);
+	});
+
+	it('clamps invalid override values cleanly back to safe ranges', () => {
+		const resolved = resolveItemResizerConfig(DEFAULT_RESIZER_CONFIG, {
+			percentage: 999,
+			filter: 42 as 0,
+			fillColor: 'invalid',
+			outputFormat: 'webp',
+		});
+		expect(resolved.percentage).toBe(500);
+		expect(resolved.filter).toBe(0);
+		expect(resolved.fillColor).toBe('#000000');
+		expect(resolved.outputFormat).toBe('webp');
+	});
+});
+
+describe('resizeBoxRect (Visual Resizer non-crop scaling)', () => {
+	const ir = { x: 100, y: 100, w: 400, h: 300 };
+
+	it('scales centered box proportionally from live dimensions', () => {
+		const box = resizeBoxRect(ir, 800, 600, 0.25);
+		expect(box).toEqual({ x: 200, y: 175, w: 200, h: 150 });
+	});
+
+	it('anchors opposite corner during active handle drag', () => {
+		const box = resizeBoxRect(ir, 1200, 900, 0.25, 'se', 1600, 1200);
+		expect(box).toEqual({ x: 100, y: 100, w: 300, h: 225 });
+	});
+
+	it('clamps visual minimum box size for handle grabbability while guarding invalid scale', () => {
+		const tiny = resizeBoxRect(ir, 1, 1, 0.25);
+		expect(tiny.w).toBe(MIN_VISUAL_BOX);
+		expect(tiny.h).toBe(MIN_VISUAL_BOX);
+		const safe = resizeBoxRect(ir, 100, 50, 0);
+		expect(safe.w).toBe(100);
+		expect(safe.h).toBe(50);
 	});
 });

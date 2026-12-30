@@ -3,7 +3,13 @@
 import { memo } from 'react';
 import { motion } from 'motion/react';
 import type { CompressionItem } from '@/features/img-compressor/hooks/useCompression';
-import { CONTENT_CLASS_LABELS } from '@/features/img-compressor/lib/compressorMeta';
+import {
+	COMPRESSOR_FORMAT_LABELS,
+	CONTENT_CLASS_LABELS,
+	hasCompressorOverride,
+	resolveItemCompressorConfig,
+} from '@/features/img-compressor/lib/compressorMeta';
+import type { CompressorConfig } from '@/features/img-compressor/types';
 import { formatBytes } from '@/lib/imageUtils';
 
 const EMPTY_GIF =
@@ -14,6 +20,10 @@ const ICON_BTN_BASE =
 
 export interface CompressionRowProps {
 	item: CompressionItem;
+	globalConfig: CompressorConfig;
+	isSelected: boolean;
+	onSelect: (id: string) => void;
+	onCompare: (id: string) => void;
 	onRemove: (id: string) => void;
 	onDownload: (id: string) => void;
 	onShare?: ((id: string) => void) | undefined;
@@ -84,6 +94,10 @@ function ActionIcon({ d, filledCircle }: { d?: string; filledCircle?: boolean })
 
 export const CompressionRow = memo(function CompressionRow({
 	item,
+	globalConfig,
+	isSelected,
+	onSelect,
+	onCompare,
 	onRemove,
 	onDownload,
 	onShare,
@@ -95,18 +109,30 @@ export const CompressionRow = memo(function CompressionRow({
 }: CompressionRowProps) {
 	const result = item.result;
 	const thumbnailSrc = result?.dataUrl || item.thumbnail || item.preview || EMPTY_GIF;
+	const isCustom = hasCompressorOverride(globalConfig, item.override);
+	const effectiveConfig = resolveItemCompressorConfig(globalConfig, item.override);
 	const contentLabel = result?.contentClass
 		? CONTENT_CLASS_LABELS[result.contentClass]
 		: undefined;
 	const budgetBadge = getBudgetBadge(item);
 	const metricLabel = getMetricLabel(item);
 	const hasChips = Boolean(
+		isCustom ||
 		contentLabel ||
 		budgetBadge ||
 		result?.keptOriginal ||
 		result?.usedNativePng ||
 		result?.metadataStripped,
 	);
+	const canCompare = item.status === 'done' && Boolean(result);
+
+	const handleRowKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+		if (e.target !== e.currentTarget) return;
+		if (e.key === 'Enter' || e.key === ' ') {
+			e.preventDefault();
+			onSelect(item.id);
+		}
+	};
 
 	return (
 		<motion.div
@@ -114,22 +140,80 @@ export const CompressionRow = memo(function CompressionRow({
 			animate={{ opacity: 1, x: 0 }}
 			exit={{ opacity: 0, x: 20 }}
 			transition={{ duration: 0.2 }}
-			className="bg-elevated border-border group flex flex-col gap-2.5 rounded-xl border p-3 sm:flex-row sm:items-center sm:gap-3"
+			role="button"
+			tabIndex={0}
+			aria-pressed={isSelected}
+			aria-label={`Select ${item.file.name} to edit settings${isCustom ? ' (custom settings)' : ''}`}
+			onClick={() => onSelect(item.id)}
+			onKeyDown={handleRowKeyDown}
+			className={`bg-elevated group focus-visible:ring-accent/60 flex cursor-pointer flex-col gap-2.5 rounded-xl border p-3 transition-colors outline-none focus-visible:ring-2 sm:flex-row sm:items-center sm:gap-3 ${
+				isSelected
+					? 'border-accent ring-accent/40 ring-1'
+					: 'border-border hover:border-border-light'
+			}`}
 			style={{ contentVisibility: 'auto', containIntrinsicSize: '0 88px' }}
 		>
 			<div className="flex min-w-0 flex-1 items-center gap-3">
-				<div className="checkerboard h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-white/5">
-					<img
-						src={thumbnailSrc}
-						alt={item.file.name}
-						className="h-full w-full object-cover"
-						loading="lazy"
-						decoding="async"
-					/>
-				</div>
+				{canCompare ? (
+					<button
+						type="button"
+						aria-label="Compare before and after"
+						title="Compare before and after"
+						onClick={(e) => {
+							e.stopPropagation();
+							onCompare(item.id);
+						}}
+						className="checkerboard focus-visible:ring-accent relative h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-white/5 focus-visible:ring-2 focus-visible:outline-none"
+					>
+						<img
+							src={thumbnailSrc}
+							alt={item.file.name}
+							className="h-full w-full object-cover"
+							loading="lazy"
+							decoding="async"
+						/>
+						<span
+							aria-hidden="true"
+							className="absolute inset-x-0 bottom-0 flex items-center justify-center bg-black/65 py-0.5 text-white transition-colors hover:bg-black/80"
+						>
+							<svg
+								className="h-3.5 w-3.5"
+								fill="none"
+								viewBox="0 0 24 24"
+								stroke="currentColor"
+								strokeWidth={2}
+							>
+								<path
+									strokeLinecap="round"
+									strokeLinejoin="round"
+									d="M12 3v18M8 8l-4 4 4 4m8-8l4 4-4 4"
+								/>
+							</svg>
+						</span>
+					</button>
+				) : (
+					<div className="checkerboard h-12 w-12 shrink-0 overflow-hidden rounded-lg bg-white/5">
+						<img
+							src={thumbnailSrc}
+							alt={item.file.name}
+							className="h-full w-full object-cover"
+							loading="lazy"
+							decoding="async"
+						/>
+					</div>
+				)}
 
 				<div className="min-w-0 flex-1">
-					<p className="text-foreground truncate text-sm font-medium">{item.file.name}</p>
+					<div className="flex min-w-0 items-center gap-2">
+						<p className="text-foreground min-w-0 truncate text-sm font-medium">
+							{item.file.name}
+						</p>
+						{isCustom && item.status !== 'done' && (
+							<span className="bg-accent-soft text-accent-text border-accent/40 shrink-0 rounded border px-1.5 py-0.5 font-mono text-[11px] font-medium">
+								Custom · {COMPRESSOR_FORMAT_LABELS[effectiveConfig.format]} ★
+							</span>
+						)}
+					</div>
 
 					{item.status === 'processing' && (
 						<div className="mt-1">
@@ -178,6 +262,12 @@ export const CompressionRow = memo(function CompressionRow({
 
 							{hasChips && (
 								<div className="flex flex-wrap items-center gap-1.5">
+									{isCustom && (
+										<span className="bg-accent-soft text-accent-text border-accent/40 rounded border px-1.5 py-0.5 font-mono text-[11px] font-medium">
+											Custom ·{' '}
+											{COMPRESSOR_FORMAT_LABELS[effectiveConfig.format]} ★
+										</span>
+									)}
 									{contentLabel && (
 										<span className="bg-accent-soft text-accent-text rounded px-1.5 py-0.5 text-[11px] font-medium">
 											{contentLabel}
@@ -233,7 +323,10 @@ export const CompressionRow = memo(function CompressionRow({
 					<button
 						type="button"
 						aria-label={`Compress ${item.file.name}`}
-						onClick={() => onCompress(item.id)}
+						onClick={(e) => {
+							e.stopPropagation();
+							onCompress(item.id);
+						}}
 						className={`${ICON_BTN_BASE} hover:bg-accent/10 text-accent-text`}
 						title="Compress"
 					>
@@ -245,7 +338,10 @@ export const CompressionRow = memo(function CompressionRow({
 					<button
 						type="button"
 						aria-label={`Cancel processing ${item.file.name}`}
-						onClick={() => onCancel(item.id)}
+						onClick={(e) => {
+							e.stopPropagation();
+							onCancel(item.id);
+						}}
 						className={`${ICON_BTN_BASE} text-error hover:bg-red-500/10`}
 						title="Cancel"
 					>
@@ -258,7 +354,10 @@ export const CompressionRow = memo(function CompressionRow({
 						<button
 							type="button"
 							aria-label={`Retry ${item.file.name}`}
-							onClick={() => onRetry(item.id)}
+							onClick={(e) => {
+								e.stopPropagation();
+								onRetry(item.id);
+							}}
 							className={`${ICON_BTN_BASE} text-warning hover:bg-amber-500/10`}
 							title="Retry with current settings"
 						>
@@ -267,7 +366,10 @@ export const CompressionRow = memo(function CompressionRow({
 						<button
 							type="button"
 							aria-label={`Download ${item.file.name}`}
-							onClick={() => onDownload(item.id)}
+							onClick={(e) => {
+								e.stopPropagation();
+								onDownload(item.id);
+							}}
 							className={`${ICON_BTN_BASE} text-success hover:bg-green-500/10`}
 							title="Download"
 						>
@@ -277,7 +379,10 @@ export const CompressionRow = memo(function CompressionRow({
 							<button
 								type="button"
 								aria-label={`Share ${item.file.name}`}
-								onClick={() => onShare(item.id)}
+								onClick={(e) => {
+									e.stopPropagation();
+									onShare(item.id);
+								}}
 								className={`${ICON_BTN_BASE} hover:bg-accent/10 text-accent-text`}
 								title={canShare ? 'Share' : 'Share (mobile HTTPS)'}
 							>
@@ -291,7 +396,10 @@ export const CompressionRow = memo(function CompressionRow({
 					<button
 						type="button"
 						aria-label={`Retry ${item.file.name}`}
-						onClick={() => onRetry(item.id)}
+						onClick={(e) => {
+							e.stopPropagation();
+							onRetry(item.id);
+						}}
 						className={`${ICON_BTN_BASE} text-warning hover:bg-amber-500/10`}
 						title="Retry"
 					>
@@ -302,7 +410,10 @@ export const CompressionRow = memo(function CompressionRow({
 				<button
 					type="button"
 					aria-label={`Remove ${item.file.name}`}
-					onClick={() => onRemove(item.id)}
+					onClick={(e) => {
+						e.stopPropagation();
+						onRemove(item.id);
+					}}
 					className={`${ICON_BTN_BASE} text-muted opacity-100 hover:bg-red-500/10 hover:text-red-400 focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100`}
 					title="Remove"
 				>

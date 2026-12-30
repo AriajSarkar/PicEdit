@@ -1,21 +1,25 @@
 'use client';
 
 import { useCallback, useState, useMemo, useEffect, useRef } from 'react';
-import { motion } from 'motion/react';
 import { ResizerHeader } from '@/features/img-resizer/components/ResizerHeader';
 import { ResizeControls } from '@/features/img-resizer/components/ResizeControls';
 import { ResizeResults } from '@/features/img-resizer/components/ResizeResults';
+import { ResizerSettingsSidebar } from '@/features/img-resizer/components/ResizerSettingsSidebar';
 import { MultiPackPreview } from '@/features/img-resizer/components/MultiPackPreview';
 import { CarouselSlicerPreview } from '@/features/img-resizer/components/CarouselSlicerPreview';
 import { VisualResizerModal } from '@/features/img-resizer/components/visual-resizer/VisualResizerModal';
 import type { ViewStateCache } from '@/features/img-resizer/components/visual-resizer/utils/types';
 import {
-	RESIZE_PRESETS,
-	type CropRect,
-	type FocalPoint,
-	type ResizerConfig,
-} from '@/features/img-resizer/types';
-import { shouldClearManualCrops } from '@/features/img-resizer/lib/resizeUtils';
+	DESKTOP_SHARE_HINT,
+	formatSettingsSummary,
+	RESIZER_STEPS,
+	SUPPORTED_FORMATS,
+} from '@/features/img-resizer/lib/resizerUiHelpers';
+import {
+	hasItemOverride,
+	resolveItemResizerConfig,
+	shouldClearManualCrops,
+} from '@/features/img-resizer/lib/resizeUtils';
 import {
 	ResizerDesktopActions,
 	ResizerMobileBottomBar,
@@ -25,53 +29,8 @@ import { FileUploader } from '@/components/FileUploader';
 import { FeedbackBanner, StepGuide, ToolPageHero } from '@/components';
 import { useResize } from '@/features/img-resizer/hooks/useResize';
 import { usePackAndCarousel } from '@/features/img-resizer/hooks/usePackAndCarousel';
+import type { CropRect, FocalPoint, ResizerConfig } from '@/features/img-resizer/types';
 import type { ShareResult } from '@/lib/shareUtils';
-
-const DESKTOP_SHARE_HINT =
-	'Direct sharing works on mobile (Android/iOS) over HTTPS — use Download here on PC.';
-
-const SUPPORTED_FORMATS: string[] = ['JPEG', 'PNG', 'WebP'];
-
-const FORMAT_LABELS: Record<ResizerConfig['outputFormat'], string> = {
-	preserve: 'Original',
-	jpeg: 'JPEG',
-	png: 'PNG',
-	webp: 'WebP',
-};
-
-function formatSettingsSummary(config: ResizerConfig): string {
-	let sizePart: string;
-	if (config.method === 'percentage') sizePart = `${config.percentage}%`;
-	else if (config.method === 'pack') sizePart = `Pack: ${config.packId}`;
-	else if (config.method === 'carousel') sizePart = `${config.carouselSlides} slides`;
-	else if (config.method === 'preset') {
-		const preset = RESIZE_PRESETS.find((p) => p.id === config.presetId);
-		sizePart = preset ? `${preset.width}×${preset.height}` : 'Preset';
-	} else {
-		sizePart = `${config.width}×${config.height}`;
-	}
-	const parts = [sizePart, FORMAT_LABELS[config.outputFormat]];
-	if (config.outputFormat !== 'png') parts.push(`${Math.round(config.quality * 100)}%`);
-	return parts.join(' · ');
-}
-
-const STEPS = [
-	{
-		step: '1',
-		label: 'Upload',
-		icon: 'M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5m-13.5-9L12 3m0 0l4.5 4.5M12 3v13.5',
-	},
-	{
-		step: '2',
-		label: 'Configure',
-		icon: 'M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4',
-	},
-	{
-		step: '3',
-		label: 'Share / Save',
-		icon: 'M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3',
-	},
-] as const;
 
 export function ResizerWorkspace() {
 	const {
@@ -97,11 +56,16 @@ export function ResizerWorkspace() {
 		isProcessing,
 		processingIds,
 		stats,
-		getOutputDimensions,
 		perImageDims,
 		setPerImageDims,
 		setFocalPoint,
 		clearAllPerImageDims,
+		itemOverrides,
+		selectedItemId,
+		setSelectedItemId,
+		setItemOverride,
+		resetItemOverride,
+		clearAllOverrides,
 	} = useResize();
 
 	const hasItems = items.length > 0;
@@ -118,18 +82,35 @@ export function ResizerWorkspace() {
 	const itemsRef = useRef(items);
 	const configRef = useRef(config);
 	const perImageDimsRef = useRef(perImageDims);
+	const itemOverridesRef = useRef(itemOverrides);
+	const selectedItemIdRef = useRef(selectedItemId);
 
 	useEffect(() => {
 		itemsRef.current = items;
 		configRef.current = config;
 		perImageDimsRef.current = perImageDims;
-	}, [items, config, perImageDims]);
+		itemOverridesRef.current = itemOverrides;
+		selectedItemIdRef.current = selectedItemId;
+	}, [items, config, perImageDims, itemOverrides, selectedItemId]);
 	useEffect(() => () => clearTimeout(feedbackTimerRef.current), []);
 
 	const clampedIdx = hasItems ? Math.min(selectedVisualIdx, items.length - 1) : 0;
 	const currentItem = items[clampedIdx];
-	const sourceWidth = currentItem?.originalWidth || 0;
-	const sourceHeight = currentItem?.originalHeight || 0;
+	const selectedItem = selectedItemId
+		? (items.find((i) => i.id === selectedItemId) ?? null)
+		: null;
+	const editingConfig = selectedItem
+		? resolveItemResizerConfig(config, itemOverrides.get(selectedItem.id))
+		: config;
+	const isEditingCustom = selectedItem
+		? hasItemOverride(itemOverrides.get(selectedItem.id))
+		: false;
+	const visualItemConfig = currentItem
+		? resolveItemResizerConfig(config, itemOverrides.get(currentItem.id))
+		: config;
+
+	const sourceWidth = (selectedItem ?? currentItem)?.originalWidth || 0;
+	const sourceHeight = (selectedItem ?? currentItem)?.originalHeight || 0;
 
 	const getItemById = useCallback(
 		(id?: string) => {
@@ -204,27 +185,63 @@ export function ResizerWorkspace() {
 		[clampedIdx, setFocalPoint],
 	);
 
-	// Fix #3: NEVER wipe manual crops on non-geometry sidebar tweaks
-	// (quality, outputFormat, filter, autoSharpen, filenameTemplate, targetMin/MaxKB, fillColor).
+	const handleSelectItem = useCallback(
+		(id: string) => {
+			const isDeselect = selectedItemIdRef.current === id;
+			setSelectedItemId(isDeselect ? null : id);
+			if (!isDeselect) {
+				const idx = itemsRef.current.findIndex((i) => i.id === id);
+				if (idx >= 0) setSelectedVisualIdx(idx);
+			}
+		},
+		[setSelectedItemId],
+	);
+
+	const handleOpenVisual = useCallback((id: string) => {
+		const idx = itemsRef.current.findIndex((i) => i.id === id);
+		if (idx >= 0) setSelectedVisualIdx(idx);
+		setModalOpen(true);
+	}, []);
+
 	const handleSidebarConfigChange = useCallback(
 		(newConfig: ResizerConfig) => {
+			const activeId = selectedItemIdRef.current;
+			if (activeId) {
+				const prevResolved = resolveItemResizerConfig(
+					configRef.current,
+					itemOverridesRef.current.get(activeId),
+				);
+				const patch: Partial<ResizerConfig> = {};
+				for (const key of Object.keys(newConfig) as (keyof ResizerConfig)[]) {
+					if (!Object.is(newConfig[key], prevResolved[key])) {
+						(patch as Record<string, unknown>)[key] = newConfig[key];
+					}
+				}
+				if (Object.keys(patch).length > 0) setItemOverride(activeId, patch);
+				return;
+			}
 			const prev = configRef.current;
 			setConfig(newConfig);
 			if (shouldClearManualCrops(prev, newConfig)) {
-				clearAllPerImageDims(true);
+				const skipIds = new Set<string>(itemOverridesRef.current.keys());
+				clearAllPerImageDims(true, skipIds);
 			}
 		},
-		[setConfig, clearAllPerImageDims],
+		[setConfig, setItemOverride, clearAllPerImageDims],
 	);
 
 	const handleResetConfig = useCallback(() => {
 		resetConfig();
+		clearAllOverrides();
 		clearAllPerImageDims(false);
 		pack.clearPack();
 		pack.clearCarousel();
-	}, [resetConfig, clearAllPerImageDims, pack]);
+	}, [resetConfig, clearAllOverrides, clearAllPerImageDims, pack]);
 
-	const settingsSummary = useMemo(() => formatSettingsSummary(config), [config]);
+	const settingsSummary = useMemo(
+		() => formatSettingsSummary(editingConfig, selectedItem?.file.name),
+		[editingConfig, selectedItem],
+	);
 
 	const { doneCount, pendingCount, retryableCount } = useMemo(() => {
 		let done = 0;
@@ -257,7 +274,7 @@ export function ResizerWorkspace() {
 					metaLine="Linear-Light WASM · Smart Auto-Crop · Target KB · Packs & Carousels"
 				/>
 
-				{!hasItems && <StepGuide steps={STEPS} className="mb-8" />}
+				{!hasItems && <StepGuide steps={RESIZER_STEPS} className="mb-8" />}
 
 				<div
 					className={`flex flex-col gap-4 lg:gap-6 ${
@@ -274,12 +291,12 @@ export function ResizerWorkspace() {
 							formats={SUPPORTED_FORMATS}
 						/>
 
-						{hasItems && sourceWidth > 0 && (
+						{hasItems && (currentItem?.originalWidth ?? 0) > 0 && (
 							<button
 								type="button"
 								aria-label="Open Visual Resizer"
 								onClick={() => setModalOpen(true)}
-								className="border-border bg-surface hover:border-accent/30 hover:bg-elevated group flex min-h-11 w-full items-center gap-3 rounded-xl border px-4 py-3 transition-colors"
+								className="border-border bg-surface hover:border-accent/30 hover:bg-elevated group flex min-h-11 w-full items-center gap-3 rounded-xl border px-4 py-3 text-left transition-colors"
 							>
 								<div className="bg-accent/10 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg">
 									<svg
@@ -288,6 +305,7 @@ export function ResizerWorkspace() {
 										viewBox="0 0 24 24"
 										stroke="currentColor"
 										strokeWidth={2}
+										aria-hidden="true"
 									>
 										<path
 											strokeLinecap="round"
@@ -296,7 +314,7 @@ export function ResizerWorkspace() {
 										/>
 									</svg>
 								</div>
-								<div className="min-w-0 flex-1 text-left">
+								<div className="min-w-0 flex-1">
 									<span className="text-foreground group-hover:text-accent-text text-sm font-medium transition-colors">
 										Open Visual Resizer
 									</span>
@@ -313,7 +331,7 @@ export function ResizerWorkspace() {
 							items={items}
 							selectedIndex={clampedIdx}
 							onSelectIndex={setSelectedVisualIdx}
-							config={config}
+							config={visualItemConfig}
 							onResize={handleVisualResize}
 							onFocalChange={handleFocalChange}
 							disabled={isProcessing}
@@ -323,73 +341,30 @@ export function ResizerWorkspace() {
 					</div>
 
 					{hasItems && (
-						<motion.div
-							initial={{ opacity: 0, y: 8 }}
-							animate={{ opacity: 1, y: 0 }}
-							className="min-w-0 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:self-stretch"
+						<ResizerSettingsSidebar
+							title={selectedItem ? 'File Settings' : 'Resize Settings'}
+							summary={settingsSummary}
+							isHydrated={isHydrated && !selectedItem}
+							isOpen={mobileSettingsOpen}
+							onToggle={() => setMobileSettingsOpen((prev) => !prev)}
 						>
-							<div className="glass-panel p-4 sm:p-5 lg:sticky lg:top-20">
-								<button
-									type="button"
-									aria-label="Toggle resize settings"
-									onClick={() => setMobileSettingsOpen((prev) => !prev)}
-									aria-expanded={mobileSettingsOpen}
-									aria-controls="resize-settings-panel"
-									className="flex min-h-11 w-full items-center justify-between gap-2 text-left lg:hidden"
-								>
-									<div className="min-w-0">
-										<span className="text-foreground block text-sm font-medium">
-											Resize Settings
-										</span>
-										<span className="text-muted block truncate font-mono text-[11px]">
-											{settingsSummary}
-										</span>
-									</div>
-									<svg
-										className={`text-muted h-4 w-4 shrink-0 transition-transform ${mobileSettingsOpen ? 'rotate-180' : ''}`}
-										fill="none"
-										viewBox="0 0 24 24"
-										stroke="currentColor"
-										strokeWidth={2}
-									>
-										<path
-											strokeLinecap="round"
-											strokeLinejoin="round"
-											d="M19 9l-7 7-7-7"
-										/>
-									</svg>
-								</button>
-
-								<div className="mb-4 hidden items-center justify-between gap-2 lg:flex">
-									<h2 className="text-foreground text-sm font-medium">
-										Resize Settings
-									</h2>
-									{isHydrated && (
-										<span className="text-muted text-[11px]">
-											Saved locally
-										</span>
-									)}
-								</div>
-
-								<div
-									id="resize-settings-panel"
-									className={`${
-										mobileSettingsOpen
-											? 'border-border mt-4 block border-t pt-4'
-											: 'hidden'
-									} lg:mt-0 lg:block lg:border-t-0 lg:pt-0`}
-								>
-									<ResizeControls
-										config={config}
-										onChange={handleSidebarConfigChange}
-										onReset={handleResetConfig}
-										disabled={isProcessing}
-										sourceWidth={sourceWidth}
-										sourceHeight={sourceHeight}
-									/>
-								</div>
-							</div>
-						</motion.div>
+							<ResizeControls
+								config={editingConfig}
+								onChange={handleSidebarConfigChange}
+								onReset={handleResetConfig}
+								disabled={isProcessing}
+								sourceWidth={sourceWidth}
+								sourceHeight={sourceHeight}
+								editingFileName={selectedItem?.file.name}
+								isCustomOverride={isEditingCustom}
+								onUseGlobal={() => setSelectedItemId(null)}
+								onResetItem={
+									selectedItem
+										? () => resetItemOverride(selectedItem.id)
+										: undefined
+								}
+							/>
+						</ResizerSettingsSidebar>
 					)}
 
 					{hasItems && (
@@ -453,6 +428,12 @@ export function ResizerWorkspace() {
 
 									<ResizeResults
 										items={items}
+										globalConfig={config}
+										itemOverrides={itemOverrides}
+										perImageDims={perImageDims}
+										selectedItemId={selectedItemId}
+										onSelectItem={handleSelectItem}
+										onOpenVisual={handleOpenVisual}
 										onRemove={removeItem}
 										onDownload={downloadOne}
 										onShare={handleShareOne}
@@ -460,7 +441,6 @@ export function ResizerWorkspace() {
 										onResize={resizeOne}
 										onRetry={retryOne}
 										onCancel={cancelOne}
-										getOutputDimensions={getOutputDimensions}
 									/>
 
 									{stats.doneCount > 0 && (

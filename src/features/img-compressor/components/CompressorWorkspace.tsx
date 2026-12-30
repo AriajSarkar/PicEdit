@@ -1,11 +1,13 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { CompressorHeader } from '@/features/img-compressor/components/CompressorHeader';
 import { FileUploader } from '@/components/FileUploader';
+import { CompressionCompareModal } from '@/features/img-compressor/components/CompressionCompareModal';
 import { CompressionControls } from '@/features/img-compressor/components/CompressionControls';
 import { CompressionResults } from '@/features/img-compressor/components/CompressionResults';
+import { CompressorEditingBanner } from '@/features/img-compressor/components/CompressorEditingBanner';
 import {
 	CompressorDesktopActionBar,
 	CompressorMobileStickyBar,
@@ -13,7 +15,13 @@ import {
 import { SummaryStatsBar } from '@/components/StatsBar';
 import { FeedbackBanner, StepGuide, ToolPageHero } from '@/components';
 import { useCompression } from '@/features/img-compressor/hooks/useCompression';
-import { PNG_EFFORT_LABELS } from '@/features/img-compressor/lib/compressorMeta';
+import {
+	COMPRESSOR_FORMAT_LABELS,
+	diffCompressorConfig,
+	formatCompressorSummary,
+	hasCompressorOverride,
+	resolveItemCompressorConfig,
+} from '@/features/img-compressor/lib/compressorMeta';
 import type { CompressorConfig } from '@/features/img-compressor/types';
 
 const STEPS = [
@@ -33,32 +41,6 @@ const STEPS = [
 		icon: 'M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3',
 	},
 ] as const;
-
-const FORMAT_LABELS: Record<CompressorConfig['format'], string> = {
-	jpeg: 'JPEG',
-	png: 'PNG',
-	webp: 'WebP',
-};
-
-function formatSettingsSummary(config: CompressorConfig): string {
-	const parts = [FORMAT_LABELS[config.format]];
-	if (config.format === 'png') {
-		parts.push(config.maxColors > 0 ? `${config.maxColors} colors` : 'Lossless');
-		parts.push(PNG_EFFORT_LABELS[config.pngEffort]);
-	} else if (config.targetSize > 0) {
-		const targetLabel =
-			config.targetSize >= 1024 * 1024
-				? `${(config.targetSize / (1024 * 1024)).toFixed(config.targetSize % (1024 * 1024) === 0 ? 0 : 1)} MB`
-				: `${Math.round(config.targetSize / 1024)} KB`;
-		parts.push(`≤${targetLabel}`);
-	} else {
-		parts.push(`${Math.round(config.quality * 100)}%`);
-	}
-	if (config.maxDimension > 0) {
-		parts.push(`${config.maxDimension}px`);
-	}
-	return parts.join(' · ');
-}
 
 const SLIDERS_ICON_PATH =
 	'M10.5 6h9.75M10.5 6a1.5 1.5 0 11-3 0m3 0a1.5 1.5 0 10-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m-9.75 0h9.75';
@@ -85,6 +67,11 @@ export function CompressorWorkspace() {
 		config,
 		setConfig,
 		resetConfig,
+		selectedItemId,
+		setSelectedItemId,
+		setItemOverride,
+		resetItemOverride,
+		clearAllOverrides,
 		isHydrated,
 		addFiles,
 		removeItem,
@@ -110,10 +97,65 @@ export function CompressorWorkspace() {
 	} = useCompression();
 
 	const [mobileSettingsOpen, setMobileSettingsOpen] = useState(false);
+	const [compareItemId, setCompareItemId] = useState<string | null>(null);
+
+	const selectedItem = useMemo(
+		() => (selectedItemId ? (items.find((i) => i.id === selectedItemId) ?? null) : null),
+		[items, selectedItemId],
+	);
+	const selectedEffectiveConfig = useMemo(
+		() => (selectedItem ? resolveItemCompressorConfig(config, selectedItem.override) : config),
+		[selectedItem, config],
+	);
+	const isSelectedCustom = useMemo(
+		() => (selectedItem ? hasCompressorOverride(config, selectedItem.override) : false),
+		[selectedItem, config],
+	);
+	const compareItem = useMemo(
+		() =>
+			compareItemId
+				? (items.find((i) => i.id === compareItemId && i.status === 'done' && i.result) ??
+					null)
+				: null,
+		[items, compareItemId],
+	);
+
+	const handleSelectItem = useCallback(
+		(id: string) => {
+			const nextId = selectedItemId === id ? null : id;
+			setSelectedItemId(nextId);
+			if (nextId && window.matchMedia('(max-width: 1023px)').matches) {
+				setMobileSettingsOpen(true);
+			}
+		},
+		[selectedItemId, setSelectedItemId],
+	);
+
+	const handleUseGlobal = useCallback(() => setSelectedItemId(null), [setSelectedItemId]);
+
+	const handleResetSelected = useCallback(() => {
+		if (selectedItem) resetItemOverride(selectedItem.id);
+	}, [selectedItem, resetItemOverride]);
+
+	const handleSelectedConfigChange = useCallback(
+		(next: CompressorConfig) => {
+			if (!selectedItem) return;
+			const patch = diffCompressorConfig(selectedEffectiveConfig, next);
+			if (Object.keys(patch).length > 0) {
+				setItemOverride(selectedItem.id, patch);
+			}
+		},
+		[selectedItem, selectedEffectiveConfig, setItemOverride],
+	);
+
+	const handleCloseCompare = useCallback(() => setCompareItemId(null), []);
 
 	const hasItems = items.length > 0;
-	const formatLabel = FORMAT_LABELS[config.format];
-	const settingsSummary = useMemo(() => formatSettingsSummary(config), [config]);
+	const formatLabel = COMPRESSOR_FORMAT_LABELS[config.format];
+	const settingsSummary = useMemo(
+		() => formatCompressorSummary(selectedEffectiveConfig),
+		[selectedEffectiveConfig],
+	);
 
 	const { doneCount, pendingCount, retryableCount } = useMemo(() => {
 		let done = 0,
@@ -205,6 +247,11 @@ export function CompressorWorkspace() {
 
 							<CompressionResults
 								items={items}
+								globalConfig={config}
+								selectedItemId={selectedItem?.id ?? null}
+								onSelectItem={handleSelectItem}
+								onClearOverrides={clearAllOverrides}
+								onCompare={setCompareItemId}
 								onRemove={removeItem}
 								onDownload={downloadOne}
 								onShare={shareOne}
@@ -268,17 +315,25 @@ export function CompressorWorkspace() {
 										<SlidersIcon className="text-accent-text h-4 w-4 shrink-0" />
 										<div className="min-w-0">
 											<div className="flex items-center gap-2">
-												<span className="text-foreground text-sm font-medium">
-													Settings
+												<span className="text-foreground truncate text-sm font-medium">
+													{selectedItem
+														? selectedItem.file.name
+														: 'Settings'}
 												</span>
-												<span className="text-accent-text bg-accent-soft truncate rounded px-1.5 py-0.5 font-mono text-[11px]">
+												<span className="text-accent-text bg-accent-soft shrink-0 truncate rounded px-1.5 py-0.5 font-mono text-[11px]">
 													{settingsSummary}
 												</span>
 											</div>
-											{isHydrated && (
+											{selectedItem ? (
 												<span className="text-muted mt-0.5 inline-flex items-center gap-1 text-[11px]">
-													Saved locally
+													{isSelectedCustom ? 'Custom' : 'Global'}
 												</span>
+											) : (
+												isHydrated && (
+													<span className="text-muted mt-0.5 inline-flex items-center gap-1 text-[11px]">
+														Saved locally
+													</span>
+												)
 											)}
 										</div>
 									</div>
@@ -303,12 +358,16 @@ export function CompressorWorkspace() {
 								<div className="mb-4 hidden items-center justify-between gap-2 lg:flex">
 									<h2 className="text-foreground flex items-center gap-2 text-sm font-medium">
 										<SlidersIcon className="text-accent-text h-4 w-4" />
-										Compression Settings
+										{selectedItem ? 'File Settings' : 'Compression Settings'}
 									</h2>
-									{isHydrated && (
-										<span className="text-muted text-[11px]">
-											Saved locally
-										</span>
+									{selectedItem ? (
+										<span className="text-muted text-[11px]">Per-file</span>
+									) : (
+										isHydrated && (
+											<span className="text-muted text-[11px]">
+												Saved locally
+											</span>
+										)
 									)}
 								</div>
 
@@ -320,11 +379,24 @@ export function CompressorWorkspace() {
 											: 'hidden'
 									} lg:mt-0 lg:block lg:border-t-0 lg:pt-0`}
 								>
+									{selectedItem && (
+										<CompressorEditingBanner
+											filename={selectedItem.file.name}
+											isCustom={isSelectedCustom}
+											onUseGlobal={handleUseGlobal}
+											onResetToGlobal={handleResetSelected}
+										/>
+									)}
 									<CompressionControls
-										config={config}
-										onChange={setConfig}
-										onReset={resetConfig}
-										disabled={isProcessing}
+										key={selectedItem?.id ?? 'global'}
+										config={selectedEffectiveConfig}
+										onChange={
+											selectedItem ? handleSelectedConfigChange : setConfig
+										}
+										{...(selectedItem ? {} : { onReset: resetConfig })}
+										disabled={
+											isProcessing || selectedItem?.status === 'processing'
+										}
 									/>
 								</div>
 							</div>
@@ -349,6 +421,8 @@ export function CompressorWorkspace() {
 					onShareAll={shareAll}
 				/>
 			)}
+
+			<CompressionCompareModal item={compareItem} onClose={handleCloseCompare} />
 		</div>
 	);
 }

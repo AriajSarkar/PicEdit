@@ -14,7 +14,10 @@ import {
 	sanitizeConverterConfig,
 } from '@/features/img-converter/types';
 import {
+	areConverterConfigsEqual,
 	downloadAllDeduped,
+	hasConverterOverride,
+	mergeConverterOverride,
 	resolveItemConfig,
 } from '@/features/img-converter/lib/converterActionUtils';
 import {
@@ -71,7 +74,10 @@ export interface UseConversionReturn {
 	dismissShortcutOverride: () => void;
 	setConfig: (next: ConverterConfig | ((prev: ConverterConfig) => ConverterConfig)) => void;
 	resetConfig: () => void;
-	setItemFormatOverride: (id: string, format: ConvertOutputFormat | null) => void;
+	selectedItemId: string | null;
+	setSelectedItemId: (id: string | null) => void;
+	setItemOverride: (id: string, patch: Partial<ConverterConfig>) => void;
+	resetItemOverride: (id: string) => void;
 	clearAllOverrides: () => void;
 	isHydrated: boolean;
 	addFiles: (files: File[]) => void;
@@ -126,6 +132,7 @@ export function useConversion(): UseConversionReturn {
 	);
 	const [shortcutFormatOverride, setShortcutFormatOverride] =
 		useState<ConvertOutputFormat | null>(null);
+	const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
 
 	const config = useMemo<ConverterConfig>(
 		() =>
@@ -224,11 +231,13 @@ export function useConversion(): UseConversionReturn {
 	// ── URL cleanup callbacks ────────────────────────────────────────────
 	const handleRemove = useCallback((item: ConversionItem) => {
 		cleanupItemUrls(item);
+		setSelectedItemId((prev) => (prev === item.id ? null : prev));
 	}, []);
 
 	const handleClear = useCallback((allItems: ConversionItem[]) => {
 		cleanupAllItemUrls(allItems);
 		clearBuiltPdfRef.current();
+		setSelectedItemId(null);
 	}, []);
 
 	// ── Delegate to global batch processor ───────────────────────────────
@@ -318,17 +327,23 @@ export function useConversion(): UseConversionReturn {
 		[addItems, setItems],
 	);
 
-	// ── Per-file format overrides ────────────────────────────────────────
-	const setItemFormatOverride = useCallback(
-		(id: string, format: ConvertOutputFormat | null) => {
-			const globalFormat = configRef.current.outputFormat;
+	// ── Per-file settings overrides ──────────────────────────────────────
+	const setItemOverride = useCallback(
+		(id: string, patch: Partial<ConverterConfig>) => {
+			const globalConfig = configRef.current;
 			setItems((prev) =>
 				prev.map((item) => {
 					if (item.id !== id || item.status === 'processing') return item;
-					const nextFormat = format ?? globalFormat;
-					const nextOverride: PerFileOverride | undefined =
-						format && format !== globalFormat ? { outputFormat: format } : undefined;
-					if (item.status === 'done' && item.result?.outputFormat !== nextFormat) {
+					const nextOverride = mergeConverterOverride(item.override, patch, globalConfig);
+					const prevEffective = resolveItemConfig(item, globalConfig);
+					const nextEffective = resolveItemConfig(
+						{ override: nextOverride },
+						globalConfig,
+					);
+					if (
+						item.status === 'done' &&
+						!areConverterConfigsEqual(prevEffective, nextEffective)
+					) {
 						if (item.result?.dataUrl.startsWith('blob:')) {
 							URL.revokeObjectURL(item.result.dataUrl);
 						}
@@ -350,12 +365,44 @@ export function useConversion(): UseConversionReturn {
 		[setItems],
 	);
 
+	const resetItemOverride = useCallback(
+		(id: string) => {
+			const globalConfig = configRef.current;
+			setItems((prev) =>
+				prev.map((item) => {
+					if (item.id !== id || item.status === 'processing' || !item.override) {
+						return item;
+					}
+					const changed = hasConverterOverride(item.override, globalConfig);
+					if (item.status === 'done' && changed) {
+						if (item.result?.dataUrl.startsWith('blob:')) {
+							URL.revokeObjectURL(item.result.dataUrl);
+						}
+						return {
+							...item,
+							override: undefined,
+							status: 'pending' as const,
+							stage: '',
+							progress: 0,
+							error: undefined,
+							result: undefined,
+							isStale: true,
+						};
+					}
+					return { ...item, override: undefined };
+				}),
+			);
+		},
+		[setItems],
+	);
+
 	const clearAllOverrides = useCallback(() => {
-		const globalFormat = configRef.current.outputFormat;
+		const globalConfig = configRef.current;
 		setItems((prev) =>
 			prev.map((item) => {
-				if (!item.override?.outputFormat || item.status === 'processing') return item;
-				if (item.status === 'done' && item.result?.outputFormat !== globalFormat) {
+				if (!item.override || item.status === 'processing') return item;
+				const changed = hasConverterOverride(item.override, globalConfig);
+				if (item.status === 'done' && changed) {
 					if (item.result?.dataUrl.startsWith('blob:')) {
 						URL.revokeObjectURL(item.result.dataUrl);
 					}
@@ -454,7 +501,10 @@ export function useConversion(): UseConversionReturn {
 		dismissShortcutOverride,
 		setConfig,
 		resetConfig,
-		setItemFormatOverride,
+		selectedItemId,
+		setSelectedItemId,
+		setItemOverride,
+		resetItemOverride,
 		clearAllOverrides,
 		isHydrated,
 		addFiles,

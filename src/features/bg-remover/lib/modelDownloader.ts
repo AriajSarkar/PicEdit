@@ -18,6 +18,7 @@ export async function robustDownload(
 	nativeFn: typeof fetch,
 	input: RequestInfo | URL,
 	init?: RequestInit,
+	onProgress?: (deltaBytes: number) => void,
 ): Promise<ArrayBuffer> {
 	let lastError: Error | null = null;
 
@@ -31,6 +32,8 @@ export async function robustDownload(
 			await delay(backoff);
 		}
 
+		let attemptBytes = 0;
+
 		try {
 			if (init?.signal?.aborted) throw new Error('Aborted');
 
@@ -39,7 +42,57 @@ export async function robustDownload(
 				throw new Error(`HTTP ${response.status} ${response.statusText}`);
 			}
 
-			const data = await response.arrayBuffer();
+			let data: ArrayBuffer;
+			if (response.body && typeof response.body.getReader === 'function') {
+				const reader = response.body.getReader();
+				const chunks: Uint8Array[] = [];
+				let totalBytes = 0;
+
+				try {
+					while (true) {
+						if (init?.signal?.aborted) {
+							await reader.cancel();
+							throw new Error('Aborted');
+						}
+						const { done, value } = await reader.read();
+						if (done) break;
+						if (value && value.byteLength > 0) {
+							chunks.push(value);
+							totalBytes += value.byteLength;
+							attemptBytes += value.byteLength;
+							onProgress?.(value.byteLength);
+						}
+					}
+				} finally {
+					reader.releaseLock();
+				}
+
+				const firstChunk = chunks[0];
+				if (
+					chunks.length === 1 &&
+					firstChunk &&
+					firstChunk.byteOffset === 0 &&
+					firstChunk.byteLength === firstChunk.buffer.byteLength &&
+					firstChunk.buffer instanceof ArrayBuffer
+				) {
+					data = firstChunk.buffer;
+				} else {
+					const merged = new Uint8Array(totalBytes);
+					let offset = 0;
+					for (const chunk of chunks) {
+						merged.set(chunk, offset);
+						offset += chunk.byteLength;
+					}
+					data = merged.buffer;
+				}
+			} else {
+				data = await response.arrayBuffer();
+				if (data.byteLength > 0) {
+					attemptBytes = data.byteLength;
+					onProgress?.(data.byteLength);
+				}
+			}
+
 			if (data.byteLength === 0) {
 				throw new Error('Received empty response body');
 			}
@@ -56,6 +109,10 @@ export async function robustDownload(
 
 			return data;
 		} catch (err) {
+			if (attemptBytes > 0) {
+				onProgress?.(-attemptBytes);
+				attemptBytes = 0;
+			}
 			lastError = err instanceof Error ? err : new Error(String(err));
 			if (init?.signal?.aborted) throw lastError;
 			recordDiagnostic('warn', 'model-download', 'Model download attempt failed', {

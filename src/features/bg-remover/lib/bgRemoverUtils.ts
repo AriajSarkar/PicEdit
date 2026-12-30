@@ -15,6 +15,7 @@ import {
 	type RefinementConfig,
 	type RemovalMode,
 	type WandConfig,
+	type WebGpuStatus,
 } from '../types';
 
 export interface CacheMetaEntry {
@@ -132,6 +133,41 @@ export function formatModeDownloadHint(
 	if (mode === 'instant') return '0 MB · Instant local';
 	if (cached) return 'Cached locally';
 	return `${MODE_INFO[mode].size} + ${ORT_RUNTIME_INFO[device].size} runtime`;
+}
+
+/** Clamps live download percentage to [0, 99] while still transferring bytes. */
+export function computeDownloadPercent(bytesLoaded: number, bytesTotal: number): number {
+	if (!Number.isFinite(bytesLoaded) || !Number.isFinite(bytesTotal) || bytesTotal <= 0) {
+		return 0;
+	}
+	return Math.max(0, Math.min(99, Math.round((bytesLoaded / bytesTotal) * 100)));
+}
+
+/** Formats remaining download time from bytes left and smoothed bytes/sec. */
+export function formatDownloadEta(remainingBytes: number, speedBytesPerSec: number): string {
+	if (
+		!Number.isFinite(remainingBytes) ||
+		!Number.isFinite(speedBytesPerSec) ||
+		remainingBytes <= 0 ||
+		speedBytesPerSec <= 0
+	) {
+		return '';
+	}
+	const seconds = Math.max(1, Math.ceil(remainingBytes / speedBytesPerSec));
+	if (seconds < 60) return `~${seconds}s left`;
+	const minutes = Math.floor(seconds / 60);
+	const remSec = seconds % 60;
+	return remSec === 0 ? `~${minutes}m left` : `~${minutes}m ${remSec}s left`;
+}
+
+/** Returns an honest model load status string matching actual WebGPU availability. */
+export function getInferenceLoadMessage(device: DeviceType, webGpuStatus: WebGpuStatus): string {
+	if (device === 'cpu') return 'Loading model into CPU...';
+	if (webGpuStatus === 'unavailable') {
+		return 'WebGPU unavailable — running on WASM CPU fallback...';
+	}
+	if (webGpuStatus === 'checking') return 'Loading model (checking WebGPU)...';
+	return 'Loading model into WebGPU...';
 }
 
 /**

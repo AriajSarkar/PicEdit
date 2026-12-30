@@ -12,11 +12,14 @@ import { readPersistedValue, writePersistedValue } from '@/lib/storageUtils';
 import { modelCache } from './modelCacheDb';
 import { robustDownload } from './modelDownloader';
 
+export type FetchBytesDeltaCallback = (deltaBytes: number, fromCache?: boolean) => void;
+
 const ALLOWED_INTERCEPT_HOSTS = new Set(['staticimgly.com', 'cdn.img.ly']);
 const VERSION_STORAGE_KEY = 'picedit-model-cache-version';
 
 const nativeFetch: typeof fetch = globalThis.fetch?.bind(globalThis);
 let interceptorRefCount = 0;
+let activeBytesListener: FetchBytesDeltaCallback | null = null;
 let versionChecked = false;
 
 function extractRequestUrl(input: RequestInfo | URL): string {
@@ -69,6 +72,7 @@ async function handleInterceptedRequest(
 	try {
 		const cachedData = await modelCache.get(url);
 		if (cachedData && cachedData.byteLength > 0) {
+			activeBytesListener?.(cachedData.byteLength, true);
 			return new Response(cachedData, {
 				status: 200,
 				statusText: 'OK',
@@ -82,7 +86,10 @@ async function handleInterceptedRequest(
 		recordDiagnostic('warn', 'model-cache', 'Cache read failed; falling back to network');
 	}
 
-	const data = await robustDownload(nativeFetch, input, init);
+	const onDownloadProgress = (deltaBytes: number) => {
+		activeBytesListener?.(deltaBytes, false);
+	};
+	const data = await robustDownload(nativeFetch, input, init, onDownloadProgress);
 	const cached = await modelCache.set(url, data);
 	if (!cached) {
 		recordDiagnostic('warn', 'model-cache', 'Model served uncached (write failed)');
@@ -108,8 +115,11 @@ function interceptedFetch(input: RequestInfo | URL, init?: RequestInit): Promise
 }
 
 /** Install the URL-scoped global fetch interceptor (reference-counted). */
-export function installFetchInterceptor(): void {
+export function installFetchInterceptor(onBytesDelta?: FetchBytesDeltaCallback): void {
 	if (!nativeFetch) return;
+	if (onBytesDelta) {
+		activeBytesListener = onBytesDelta;
+	}
 	interceptorRefCount++;
 	if (interceptorRefCount === 1) {
 		globalThis.fetch = interceptedFetch as typeof fetch;
@@ -121,6 +131,7 @@ export function uninstallFetchInterceptor(): void {
 	if (!nativeFetch) return;
 	interceptorRefCount = Math.max(0, interceptorRefCount - 1);
 	if (interceptorRefCount === 0) {
+		activeBytesListener = null;
 		globalThis.fetch = nativeFetch;
 	}
 }

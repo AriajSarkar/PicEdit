@@ -7,6 +7,7 @@ import {
 	RESIZE_PRESETS,
 	type ResizerConfig,
 } from '@/features/img-resizer/types';
+import { PlatformIcon } from './PlatformIcons';
 
 interface PackControlsProps {
 	config: ResizerConfig;
@@ -48,6 +49,13 @@ export const PackControls = memo(function PackControls({
 			<div className="space-y-1.5">
 				{PLATFORM_PACKS.map((pack) => {
 					const active = config.packId === pack.id;
+					const packPlatforms = Array.from(
+						new Set(
+							pack.presetIds
+								.map((id) => RESIZE_PRESETS.find((p) => p.id === id)?.platform)
+								.filter((p): p is string => Boolean(p)),
+						),
+					).slice(0, 4);
 					return (
 						<button
 							type="button"
@@ -67,8 +75,23 @@ export const PackControls = memo(function PackControls({
 								>
 									{pack.label}
 								</span>
-								<span className="text-muted font-mono text-[10px]">
-									{pack.presetIds.length} sizes
+								<span className="flex shrink-0 items-center gap-1.5">
+									<span className="flex items-center gap-1">
+										{packPlatforms.map((platform) => (
+											<PlatformIcon
+												key={platform}
+												platform={platform}
+												className={
+													active
+														? 'text-accent-text h-3.5 w-3.5 shrink-0'
+														: 'text-muted h-3.5 w-3.5 shrink-0'
+												}
+											/>
+										))}
+									</span>
+									<span className="text-muted font-mono text-[10px]">
+										{pack.presetIds.length}
+									</span>
 								</span>
 							</div>
 							<p className="text-muted mt-0.5 text-[10px]">{pack.description}</p>
@@ -139,13 +162,12 @@ export const CarouselControls = memo(function CarouselControls({
 										: 'bg-background border-border text-muted hover:text-foreground'
 								} disabled:opacity-50`}
 							>
-								<div className="truncate text-[11px] font-medium">
-									{p.platform === 'instagram'
-										? 'IG'
-										: p.platform === 'linkedin'
-											? 'LI'
-											: 'TT'}{' '}
-									{p.label}
+								<div className="flex items-center gap-1.5 truncate text-[11px] font-medium">
+									<PlatformIcon
+										platform={p.platform}
+										className="h-3.5 w-3.5 shrink-0 opacity-85"
+									/>
+									<span className="truncate">{p.label}</span>
 								</div>
 								<div className="text-muted font-mono text-[10px]">
 									{p.width}×{p.height}

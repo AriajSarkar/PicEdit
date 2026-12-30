@@ -3,10 +3,17 @@
 import { memo } from 'react';
 import { AnimatePresence } from 'motion/react';
 import type { CompressionItem } from '@/features/img-compressor/hooks/useCompression';
+import { hasCompressorOverride } from '@/features/img-compressor/lib/compressorMeta';
+import type { CompressorConfig } from '@/features/img-compressor/types';
 import { CompressionRow } from './CompressionRow';
 
 interface CompressionResultsProps {
 	items: CompressionItem[];
+	globalConfig: CompressorConfig;
+	selectedItemId: string | null;
+	onSelectItem: (id: string) => void;
+	onClearOverrides: () => void;
+	onCompare: (id: string) => void;
 	onRemove: (id: string) => void;
 	onDownload: (id: string) => void;
 	onShare?: (id: string) => void;
@@ -23,6 +30,11 @@ const ITEM_GAP = 8;
 
 export const CompressionResults = memo(function CompressionResults({
 	items,
+	globalConfig,
+	selectedItemId,
+	onSelectItem,
+	onClearOverrides,
+	onCompare,
 	onRemove,
 	onDownload,
 	onShare,
@@ -37,20 +49,25 @@ export const CompressionResults = memo(function CompressionResults({
 	const needsScroll = items.length > MAX_VISIBLE;
 	const maxHeight = MAX_VISIBLE * ITEM_HEIGHT + (MAX_VISIBLE - 1) * ITEM_GAP;
 
-	const { doneCount, processingCount, errorCount } = items.reduce(
+	const { doneCount, processingCount, errorCount, customCount } = items.reduce(
 		(acc, item) => {
 			if (item.status === 'done') acc.doneCount += 1;
 			else if (item.status === 'processing') acc.processingCount += 1;
 			else if (item.status === 'error') acc.errorCount += 1;
+			if (hasCompressorOverride(globalConfig, item.override)) acc.customCount += 1;
 			return acc;
 		},
-		{ doneCount: 0, processingCount: 0, errorCount: 0 },
+		{ doneCount: 0, processingCount: 0, errorCount: 0, customCount: 0 },
 	);
 
 	const rows = items.map((item) => (
 		<CompressionRow
 			key={item.id}
 			item={item}
+			globalConfig={globalConfig}
+			isSelected={selectedItemId === item.id}
+			onSelect={onSelectItem}
+			onCompare={onCompare}
 			onRemove={onRemove}
 			onDownload={onDownload}
 			onShare={onShare}
@@ -87,6 +104,26 @@ export const CompressionResults = memo(function CompressionResults({
 					)}
 				</div>
 			</div>
+
+			{customCount > 0 && (
+				<div className="border-accent/25 bg-accent-soft flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs">
+					<span className="text-secondary">
+						{customCount} {customCount === 1 ? 'file uses' : 'files use'} custom
+						settings
+					</span>
+					<button
+						type="button"
+						onClick={onClearOverrides}
+						className="text-accent-text hover:text-foreground font-medium transition-colors"
+					>
+						Apply global to all
+					</button>
+				</div>
+			)}
+
+			<p className="text-muted text-xs">
+				Tap any file to customize its settings individually.
+			</p>
 
 			<div
 				className={needsScroll ? 'overflow-y-auto pr-1' : undefined}

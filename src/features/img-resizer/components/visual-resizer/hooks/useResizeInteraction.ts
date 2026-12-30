@@ -11,7 +11,6 @@ import type { CropRect, ResizerConfig } from '@/features/img-resizer/types';
 import { clampCropRect, computeCropRectFromFocus } from '@/features/img-resizer/lib/dimensions';
 import { clamp, moveCropRect, resizeCropRect } from '../utils/geometry';
 import {
-	CORNERS,
 	MIN_DIM,
 	MAX_DIM,
 	NUDGE_PX,
@@ -44,6 +43,7 @@ export interface UseResizeInteractionReturn {
 	hoveredHandle: HandleId | null;
 	liveW: number;
 	liveH: number;
+	dragStartDims: { w: number; h: number } | null;
 	liveCrop: CropRect;
 	handlePointerDown: (handle: HandleId, e: ReactPointerEvent) => void;
 	framePointerDown: (e: ReactPointerEvent) => void;
@@ -79,6 +79,7 @@ export function useResizeInteraction({
 	const [hoveredHandle, setHoveredHandle] = useState<HandleId | null>(null);
 	const [dragW, setDragW] = useState(effectiveW);
 	const [dragH, setDragH] = useState(effectiveH);
+	const [dragStartDims, setDragStartDims] = useState<{ w: number; h: number } | null>(null);
 	const [liveCrop, setLiveCrop] = useState<CropRect>(() =>
 		clampCropRect(defaultCrop, originalWidth, originalHeight),
 	);
@@ -111,6 +112,7 @@ export function useResizeInteraction({
 		onResize,
 		liveW,
 		liveH,
+		dragStartDims,
 		liveCrop,
 		scale,
 		originalWidth,
@@ -143,6 +145,7 @@ export function useResizeInteraction({
 			};
 			setDragW(liveRef.current.w);
 			setDragH(liveRef.current.h);
+			setDragStartDims({ w: liveRef.current.w, h: liveRef.current.h });
 			setActiveHandle(handle);
 			setIsDragging(true);
 			setInteractionMode('resize');
@@ -229,24 +232,40 @@ export function useResizeInteraction({
 		}
 
 		if (d.mode === 'resize') {
-			if (s <= 0) return;
+			if (!Number.isFinite(s) || s <= 0) return;
 			const pixDx = dx / s;
 			const pixDy = dy / s;
-			const ratio = d.startW / Math.max(1, d.startH);
-			let nw = d.startW;
-			let nh = d.startH;
-			if (d.handle === 'e' || d.handle === 'ne' || d.handle === 'se') nw += pixDx;
-			if (d.handle === 'w' || d.handle === 'nw' || d.handle === 'sw') nw -= pixDx;
-			if (d.handle === 's' || d.handle === 'se' || d.handle === 'sw') nh += pixDy;
-			if (d.handle === 'n' || d.handle === 'ne' || d.handle === 'nw') nh -= pixDy;
+			const baseW = Math.max(MIN_DIM, d.startW);
+			const baseH = Math.max(MIN_DIM, d.startH);
+			const ratio = baseW / baseH;
+			let rawW = baseW;
+			let rawH = baseH;
+			if (d.handle === 'e' || d.handle === 'ne' || d.handle === 'se') rawW += pixDx;
+			if (d.handle === 'w' || d.handle === 'nw' || d.handle === 'sw') rawW -= pixDx;
+			if (d.handle === 's' || d.handle === 'se' || d.handle === 'sw') rawH += pixDy;
+			if (d.handle === 'n' || d.handle === 'ne' || d.handle === 'nw') rawH -= pixDy;
 
-			nw = clamp(Math.round(nw), MIN_DIM, MAX_DIM);
-			nh = clamp(Math.round(nh), MIN_DIM, MAX_DIM);
-			if (configRef.current.lockAspectRatio && d.handle && CORNERS.includes(d.handle)) {
-				if (Math.abs(nw - d.startW) >= Math.abs(nh - d.startH)) {
-					nh = clamp(Math.round(nw / ratio), MIN_DIM, MAX_DIM);
+			let nw = clamp(Math.round(rawW), MIN_DIM, MAX_DIM);
+			let nh = clamp(Math.round(rawH), MIN_DIM, MAX_DIM);
+			if (configRef.current.lockAspectRatio && d.handle) {
+				const isHorizEdge = d.handle === 'e' || d.handle === 'w';
+				const isVertEdge = d.handle === 'n' || d.handle === 's';
+				const driveByWidth =
+					isHorizEdge ||
+					(!isVertEdge &&
+						Math.abs(rawW - baseW) / baseW >= Math.abs(rawH - baseH) / baseH);
+				if (driveByWidth) {
+					nh = Math.round(nw / ratio);
+					if (nh < MIN_DIM || nh > MAX_DIM) {
+						nh = clamp(nh, MIN_DIM, MAX_DIM);
+						nw = clamp(Math.round(nh * ratio), MIN_DIM, MAX_DIM);
+					}
 				} else {
-					nw = clamp(Math.round(nh * ratio), MIN_DIM, MAX_DIM);
+					nw = Math.round(nh * ratio);
+					if (nw < MIN_DIM || nw > MAX_DIM) {
+						nw = clamp(nw, MIN_DIM, MAX_DIM);
+						nh = clamp(Math.round(nw / ratio), MIN_DIM, MAX_DIM);
+					}
 				}
 			}
 			liveRef.current = { w: nw, h: nh };
@@ -309,6 +328,7 @@ export function useResizeInteraction({
 		setIsDragging(false);
 		setInteractionMode('idle');
 		setActiveHandle(null);
+		setDragStartDims(null);
 	}, [applyPointerMove]);
 
 	useEffect(() => {
@@ -381,6 +401,7 @@ export function useResizeInteraction({
 		hoveredHandle,
 		liveW,
 		liveH,
+		dragStartDims,
 		liveCrop,
 		handlePointerDown,
 		framePointerDown,

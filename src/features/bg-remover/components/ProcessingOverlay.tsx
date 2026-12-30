@@ -2,109 +2,45 @@
 
 import { memo } from 'react';
 import { motion } from 'motion/react';
-import { type ProcessingProgress } from '@/types';
+import { formatBytes, formatSpeed } from '@/lib/imageUtils';
+import { formatDownloadEta } from '@/features/bg-remover/lib/bgRemoverUtils';
+import type { ProcessingProgress } from '@/features/bg-remover/types';
 
 interface ProcessingOverlayProps {
 	progress: ProcessingProgress;
 	onCancel?: () => void;
 }
 
-const STAGE_CONFIG: Record<string, { label: string; icon: string; color: string }> = {
-	preprocessing: {
-		label: 'Pre-processing',
-		icon: 'enhance',
-		color: 'from-amber-500 to-orange-500',
-	},
-	downloading: {
-		label: 'Downloading model',
-		icon: 'download',
-		color: 'from-blue-500 to-cyan-500',
-	},
-	processing: { label: 'AI inference', icon: 'brain', color: 'from-indigo-500 to-purple-500' },
-	postprocessing: {
-		label: 'Post-processing',
-		icon: 'refine',
-		color: 'from-emerald-500 to-teal-500',
-	},
-	complete: { label: 'Complete', icon: 'check', color: 'from-green-500 to-emerald-500' },
-	error: { label: 'Error', icon: 'error', color: 'from-red-500 to-rose-500' },
-};
-
-function StageIcon({ stage }: { stage: string }) {
-	const config = STAGE_CONFIG[stage];
-	if (!config) return null;
-
-	switch (config.icon) {
-		case 'enhance':
-			return (
-				<svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-					<path
-						strokeLinecap="round"
-						strokeLinejoin="round"
-						strokeWidth={1.5}
-						d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"
-					/>
-				</svg>
-			);
-		case 'download':
-			return (
-				<svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-					<path
-						strokeLinecap="round"
-						strokeLinejoin="round"
-						strokeWidth={1.5}
-						d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M9 19l3 3m0 0l3-3m-3 3V10"
-					/>
-				</svg>
-			);
-		case 'brain':
-			return (
-				<svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-					<path
-						strokeLinecap="round"
-						strokeLinejoin="round"
-						strokeWidth={1.5}
-						d="M9.75 3.104v5.714a2.25 2.25 0 01-.659 1.591L5 14.5M9.75 3.104c-.251.023-.501.05-.75.082m.75-.082a24.301 24.301 0 014.5 0m0 0v5.714c0 .597.237 1.17.659 1.591L19.8 15.3M14.25 3.104c.251.023.501.05.75.082M19.8 15.3l-1.57.393A9.065 9.065 0 0112 15a9.065 9.065 0 00-6.23.693L5 14.5m14.8.8l1.402 1.402c1.232 1.232.65 3.318-1.067 3.611A48.309 48.309 0 0112 21c-2.773 0-5.491-.235-8.135-.687-1.718-.293-2.3-2.379-1.067-3.61L5 14.5"
-					/>
-				</svg>
-			);
-		case 'refine':
-			return (
-				<svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-					<path
-						strokeLinecap="round"
-						strokeLinejoin="round"
-						strokeWidth={1.5}
-						d="M10.5 6h9.75M10.5 6a1.5 1.5 0 11-3 0m3 0a1.5 1.5 0 10-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m-9.75 0h9.75"
-					/>
-				</svg>
-			);
-		default:
-			return null;
-	}
-}
-
-// Pipeline stages in order with their weight in the total progress
 const PIPELINE_STAGES = [
-	{ key: 'preprocessing', weight: 10 },
-	{ key: 'downloading', weight: 30 },
-	{ key: 'processing', weight: 45 },
-	{ key: 'postprocessing', weight: 15 },
+	{ key: 'preprocessing', shortLabel: 'Prep', label: 'Pre-processing', weight: 10 },
+	{ key: 'downloading', shortLabel: 'Download', label: 'Downloading model', weight: 30 },
+	{ key: 'processing', shortLabel: 'AI', label: 'AI inference', weight: 45 },
+	{ key: 'postprocessing', shortLabel: 'Refine', label: 'Refining edges', weight: 15 },
 ] as const;
 
+const STAGE_LABEL_MAP: Record<string, string> = {
+	preprocessing: 'Pre-processing',
+	downloading: 'Downloading model',
+	processing: 'AI inference',
+	postprocessing: 'Refining edges',
+	complete: 'Complete',
+	error: 'Error',
+};
+
 function getOverallProgress(stage: string, stageProgress: number): number {
+	const clamped = Math.max(0, Math.min(100, stageProgress));
 	let accumulated = 0;
 	for (const s of PIPELINE_STAGES) {
 		if (s.key === stage) {
-			return accumulated + (stageProgress / 100) * s.weight;
+			return Math.round(accumulated + (clamped / 100) * s.weight);
 		}
 		accumulated += s.weight;
 	}
-	return 100;
+	return stage === 'error' ? 0 : 100;
 }
 
 function formatElapsed(ms: number | undefined): string {
-	if (!ms) return '';
+	if (!ms || ms < 1000) return '';
 	const sec = Math.floor(ms / 1000);
 	if (sec < 60) return `${sec}s`;
 	return `${Math.floor(sec / 60)}m ${sec % 60}s`;
@@ -114,102 +50,138 @@ export const ProcessingOverlay = memo(function ProcessingOverlay({
 	progress,
 	onCancel,
 }: ProcessingOverlayProps) {
-	const config = STAGE_CONFIG[progress.stage] || STAGE_CONFIG.processing;
-	const overall = getOverallProgress(progress.stage, progress.progress);
+	const stageIdx = PIPELINE_STAGES.findIndex((s) => s.key === progress.stage);
+	const stagePct = Math.max(0, Math.min(100, progress.progress));
+	const overall = getOverallProgress(progress.stage, stagePct);
 	const elapsed = formatElapsed(progress.elapsed);
+	const stageLabel = STAGE_LABEL_MAP[progress.stage] ?? 'Processing';
+	const hasBytes =
+		progress.stage === 'downloading' &&
+		typeof progress.bytesTotal === 'number' &&
+		progress.bytesTotal > 0;
+	const bytesLoaded = progress.bytesLoaded ?? 0;
+	const bytesTotal = progress.bytesTotal ?? 0;
+	const speed = progress.speed ?? 0;
+	const eta = hasBytes ? formatDownloadEta(bytesTotal - bytesLoaded, speed) : '';
+
+	const barFillClass =
+		progress.stage === 'error'
+			? 'bg-error'
+			: progress.stage === 'complete'
+				? 'bg-success'
+				: 'from-accent to-accent-text bg-linear-to-r';
 
 	return (
 		<motion.div
 			initial={{ opacity: 0 }}
 			animate={{ opacity: 1 }}
 			exit={{ opacity: 0 }}
-			className="absolute inset-0 z-20 flex flex-col items-center justify-center rounded-2xl bg-black/70 backdrop-blur-sm"
+			transition={{ duration: 0.15 }}
+			className="absolute inset-0 z-20 flex items-center justify-center rounded-2xl bg-black/78 p-4"
+			role="status"
+			aria-live="polite"
 		>
-			<div className="w-72">
-				{/* Overall pipeline progress */}
-				<div className="text-muted mb-3 flex items-center justify-between text-[10px] tracking-wider uppercase">
+			<div className="bg-surface border-border w-full max-w-sm rounded-2xl border p-5 shadow-2xl">
+				{/* Overall progress */}
+				<div className="text-muted mb-2 flex items-center justify-between text-[11px] font-medium tracking-wider uppercase">
 					<span>Overall</span>
-					<span>{Math.round(overall)}%</span>
+					<span className="text-secondary font-mono tabular-nums">{overall}%</span>
 				</div>
-				<div className="mb-5 h-1 overflow-hidden rounded-full bg-white/10">
-					<motion.div
-						className="h-full bg-linear-to-r from-white/30 to-white/50"
-						animate={{ width: `${overall}%` }}
-						transition={{ duration: 0.3, ease: 'easeOut' }}
+				<div className="mb-4 h-1 overflow-hidden rounded-full bg-white/10">
+					<div
+						className="bg-accent-text/70 h-full origin-left rounded-full transition-transform duration-200 ease-out"
+						style={{ transform: `scaleX(${overall / 100})` }}
 					/>
 				</div>
 
-				{/* Stage steps indicator */}
-				<div className="mb-5 flex items-center gap-1">
+				{/* Stage steps: Prep · Download · AI · Refine */}
+				<div className="mb-5 grid grid-cols-4 gap-1.5" aria-label="Processing stages">
 					{PIPELINE_STAGES.map((s, i) => {
-						const stageIdx = PIPELINE_STAGES.findIndex((p) => p.key === progress.stage);
 						const isActive = s.key === progress.stage;
-						const isDone = i < stageIdx;
+						const isDone =
+							stageIdx !== -1 ? i < stageIdx : progress.stage === 'complete';
 						return (
-							<div key={s.key} className="flex flex-1 flex-col items-center gap-1">
+							<div key={s.key} className="flex flex-col items-center gap-1.5">
 								<div
-									className={`h-1 w-full rounded-full transition-colors duration-300 ${
+									className={`h-1 w-full rounded-full transition-colors duration-200 ${
 										isDone
-											? 'bg-white/40'
+											? 'bg-foreground/35'
 											: isActive
-												? `bg-linear-to-r ${config?.color ?? ''}`
-												: 'bg-white/8'
+												? 'bg-accent'
+												: 'bg-white/10'
 									}`}
 								/>
 								<span
-									className={`text-[9px] transition-colors ${
+									className={`text-[10px] font-medium transition-colors ${
 										isActive
-											? 'text-white/70'
+											? 'text-accent-text'
 											: isDone
-												? 'text-muted'
-												: 'text-muted/60'
+												? 'text-secondary'
+												: 'text-muted'
 									}`}
 								>
-									{STAGE_CONFIG[s.key]?.label.split(' ')[0]}
+									{s.shortLabel}
 								</span>
 							</div>
 						);
 					})}
 				</div>
 
-				{/* Current stage detail */}
-				<div className="mb-2 flex items-center gap-2">
-					<div className={`text-white/70`}>
-						<StageIcon stage={progress.stage} />
-					</div>
-					<span className="text-xs font-medium text-white/80">{config?.label ?? ''}</span>
-					<span className="text-muted ml-auto font-mono text-xs">
-						{progress.progress}%
+				{/* Active stage header */}
+				<div className="mb-2 flex items-baseline justify-between gap-2">
+					<span className="text-foreground text-sm font-semibold">{stageLabel}</span>
+					<span className="text-accent-text font-mono text-sm font-semibold tabular-nums">
+						{stagePct}%
 					</span>
 				</div>
 
-				{/* Stage progress bar */}
-				<div className="mb-2 h-1.5 overflow-hidden rounded-full bg-white/10">
-					<motion.div
-						className={`h-full bg-linear-to-r ${config?.color ?? ''}`}
-						animate={{ width: `${progress.progress}%` }}
-						transition={{ duration: 0.2, ease: 'easeOut' }}
+				{/* Active stage bar (GPU-composited scaleX) */}
+				<div className="mb-3 h-2 overflow-hidden rounded-full bg-white/10">
+					<div
+						className={`h-full origin-left rounded-full transition-transform duration-150 ease-out ${barFillClass}`}
+						style={{ transform: `scaleX(${stagePct / 100})` }}
 					/>
 				</div>
 
-				{/* Message */}
-				<p className="mt-2 text-xs text-white/60">{progress.message}</p>
-
-				{/* Elapsed time */}
-				{elapsed && <p className="text-muted mt-1 text-[10px]">{elapsed} elapsed</p>}
-
-				{/* Download-specific info */}
-				{progress.stage === 'downloading' && (
-					<p className="text-muted mt-2 text-[10px]">
-						First time only — model will be cached
-					</p>
+				{/* Live download telemetry or stage status message */}
+				{hasBytes ? (
+					<div className="space-y-1">
+						<div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 font-mono text-xs tabular-nums">
+							<span className="text-foreground font-medium">
+								{formatBytes(bytesLoaded)} / {formatBytes(bytesTotal)}
+							</span>
+							<span className="text-secondary">
+								{speed > 0 ? formatSpeed(speed) : 'Connecting…'}
+							</span>
+						</div>
+						<div className="text-muted flex items-center justify-between gap-2 text-[11px]">
+							<span className="font-mono tabular-nums">
+								{eta || (elapsed ? `${elapsed} elapsed` : 'Caching locally')}
+							</span>
+							{eta && elapsed && (
+								<span className="font-mono tabular-nums">{elapsed} elapsed</span>
+							)}
+						</div>
+						<p className="text-muted pt-1 text-[11px]">
+							First time only — model is cached locally in your browser.
+						</p>
+					</div>
+				) : (
+					<div className="space-y-1">
+						<p className="text-secondary text-xs leading-relaxed">{progress.message}</p>
+						{elapsed && (
+							<p className="text-muted font-mono text-[11px] tabular-nums">
+								{elapsed} elapsed
+							</p>
+						)}
+					</div>
 				)}
 
-				{/* Cancel button */}
 				{onCancel && (
 					<button
+						type="button"
 						onClick={onCancel}
-						className="mt-4 w-full rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-2 text-xs font-medium text-red-300 transition-colors hover:bg-red-500/20"
+						className="border-error/30 bg-error-soft text-error hover:bg-error/20 mt-4 min-h-10 w-full rounded-lg border px-4 py-2 text-xs font-medium transition-colors"
 					>
 						Cancel Processing
 					</button>

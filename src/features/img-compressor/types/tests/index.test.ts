@@ -4,7 +4,14 @@ import {
 	sanitizeCompressorConfig,
 	type CompressorConfig,
 } from '../index';
-import { parseClassificationJson } from '../../lib/compressorMeta';
+import {
+	areCompressorConfigsEqual,
+	diffCompressorConfig,
+	hasCompressorOverride,
+	mergeCompressorOverride,
+	parseClassificationJson,
+	resolveItemCompressorConfig,
+} from '../../lib/compressorMeta';
 
 describe('sanitizeCompressorConfig v2', () => {
 	it('hydrates legacy v1 localStorage payloads with safe v2 defaults', () => {
@@ -87,5 +94,61 @@ describe('parseClassificationJson', () => {
 		expect(parseClassificationJson('')).toBe(undefined);
 		expect(parseClassificationJson('{bad')).toBe(undefined);
 		expect(parseClassificationJson('{"content_class":"UNKNOWN"}')).toBe(undefined);
+	});
+});
+
+describe('per-file compressor override helpers', () => {
+	it('returns globalConfig directly when no override is set', () => {
+		expect(resolveItemCompressorConfig(DEFAULT_COMPRESSOR_CONFIG)).toBe(
+			DEFAULT_COMPRESSOR_CONFIG,
+		);
+		expect(hasCompressorOverride(DEFAULT_COMPRESSOR_CONFIG, undefined)).toBe(false);
+	});
+
+	it('layers defined override fields and clamps targetMinSize safely', () => {
+		const globalWithTarget: CompressorConfig = {
+			...DEFAULT_COMPRESSOR_CONFIG,
+			targetSize: 500 * 1024,
+			targetMinSize: 200 * 1024,
+		};
+
+		const tighter = resolveItemCompressorConfig(globalWithTarget, {
+			format: 'webp',
+			targetSize: 100 * 1024,
+			quality: undefined,
+		} as unknown as Partial<CompressorConfig>);
+		expect(tighter.format).toBe('webp');
+		expect(tighter.quality).toBe(DEFAULT_COMPRESSOR_CONFIG.quality);
+		expect(tighter.targetSize).toBe(100 * 1024);
+		expect(tighter.targetMinSize).toBe(100 * 1024);
+
+		const cleared = resolveItemCompressorConfig(globalWithTarget, { targetSize: 0 });
+		expect(cleared.targetSize).toBe(0);
+		expect(cleared.targetMinSize).toBe(0);
+	});
+
+	it('merges overrides, prunes fields matching globalConfig, and diffs configs', () => {
+		const merged = mergeCompressorOverride(
+			undefined,
+			{ format: 'png', quality: DEFAULT_COMPRESSOR_CONFIG.quality, maxColors: 128 },
+			DEFAULT_COMPRESSOR_CONFIG,
+		);
+		expect(merged).toEqual({ format: 'png', maxColors: 128 });
+		expect(hasCompressorOverride(DEFAULT_COMPRESSOR_CONFIG, merged)).toBe(true);
+
+		const reverted = mergeCompressorOverride(
+			merged,
+			{ format: DEFAULT_COMPRESSOR_CONFIG.format, maxColors: 0 },
+			DEFAULT_COMPRESSOR_CONFIG,
+		);
+		expect(reverted).toBe(undefined);
+		expect(hasCompressorOverride(DEFAULT_COMPRESSOR_CONFIG, reverted)).toBe(false);
+
+		const effective = resolveItemCompressorConfig(DEFAULT_COMPRESSOR_CONFIG, merged);
+		expect(areCompressorConfigsEqual(effective, DEFAULT_COMPRESSOR_CONFIG)).toBe(false);
+		expect(diffCompressorConfig(DEFAULT_COMPRESSOR_CONFIG, effective)).toEqual({
+			format: 'png',
+			maxColors: 128,
+		});
 	});
 });

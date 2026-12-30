@@ -23,10 +23,17 @@ import { TracerControls } from '@/features/img-converter/components/TracerContro
 import { TracerResults } from '@/features/img-converter/components/TracerResults';
 import { useConversion } from '@/features/img-converter/hooks/useConversion';
 import { useTracer } from '@/features/img-converter/hooks/useTracer';
-import { CONVERTER_PAGE_MODE_STORAGE_KEY, FORMAT_INFO } from '@/features/img-converter/types';
 import {
+	CONVERTER_PAGE_MODE_STORAGE_KEY,
+	FORMAT_INFO,
+	type ConverterConfig,
+} from '@/features/img-converter/types';
+import {
+	diffConverterConfig,
 	formatBreakdownLabel,
 	getQueueFormatBreakdown,
+	hasConverterOverride,
+	resolveItemConfig,
 	resolvePrimaryAction,
 } from '@/features/img-converter/lib/converterActionUtils';
 import {
@@ -58,7 +65,52 @@ export function ConverterWorkspace() {
 
 	const conv = useConversion();
 	const tracer = useTracer();
-	const { setShortcutFormatOverride } = conv;
+	const { setShortcutFormatOverride, setSelectedItemId, setItemOverride, resetItemOverride } =
+		conv;
+
+	const selectedItem = useMemo(
+		() =>
+			mode === 'convert' && conv.selectedItemId
+				? (conv.items.find((i) => i.id === conv.selectedItemId) ?? null)
+				: null,
+		[mode, conv.items, conv.selectedItemId],
+	);
+	const selectedEffectiveConfig = useMemo(
+		() => (selectedItem ? resolveItemConfig(selectedItem, conv.config) : conv.config),
+		[selectedItem, conv.config],
+	);
+	const isSelectedCustom = useMemo(
+		() => (selectedItem ? hasConverterOverride(selectedItem.override, conv.config) : false),
+		[selectedItem, conv.config],
+	);
+
+	const handleSelectItem = useCallback(
+		(id: string) => {
+			const nextId = conv.selectedItemId === id ? null : id;
+			setSelectedItemId(nextId);
+			if (nextId && window.matchMedia('(max-width: 1023px)').matches) {
+				setIsSettingsOpen(true);
+			}
+		},
+		[conv.selectedItemId, setSelectedItemId],
+	);
+
+	const handleUseGlobal = useCallback(() => setSelectedItemId(null), [setSelectedItemId]);
+
+	const handleResetSelected = useCallback(() => {
+		if (selectedItem) resetItemOverride(selectedItem.id);
+	}, [selectedItem, resetItemOverride]);
+
+	const handleSelectedConfigChange = useCallback(
+		(next: ConverterConfig) => {
+			if (!selectedItem) return;
+			const patch = diffConverterConfig(selectedEffectiveConfig, next);
+			if (Object.keys(patch).length > 0) {
+				setItemOverride(selectedItem.id, patch);
+			}
+		},
+		[selectedItem, selectedEffectiveConfig, setItemOverride],
+	);
 
 	// Hydrate persisted mode; ?mode=pdf / ?mode=scan set session-only overrides
 	useEffect(() => {
@@ -205,9 +257,9 @@ export function ConverterWorkspace() {
 	const settingsSummary = useMemo(
 		() =>
 			mode === 'convert'
-				? formatConverterSummary(conv.config)
+				? formatConverterSummary(selectedEffectiveConfig)
 				: formatTracerSummary(tracer.config),
-		[mode, conv.config, tracer.config],
+		[mode, selectedEffectiveConfig, tracer.config],
 	);
 
 	const queueStatusText = useMemo(() => {
@@ -416,8 +468,9 @@ export function ConverterWorkspace() {
 								<>
 									<ConversionResults
 										items={conv.items}
-										globalFormat={conv.config.outputFormat}
-										onSetItemFormat={conv.setItemFormatOverride}
+										globalConfig={conv.config}
+										selectedItemId={selectedItem?.id ?? null}
+										onSelectItem={handleSelectItem}
 										onClearOverrides={conv.clearAllOverrides}
 										onRemove={conv.removeItem}
 										onDownload={conv.downloadOne}
@@ -457,19 +510,44 @@ export function ConverterWorkspace() {
 						</div>
 
 						<ConverterSettingsPanel
-							title={mode === 'convert' ? 'Conversion Settings' : 'Tracer Settings'}
-							mobileTitle={mode === 'convert' ? 'Settings' : 'Tracer Settings'}
+							title={
+								mode === 'convert'
+									? selectedItem
+										? 'File Settings'
+										: 'Conversion Settings'
+									: 'Tracer Settings'
+							}
+							mobileTitle={
+								mode === 'convert'
+									? (selectedItem?.file.name ?? 'Settings')
+									: 'Tracer Settings'
+							}
 							summary={settingsSummary}
 							isHydrated={activeIsHydrated}
 							isOpen={isSettingsOpen}
 							onToggle={() => setIsSettingsOpen((prev) => !prev)}
+							editingBanner={
+								selectedItem
+									? {
+											filename: selectedItem.file.name,
+											isCustom: isSelectedCustom,
+											onUseGlobal: handleUseGlobal,
+											onResetToGlobal: handleResetSelected,
+										}
+									: undefined
+							}
 						>
 							{mode === 'convert' ? (
 								<ConversionControls
-									config={conv.config}
-									onChange={conv.setConfig}
-									onReset={conv.resetConfig}
-									disabled={conv.isProcessing}
+									key={selectedItem?.id ?? 'global'}
+									config={selectedEffectiveConfig}
+									onChange={
+										selectedItem ? handleSelectedConfigChange : conv.setConfig
+									}
+									{...(selectedItem ? {} : { onReset: conv.resetConfig })}
+									disabled={
+										conv.isProcessing || selectedItem?.status === 'processing'
+									}
 								/>
 							) : (
 								<TracerControls

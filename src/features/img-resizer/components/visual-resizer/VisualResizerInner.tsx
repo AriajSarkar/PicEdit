@@ -4,8 +4,7 @@ import { memo, useRef, useState, useEffect, useMemo, useCallback } from 'react';
 import { motion } from 'motion/react';
 import type { FocalPoint } from '@/features/img-resizer/types';
 import { computeCropRectFromFocus, isCropFrameMode } from '@/features/img-resizer/lib/dimensions';
-import { computeSaliencyInWorker } from '@/features/img-resizer/lib/resizeWorkerBridge';
-import { fitScale, imgRect, cropToCanvasRect, clamp } from './utils/geometry';
+import { fitScale, imgRect, cropToCanvasRect, resizeBoxRect, clamp } from './utils/geometry';
 import { Toolbar } from './parts/Toolbar';
 import { OverlayControlsBar } from './parts/OverlayControlsBar';
 import { VisualCanvasLayers } from './parts/VisualCanvasLayers';
@@ -16,6 +15,7 @@ import { OverlayHandles } from './parts/OverlayHandles';
 import { FloatingHUD } from './parts/FloatingHUD';
 import { useZoomPan } from './hooks/useZoomPan';
 import { useResizeInteraction } from './hooks/useResizeInteraction';
+import { useSaliencyHeatmap } from './hooks/useSaliencyHeatmap';
 import {
 	BRACKET_ARM,
 	CANVAS_HEIGHT,
@@ -54,9 +54,6 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 	);
 	const [pinMode, setPinMode] = useState(false);
 	const [focalPoint, setFocalPoint] = useState<FocalPoint | null>(initialFocal ?? null);
-	const [showHeatmap, setShowHeatmap] = useState(false);
-	const [heatmap, setHeatmap] = useState<Uint8Array | null>(null);
-	const [heatmapLoading, setHeatmapLoading] = useState(false);
 
 	const cropModeActive = isCropFrameMode(config);
 
@@ -94,6 +91,7 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 		hoveredHandle,
 		liveW,
 		liveH,
+		dragStartDims,
 		liveCrop,
 		handlePointerDown,
 		framePointerDown,
@@ -151,8 +149,27 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 
 	const br = useMemo(() => {
 		if (cropModeActive) return cropToCanvasRect(ir, liveCrop, scale);
-		return ir;
-	}, [cropModeActive, ir, liveCrop, scale]);
+		return resizeBoxRect(
+			ir,
+			liveW,
+			liveH,
+			scale,
+			isDragging && interactionMode === 'resize' ? activeHandle : null,
+			dragStartDims?.w,
+			dragStartDims?.h,
+		);
+	}, [
+		cropModeActive,
+		ir,
+		liveCrop,
+		liveW,
+		liveH,
+		scale,
+		isDragging,
+		interactionMode,
+		activeHandle,
+		dragStartDims,
+	]);
 
 	const cycleGuides = useCallback(() => {
 		setGuideMode((prev) => {
@@ -162,30 +179,7 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 		});
 	}, [safeZone]);
 
-	const toggleHeatmap = useCallback(async () => {
-		if (showHeatmap) {
-			setShowHeatmap(false);
-			return;
-		}
-		if (heatmap) {
-			setShowHeatmap(true);
-			return;
-		}
-		setHeatmapLoading(true);
-		try {
-			const res = await computeSaliencyInWorker(file, effectiveW, effectiveH);
-			setHeatmap(res.heatmap);
-			setShowHeatmap(true);
-			if (res.suggestedCrop && cropModeActive && !initialCrop && !focalPoint) {
-				setCropDirectly(res.suggestedCrop);
-				onResize(effectiveW, effectiveH, res.suggestedCrop);
-			}
-		} finally {
-			setHeatmapLoading(false);
-		}
-	}, [
-		showHeatmap,
-		heatmap,
+	const { showHeatmap, heatmap, heatmapLoading, toggleHeatmap } = useSaliencyHeatmap({
 		file,
 		effectiveW,
 		effectiveH,
@@ -194,7 +188,7 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 		focalPoint,
 		setCropDirectly,
 		onResize,
-	]);
+	});
 
 	const handlePinClick = useCallback(
 		(e: React.PointerEvent<HTMLDivElement>) => {
@@ -378,6 +372,7 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 					ir={ir}
 					br={br}
 					cropModeActive={cropModeActive}
+					fit={config.fit}
 					guideMode={guideMode}
 					safeZone={safeZone}
 					focalPoint={focalPoint}

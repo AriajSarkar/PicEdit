@@ -7,6 +7,7 @@ import {
 	type ResizerConfig,
 	type ResizePreset,
 } from '@/features/img-resizer/types';
+import { PlatformIcon, categoryToPlatform } from './PlatformIcons';
 
 interface PresetPickerPanelProps {
 	config: ResizerConfig;
@@ -56,7 +57,13 @@ export const PresetPickerPanel = memo(function PresetPickerPanel({
 							aria-expanded={isOpen}
 							className="bg-background hover:bg-elevated flex min-h-10 w-full items-center justify-between rounded-lg px-3 py-1.5 transition-colors sm:min-h-9"
 						>
-							<span className="text-foreground text-xs font-medium">{category}</span>
+							<span className="text-foreground flex items-center gap-2 text-xs font-medium">
+								<PlatformIcon
+									platform={categoryToPlatform(category)}
+									className="text-secondary h-4 w-4 shrink-0"
+								/>
+								<span>{category}</span>
+							</span>
 							<div className="flex items-center gap-1.5">
 								<span className="text-muted font-mono text-[10px]">
 									{presets.length}

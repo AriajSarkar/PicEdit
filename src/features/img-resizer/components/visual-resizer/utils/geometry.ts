@@ -111,6 +111,51 @@ export function resizeCropRect(
 	return clampCropRect({ x: nextX, y: nextY, w: nextW, h: nextH }, origW, origH);
 }
 
+/** Minimum rendered box size (px) so handles remain grabbable at 1px outputs. */
+export const MIN_VISUAL_BOX = 4;
+
+/**
+ * Compute dynamic canvas rectangle for non-crop resize preview from `(targetW, targetH)`.
+ * Centers on `ir` when idle; anchors the opposite corner/edge during an active handle drag.
+ * Only rendered dimensions clamp to `MIN_VISUAL_BOX` — HUD values stay exact.
+ */
+export function resizeBoxRect(
+	ir: Rect,
+	targetW: number,
+	targetH: number,
+	scale: number,
+	activeHandle: HandleId | null = null,
+	startW?: number,
+	startH?: number,
+): Rect {
+	const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
+	const bw = Math.max(MIN_VISUAL_BOX, targetW * safeScale);
+	const bh = Math.max(MIN_VISUAL_BOX, targetH * safeScale);
+	const cx = ir.x + ir.w / 2;
+	const cy = ir.y + ir.h / 2;
+
+	if (!activeHandle || startW === undefined || startH === undefined) {
+		return { x: cx - bw / 2, y: cy - bh / 2, w: bw, h: bh };
+	}
+
+	const sbw = Math.max(MIN_VISUAL_BOX, startW * safeScale);
+	const sbh = Math.max(MIN_VISUAL_BOX, startH * safeScale);
+	const startLeft = cx - sbw / 2;
+	const startRight = cx + sbw / 2;
+	const startTop = cy - sbh / 2;
+	const startBottom = cy + sbh / 2;
+
+	let x = cx - bw / 2;
+	if (activeHandle.includes('w')) x = startRight - bw;
+	else if (activeHandle.includes('e')) x = startLeft;
+
+	let y = cy - bh / 2;
+	if (activeHandle.includes('n')) y = startBottom - bh;
+	else if (activeHandle.includes('s')) y = startTop;
+
+	return { x, y, w: bw, h: bh };
+}
+
 /** Legacy centered box helper for non-crop resize preview. */
 export function boxRect(
 	ix: number,

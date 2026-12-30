@@ -2,6 +2,8 @@
 // PicEdit — Shared Components Barrel
 // ═══════════════════════════════════════════════════════════════════
 
+export { BrandLogo } from './BrandLogo';
+export type { BrandLogoProps } from './BrandLogo';
 export { CancelButton } from './CancelButton';
 export { ComparisonResults } from './ComparisonResults';
 export { DiagnosticsDrawer } from './DiagnosticsDrawer';

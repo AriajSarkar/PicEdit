@@ -1,9 +1,10 @@
 'use client';
 
 import { useCallback, memo } from 'react';
-import { motion } from 'motion/react';
-import { type ProcessingProgress } from '@/types';
 import { FileUploader } from '@/components/FileUploader';
+import { formatBytes, formatSpeed } from '@/lib/imageUtils';
+import { formatDownloadEta } from '@/features/bg-remover/lib/bgRemoverUtils';
+import type { ProcessingProgress } from '@/features/bg-remover/types';
 
 interface ImageUploaderProps {
 	onImageSelect: (file: File) => void;
@@ -16,14 +17,7 @@ const STAGE_LABELS: Record<string, string> = {
 	preprocessing: 'Pre-processing',
 	downloading: 'Downloading model',
 	processing: 'AI inference',
-	postprocessing: 'Post-processing',
-};
-
-const STAGE_COLORS: Record<string, string> = {
-	preprocessing: 'from-amber-500 to-orange-500',
-	downloading: 'from-blue-500 to-cyan-500',
-	processing: 'from-indigo-500 to-purple-500',
-	postprocessing: 'from-emerald-500 to-teal-500',
+	postprocessing: 'Refining edges',
 };
 
 export const ImageUploader = memo(function ImageUploader({
@@ -39,6 +33,16 @@ export const ImageUploader = memo(function ImageUploader({
 		[onImageSelect],
 	);
 
+	const pct = progress ? Math.max(0, Math.min(100, progress.progress)) : 0;
+	const hasBytes =
+		progress?.stage === 'downloading' &&
+		typeof progress.bytesTotal === 'number' &&
+		progress.bytesTotal > 0;
+	const bytesLoaded = progress?.bytesLoaded ?? 0;
+	const bytesTotal = progress?.bytesTotal ?? 0;
+	const speed = progress?.speed ?? 0;
+	const eta = hasBytes ? formatDownloadEta(bytesTotal - bytesLoaded, speed) : '';
+
 	return (
 		<FileUploader
 			onFilesSelect={handleFilesSelect}
@@ -49,13 +53,14 @@ export const ImageUploader = memo(function ImageUploader({
 			minHeight="320px"
 		>
 			{isProcessing && progress ? (
-				<div className="flex flex-col items-center px-8">
-					<div className="bg-accent/20 mb-6 rounded-2xl p-4">
+				<div className="flex flex-col items-center px-6" role="status" aria-live="polite">
+					<div className="bg-accent-soft mb-5 rounded-2xl p-4">
 						<svg
-							className="text-accent-text h-12 w-12 animate-pulse"
+							className="text-accent-text h-10 w-10 animate-pulse"
 							fill="none"
 							stroke="currentColor"
 							viewBox="0 0 24 24"
+							aria-hidden="true"
 						>
 							<path
 								strokeLinecap="round"
@@ -66,24 +71,36 @@ export const ImageUploader = memo(function ImageUploader({
 						</svg>
 					</div>
 
-					<div className="mb-4 w-72">
-						<div className="text-muted mb-2 flex justify-between text-xs">
-							<span>{STAGE_LABELS[progress.stage] ?? progress.stage}</span>
-							<span>{progress.progress}%</span>
+					<div className="mb-3 w-full max-w-xs">
+						<div className="mb-2 flex items-baseline justify-between gap-2 text-xs">
+							<span className="text-foreground font-semibold">
+								{STAGE_LABELS[progress.stage] ?? progress.stage}
+							</span>
+							<span className="text-accent-text font-mono font-semibold tabular-nums">
+								{pct}%
+							</span>
 						</div>
 						<div className="h-2 overflow-hidden rounded-full bg-white/10">
-							<motion.div
-								className={`h-full bg-linear-to-r ${STAGE_COLORS[progress.stage] ?? 'from-accent to-purple-500'}`}
-								initial={{ width: 0 }}
-								animate={{ width: `${progress.progress}%` }}
-								transition={{ duration: 0.2 }}
+							<div
+								className="from-accent to-accent-text h-full origin-left rounded-full bg-linear-to-r transition-transform duration-150 ease-out"
+								style={{ transform: `scaleX(${pct / 100})` }}
 							/>
 						</div>
 					</div>
 
-					<p className="text-foreground/70 mb-1 text-sm">{progress.message}</p>
-					{progress.stage === 'downloading' && (
-						<p className="text-muted text-xs">First time only — model will be cached</p>
+					{hasBytes ? (
+						<div className="text-center">
+							<p className="text-foreground font-mono text-xs font-medium tabular-nums">
+								{formatBytes(bytesLoaded)} / {formatBytes(bytesTotal)}
+								{speed > 0 ? ` · ${formatSpeed(speed)}` : ''}
+								{eta ? ` · ${eta}` : ''}
+							</p>
+							<p className="text-muted mt-1 text-[11px]">
+								First time only — model is cached locally
+							</p>
+						</div>
+					) : (
+						<p className="text-secondary text-center text-xs">{progress.message}</p>
 					)}
 				</div>
 			) : undefined}

@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { BrandLogo } from '@/components/BrandLogo';
 
 import { ComparisonTable } from './_components/ComparisonTable';
 import { FeaturesGrid } from './_components/FeaturesGrid';
@@ -21,22 +22,7 @@ export default function Home() {
 			<header className="glass sticky top-0 z-50 border-b border-white/4 pt-[env(safe-area-inset-top)]">
 				<div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-1 px-2.5 sm:h-16 sm:gap-4 sm:px-6">
 					<div className="flex shrink-0 items-center gap-1.5 sm:gap-3">
-						<div className="from-accent to-accent-hover flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-linear-to-br sm:h-8 sm:w-8">
-							<svg
-								className="h-4 w-4 text-white"
-								viewBox="0 0 24 24"
-								fill="none"
-								stroke="currentColor"
-								strokeWidth={2.5}
-								aria-hidden="true"
-							>
-								<path
-									strokeLinecap="round"
-									strokeLinejoin="round"
-									d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14"
-								/>
-							</svg>
-						</div>
+						<BrandLogo />
 						<span className="text-sm font-bold tracking-tight whitespace-nowrap min-[380px]:text-base sm:text-lg">
 							PicEdit
 						</span>
@@ -162,21 +148,7 @@ export default function Home() {
 				<div className="via-accent/20 absolute inset-x-0 top-0 h-px bg-linear-to-r from-transparent to-transparent" />
 				<div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-4 px-6 sm:flex-row">
 					<div className="flex items-center gap-3">
-						<div className="from-accent to-accent-hover flex h-6 w-6 items-center justify-center rounded-md bg-linear-to-br">
-							<svg
-								className="h-3 w-3 text-white"
-								viewBox="0 0 24 24"
-								fill="none"
-								stroke="currentColor"
-								strokeWidth={2.5}
-							>
-								<path
-									strokeLinecap="round"
-									strokeLinejoin="round"
-									d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14"
-								/>
-							</svg>
-						</div>
+						<BrandLogo className="h-6 w-6 rounded-md" />
 						<span className="text-secondary text-sm">
 							Built by{' '}
 							<a
