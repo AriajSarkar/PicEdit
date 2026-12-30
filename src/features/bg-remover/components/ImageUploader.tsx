@@ -52,7 +52,7 @@ export const ImageUploader = memo(function ImageUploader({
 				<div className="flex flex-col items-center px-8">
 					<div className="bg-accent/20 mb-6 rounded-2xl p-4">
 						<svg
-							className="text-accent h-12 w-12 animate-pulse"
+							className="text-accent-text h-12 w-12 animate-pulse"
 							fill="none"
 							stroke="currentColor"
 							viewBox="0 0 24 24"

@@ -39,7 +39,7 @@ export const ToggleSwitch = memo(function ToggleSwitch({
 				aria-label={label}
 				onClick={() => onChange(!checked)}
 				disabled={disabled}
-				className={`focus-visible:ring-accent/50 focus-visible:ring-offset-background relative h-6 w-11 rounded-full transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${checked ? 'bg-accent shadow-[0_0_8px_rgba(224,122,95,0.3)]' : 'bg-white/10 hover:bg-white/15'} `}
+				className={`focus-visible:ring-accent-text/60 focus-visible:ring-offset-background relative h-6 w-11 rounded-full transition-colors duration-200 focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 ${checked ? 'bg-accent shadow-[0_0_8px_rgba(168,87,62,0.3)]' : 'bg-white/10 hover:bg-white/15'} `}
 			>
 				<span
 					className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ease-out ${checked ? 'translate-x-5' : 'translate-x-0'} `}

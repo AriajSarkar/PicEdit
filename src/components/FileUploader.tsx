@@ -119,7 +119,7 @@ export const FileUploader = memo(function FileUploader({
 			style={{ minHeight }}
 			className={`group focus:ring-accent/50 relative flex w-full cursor-pointer flex-col items-center justify-center overflow-hidden rounded-2xl border-2 border-dashed px-2 py-8 transition-all duration-200 focus:ring-2 focus:outline-none sm:px-4 sm:py-10 ${
 				isDragging
-					? `border-accent bg-accent/10 shadow-[0_0_30px_rgba(224,122,95,0.1)]`
+					? `border-accent bg-accent/10 shadow-[0_0_30px_rgba(168,87,62,0.12)]`
 					: 'border-border hover:border-accent/40 bg-elevated/50'
 			} ${disabled ? 'pointer-events-none opacity-50' : ''} ${accentClass ?? ''} `}
 			initial={{ opacity: 0, y: 20 }}
@@ -143,7 +143,7 @@ export const FileUploader = memo(function FileUploader({
 					{/* Icon */}
 					<div className="bg-accent/10 shadow-accent/5 rounded-2xl p-3.5 shadow-lg transition-transform group-hover:scale-105 sm:p-4">
 						<svg
-							className="text-accent h-9 w-9 sm:h-10 sm:w-10"
+							className="text-accent-text h-9 w-9 sm:h-10 sm:w-10"
 							fill="none"
 							viewBox="0 0 24 24"
 							stroke="currentColor"

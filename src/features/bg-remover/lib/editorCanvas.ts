@@ -75,8 +75,8 @@ export async function applyEdits(
 	return canvas.toDataURL(state.outputFormat, state.outputQuality);
 }
 
-// Embed metadata into PNG using tEXt chunks
-async function embedPngMetadata(dataUrl: string): Promise<string> {
+// Embed metadata into PNG using tEXt chunks (synchronous for fresh share tap activation)
+function embedPngMetadata(dataUrl: string): string {
 	const metadata = {
 		Software: 'PicEdit - Free Online Image Editor',
 		Source: 'https://github.com/AriajSarkar/PicEdit',
@@ -152,28 +152,69 @@ async function embedPngMetadata(dataUrl: string): Promise<string> {
 	return `data:image/png;base64,${btoa(newBinary)}`;
 }
 
+const FORMAT_EXTENSIONS: Record<OutputFormat, string> = {
+	'image/png': 'png',
+	'image/jpeg': 'jpg',
+	'image/webp': 'webp',
+};
+
+export function getBgExportFileName(originalFileName: string, format: OutputFormat): string {
+	const ext = FORMAT_EXTENSIONS[format];
+	return originalFileName ? `${originalFileName}-nobg.${ext}` : `image-nobg-${Date.now()}.${ext}`;
+}
+
+/**
+ * Synchronously decode a data URL into a Blob.
+ * Avoids `fetch(dataUrl)` which some CSP configurations block under `connect-src`.
+ */
+export function dataUrlToBlob(dataUrl: string): Blob {
+	const commaIdx = dataUrl.indexOf(',');
+	if (commaIdx === -1) {
+		throw new Error('Invalid data URL');
+	}
+	const header = dataUrl.slice(0, commaIdx);
+	const payload = dataUrl.slice(commaIdx + 1);
+	const mimeMatch = header.match(/^data:([^;,]+)/i);
+	const mimeType = mimeMatch?.[1] ?? 'application/octet-stream';
+
+	if (/;base64/i.test(header)) {
+		const binary = atob(payload);
+		const bytes = new Uint8Array(binary.length);
+		for (let i = 0; i < binary.length; i++) {
+			bytes[i] = binary.charCodeAt(i);
+		}
+		return new Blob([bytes], { type: mimeType });
+	}
+
+	return new Blob([decodeURIComponent(payload)], { type: mimeType });
+}
+
+export function prepareExportDataUrl(dataUrl: string, format: OutputFormat): string {
+	return format === 'image/png' ? embedPngMetadata(dataUrl) : dataUrl;
+}
+
+export function prepareExportBlob(
+	dataUrl: string,
+	format: OutputFormat,
+	originalFileName: string,
+): { blob: Blob; fileName: string; mimeType: OutputFormat } {
+	const finalDataUrl = prepareExportDataUrl(dataUrl, format);
+	const decoded = dataUrlToBlob(finalDataUrl);
+	const blob = decoded.type === format ? decoded : new Blob([decoded], { type: format });
+	return {
+		blob,
+		fileName: getBgExportFileName(originalFileName, format),
+		mimeType: format,
+	};
+}
+
 export async function downloadImage(
 	dataUrl: string,
 	format: OutputFormat,
 	originalFileName: string,
 ): Promise<void> {
-	const extensions: Record<OutputFormat, string> = {
-		'image/png': 'png',
-		'image/jpeg': 'jpg',
-		'image/webp': 'webp',
-	};
-
-	// Embed metadata for PNG
-	let finalDataUrl = dataUrl;
-	if (format === 'image/png') {
-		finalDataUrl = await embedPngMetadata(dataUrl);
-	}
-
-	// Clean filename without branding
-	const ext = extensions[format];
-	const fileName = originalFileName
-		? `${originalFileName}-nobg.${ext}`
-		: `image-nobg-${Date.now()}.${ext}`;
+	const finalDataUrl = prepareExportDataUrl(dataUrl, format);
+	const fileName = getBgExportFileName(originalFileName, format);
 
 	const link = document.createElement('a');
 	link.download = fileName;

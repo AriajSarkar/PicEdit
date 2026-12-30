@@ -320,7 +320,7 @@ export const ResizeControls = memo(function ResizeControls({
 								aria-pressed={config.lockAspectRatio}
 								className={`flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg border transition-all ${
 									config.lockAspectRatio
-										? 'bg-accent/10 border-accent/30 text-accent'
+										? 'bg-accent/10 border-accent/30 text-accent-text'
 										: 'bg-background border-border text-muted'
 								} hover:bg-accent/15 disabled:opacity-50`}
 								title={
@@ -383,7 +383,7 @@ export const ResizeControls = memo(function ResizeControls({
 							className="bg-background border-border text-muted hover:text-foreground hover:border-accent/30 flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border px-3 py-1.5 text-xs transition-colors disabled:opacity-50 sm:min-h-9"
 						>
 							<svg
-								className="text-accent h-3.5 w-3.5 shrink-0"
+								className="text-accent-text h-3.5 w-3.5 shrink-0"
 								fill="none"
 								viewBox="0 0 24 24"
 								stroke="currentColor"
@@ -414,7 +414,7 @@ export const ResizeControls = memo(function ResizeControls({
 										aria-pressed={config.fit === opt.id}
 										className={`min-h-11 rounded-lg border px-2 py-2 text-xs transition-all ${
 											config.fit === opt.id
-												? 'bg-accent/10 border-accent/30 text-accent'
+												? 'bg-accent/10 border-accent/30 text-accent-text'
 												: 'bg-background border-border text-muted hover:text-foreground'
 										} disabled:opacity-50`}
 									>
@@ -450,7 +450,7 @@ export const ResizeControls = memo(function ResizeControls({
 									aria-pressed={config.percentage === p}
 									className={`min-h-11 rounded-lg border px-2 py-2 font-mono text-xs font-medium transition-all ${
 										config.percentage === p
-											? 'bg-accent/10 border-accent/30 text-accent'
+											? 'bg-accent/10 border-accent/30 text-accent-text'
 											: 'bg-background border-border text-muted hover:text-foreground'
 									} disabled:opacity-50`}
 								>
@@ -465,7 +465,7 @@ export const ResizeControls = memo(function ResizeControls({
 								<label htmlFor={customPercentId} className="text-muted text-xs">
 									Custom
 								</label>
-								<span className="text-accent font-mono text-xs">
+								<span className="text-accent-text font-mono text-xs">
 									{config.percentage}%
 								</span>
 							</div>
@@ -555,7 +555,7 @@ export const ResizeControls = memo(function ResizeControls({
 														} disabled:opacity-50`}
 													>
 														<div
-															className={`text-xs font-medium ${config.presetId === preset.id ? 'text-accent' : 'text-foreground'}`}
+															className={`text-xs font-medium ${config.presetId === preset.id ? 'text-accent-text' : 'text-foreground'}`}
 														>
 															{preset.label}
 														</div>
@@ -584,7 +584,7 @@ export const ResizeControls = memo(function ResizeControls({
 										aria-pressed={config.fit === opt.id}
 										className={`min-h-11 rounded-lg border px-2 py-1.5 text-xs transition-all sm:min-h-9 ${
 											config.fit === opt.id
-												? 'bg-accent/10 border-accent/30 text-accent'
+												? 'bg-accent/10 border-accent/30 text-accent-text'
 												: 'bg-background border-border text-muted hover:text-foreground'
 										} disabled:opacity-50`}
 									>
@@ -631,7 +631,7 @@ export const ResizeControls = memo(function ResizeControls({
 						<label htmlFor={qualityId} className="text-muted text-xs">
 							Quality
 						</label>
-						<span className="text-accent font-mono text-xs">
+						<span className="text-accent-text font-mono text-xs">
 							{Math.round(config.quality * 100)}%
 						</span>
 					</div>

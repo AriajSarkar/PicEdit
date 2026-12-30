@@ -127,7 +127,7 @@ export const ProcessingOverlay = memo(function ProcessingOverlay({
 		>
 			<div className="w-72">
 				{/* Overall pipeline progress */}
-				<div className="mb-3 flex items-center justify-between text-[10px] tracking-wider text-white/40 uppercase">
+				<div className="text-muted mb-3 flex items-center justify-between text-[10px] tracking-wider uppercase">
 					<span>Overall</span>
 					<span>{Math.round(overall)}%</span>
 				</div>
@@ -161,8 +161,8 @@ export const ProcessingOverlay = memo(function ProcessingOverlay({
 										isActive
 											? 'text-white/70'
 											: isDone
-												? 'text-white/30'
-												: 'text-white/15'
+												? 'text-muted'
+												: 'text-muted/60'
 									}`}
 								>
 									{STAGE_CONFIG[s.key]?.label.split(' ')[0]}
@@ -178,7 +178,9 @@ export const ProcessingOverlay = memo(function ProcessingOverlay({
 						<StageIcon stage={progress.stage} />
 					</div>
 					<span className="text-xs font-medium text-white/80">{config?.label ?? ''}</span>
-					<span className="ml-auto text-xs text-white/40">{progress.progress}%</span>
+					<span className="text-muted ml-auto font-mono text-xs">
+						{progress.progress}%
+					</span>
 				</div>
 
 				{/* Stage progress bar */}
@@ -194,11 +196,11 @@ export const ProcessingOverlay = memo(function ProcessingOverlay({
 				<p className="mt-2 text-xs text-white/60">{progress.message}</p>
 
 				{/* Elapsed time */}
-				{elapsed && <p className="mt-1 text-[10px] text-white/30">{elapsed} elapsed</p>}
+				{elapsed && <p className="text-muted mt-1 text-[10px]">{elapsed} elapsed</p>}
 
 				{/* Download-specific info */}
 				{progress.stage === 'downloading' && (
-					<p className="mt-2 text-[10px] text-white/30">
+					<p className="text-muted mt-2 text-[10px]">
 						First time only — model will be cached
 					</p>
 				)}

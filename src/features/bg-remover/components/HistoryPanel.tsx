@@ -16,10 +16,11 @@ export function HistoryPanel({ history, onSelect, onRemove, onClear }: HistoryPa
 	return (
 		<div className="mt-6">
 			<div className="mb-3 flex items-center justify-between">
-				<h3 className="text-xs font-medium text-white/40">Recent</h3>
+				<h3 className="text-muted text-xs font-medium">Recent</h3>
 				<button
+					type="button"
 					onClick={onClear}
-					className="flex min-h-11 items-center px-2 py-1.5 text-xs text-white/30 transition-colors hover:text-white/60 sm:min-h-0"
+					className="text-muted hover:text-foreground flex min-h-11 items-center px-2 py-1.5 text-xs transition-colors sm:min-h-0"
 				>
 					Clear all
 				</button>

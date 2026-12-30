@@ -28,20 +28,20 @@ export function ImageInfoBar({ imageInfo, state, estimatedSize, onNewImage }: Im
 	return (
 		<div className="bg-surface border-border flex items-center justify-between border-t px-4 py-3">
 			<div className="flex items-center gap-4 text-xs">
-				<span className="text-white/40">
+				<span className="text-muted font-mono">
 					{outputWidth} × {outputHeight}
 				</span>
 				<span className="h-3 w-px bg-white/10" />
-				<span className="font-medium text-white/60">{formatBytes(estimatedSize)}</span>
+				<span className="text-secondary font-mono font-medium">
+					{formatBytes(estimatedSize)}
+				</span>
 				{compressionPercent > 0 && (
 					<span className="font-medium text-emerald-400">-{compressionPercent}%</span>
 				)}
 				{imageInfo.fileName && (
 					<>
 						<span className="h-3 w-px bg-white/10" />
-						<span className="max-w-37.5 truncate text-white/30">
-							{imageInfo.fileName}
-						</span>
+						<span className="text-muted max-w-37.5 truncate">{imageInfo.fileName}</span>
 					</>
 				)}
 			</div>

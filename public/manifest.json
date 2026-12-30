@@ -8,7 +8,7 @@
 	"display": "standalone",
 	"orientation": "any",
 	"background_color": "#09090b",
-	"theme_color": "#e07a5f",
+	"theme_color": "#a8573e",
 	"categories": ["design", "photo", "productivity", "utilities"],
 	"lang": "en",
 	"dir": "ltr",

@@ -84,7 +84,7 @@ function ComparisonResultsInner<
 				</h3>
 				<div className="flex flex-wrap items-center gap-2">
 					{processingCount > 0 && (
-						<span className="bg-accent/10 text-accent inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs">
+						<span className="bg-accent/10 text-accent-text inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs">
 							<span className="bg-accent h-1.5 w-1.5 animate-pulse rounded-full [animation-iteration-count:3]" />
 							{processingCount}{' '}
 							{props.mode === 'resize'

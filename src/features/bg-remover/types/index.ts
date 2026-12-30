@@ -123,3 +123,55 @@ export const DEFAULT_IMAGE_INFO: ImageInfo = {
 	height: 0,
 	type: '',
 };
+
+export const BG_REMOVER_EXPORT_STORAGE_KEY = 'picedit:bg-remover-export:v1';
+
+export interface BgExportPrefs {
+	outputFormat: OutputFormat;
+	outputQuality: number;
+	backgroundType: BackgroundType;
+	backgroundColor: string;
+	backgroundBlur: number;
+}
+
+export const DEFAULT_BG_EXPORT_PREFS: BgExportPrefs = {
+	outputFormat: DEFAULT_EDITOR_STATE.outputFormat,
+	outputQuality: DEFAULT_EDITOR_STATE.outputQuality,
+	backgroundType: DEFAULT_EDITOR_STATE.backgroundType,
+	backgroundColor: DEFAULT_EDITOR_STATE.backgroundColor,
+	backgroundBlur: DEFAULT_EDITOR_STATE.backgroundBlur,
+};
+
+const VALID_OUTPUT_FORMATS = new Set<OutputFormat>(['image/png', 'image/jpeg', 'image/webp']);
+const VALID_BG_TYPES = new Set<BackgroundType>(['transparent', 'solid', 'blur']);
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+export function sanitizeBgExportPrefs(
+	raw: Partial<BgExportPrefs>,
+	defaults: BgExportPrefs,
+): BgExportPrefs {
+	return {
+		outputFormat:
+			typeof raw.outputFormat === 'string' &&
+			VALID_OUTPUT_FORMATS.has(raw.outputFormat as OutputFormat)
+				? (raw.outputFormat as OutputFormat)
+				: defaults.outputFormat,
+		outputQuality:
+			typeof raw.outputQuality === 'number' && Number.isFinite(raw.outputQuality)
+				? Math.max(0.1, Math.min(1, raw.outputQuality))
+				: defaults.outputQuality,
+		backgroundType:
+			typeof raw.backgroundType === 'string' &&
+			VALID_BG_TYPES.has(raw.backgroundType as BackgroundType)
+				? (raw.backgroundType as BackgroundType)
+				: defaults.backgroundType,
+		backgroundColor:
+			typeof raw.backgroundColor === 'string' && HEX_COLOR_RE.test(raw.backgroundColor)
+				? raw.backgroundColor
+				: defaults.backgroundColor,
+		backgroundBlur:
+			typeof raw.backgroundBlur === 'number' && Number.isFinite(raw.backgroundBlur)
+				? Math.max(0, Math.min(50, Math.round(raw.backgroundBlur)))
+				: defaults.backgroundBlur,
+	};
+}

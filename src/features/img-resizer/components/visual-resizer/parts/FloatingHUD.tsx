@@ -44,7 +44,7 @@ export const FloatingHUD = memo(function FloatingHUD({
 					<div className="flex items-center gap-2.5 rounded-xl border border-white/6 bg-black/80 px-3.5 py-1.5 backdrop-blur-md">
 						{interactionMode === 'resize' && (
 							<>
-								<span className="text-accent font-mono text-[11px] font-semibold tracking-wide">
+								<span className="text-accent-text font-mono text-[11px] font-semibold tracking-wide">
 									{liveW} &times; {liveH}
 								</span>
 								<div className="h-3 w-px bg-white/10" />

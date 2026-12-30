@@ -10,17 +10,21 @@ export function useImageEditor() {
 		setState((prev) => ({ ...prev, ...updates }));
 	}, []);
 
-	const initializeFromImage = useCallback((width: number, height: number) => {
-		setState({
-			...DEFAULT_EDITOR_STATE,
-			width,
-			height,
-			originalWidth: width,
-			originalHeight: height,
-			cropWidth: width,
-			cropHeight: height,
-		});
-	}, []);
+	const initializeFromImage = useCallback(
+		(width: number, height: number, initialPrefs?: Partial<EditorState>) => {
+			setState({
+				...DEFAULT_EDITOR_STATE,
+				...initialPrefs,
+				width,
+				height,
+				originalWidth: width,
+				originalHeight: height,
+				cropWidth: width,
+				cropHeight: height,
+			});
+		},
+		[],
+	);
 
 	const setSize = useCallback((width: number, height: number, keepAspect = true) => {
 		setState((prev) => {

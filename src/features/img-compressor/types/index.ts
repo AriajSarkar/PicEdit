@@ -19,6 +19,52 @@ export interface CompressorConfig {
 	maxDimension: number;
 }
 
+export const COMPRESSOR_STORAGE_KEY = 'picedit:compressor-config:v1';
+
+const VALID_COMPRESSOR_FORMATS = new Set<CompressorConfig['format']>(['jpeg', 'png', 'webp']);
+
+function clampNumber(value: unknown, min: number, max: number, fallback: number): number {
+	if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+	return Math.max(min, Math.min(max, value));
+}
+
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+	if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
+	return Math.max(min, Math.min(max, Math.round(value)));
+}
+
+export function sanitizeCompressorConfig(
+	raw: Partial<CompressorConfig>,
+	defaults: CompressorConfig,
+): CompressorConfig {
+	const rawMaxColors =
+		typeof raw.maxColors === 'number' && Number.isFinite(raw.maxColors)
+			? Math.round(raw.maxColors)
+			: defaults.maxColors;
+	const maxColors =
+		rawMaxColors === 0 || (rawMaxColors >= 2 && rawMaxColors <= 256)
+			? rawMaxColors
+			: defaults.maxColors;
+
+	return {
+		quality: clampNumber(raw.quality, 0.01, 1, defaults.quality),
+		format:
+			typeof raw.format === 'string' &&
+			VALID_COMPRESSOR_FORMATS.has(raw.format as CompressorConfig['format'])
+				? (raw.format as CompressorConfig['format'])
+				: defaults.format,
+		enableWasmOptimize:
+			typeof raw.enableWasmOptimize === 'boolean'
+				? raw.enableWasmOptimize
+				: defaults.enableWasmOptimize,
+		optimizeStrength: clampNumber(raw.optimizeStrength, 0, 1, defaults.optimizeStrength),
+		maxColors,
+		verifySsim: typeof raw.verifySsim === 'boolean' ? raw.verifySsim : defaults.verifySsim,
+		targetSize: clampInt(raw.targetSize, 0, 100 * 1024 * 1024, defaults.targetSize),
+		maxDimension: clampInt(raw.maxDimension, 0, 16384, defaults.maxDimension),
+	};
+}
+
 export const DEFAULT_COMPRESSOR_CONFIG: CompressorConfig = {
 	quality: 0.8,
 	format: 'jpeg',

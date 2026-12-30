@@ -44,7 +44,7 @@ export const TracerResults = memo(function TracerResults({
 				</h3>
 				<div className="flex flex-wrap items-center gap-2">
 					{processingCount > 0 && (
-						<span className="bg-accent/10 text-accent inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs">
+						<span className="bg-accent-soft text-accent-text inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs">
 							<span className="bg-accent h-1.5 w-1.5 animate-pulse rounded-full" />
 							{processingCount} tracing
 						</span>
@@ -176,7 +176,7 @@ const TracerRow = memo(function TracerRow({
 							/>
 						) : item.status === 'processing' ? (
 							<svg
-								className="text-accent h-5 w-5 animate-spin"
+								className="text-accent-text h-5 w-5 animate-spin"
 								fill="none"
 								viewBox="0 0 24 24"
 								aria-hidden="true"
@@ -227,7 +227,7 @@ const TracerRow = memo(function TracerRow({
 										{formatBytes(item.result.originalSize)}
 									</span>
 									<span className="text-muted text-xs">→</span>
-									<span className="text-accent text-xs font-medium">
+									<span className="text-accent-text text-xs font-medium">
 										{formatBytes(item.result.svgSize)}
 									</span>
 									<span className="text-muted text-[10px]">
@@ -236,7 +236,7 @@ const TracerRow = memo(function TracerRow({
 								</>
 							) : item.status === 'processing' ? (
 								<>
-									<span className="text-accent text-xs">
+									<span className="text-accent-text text-xs">
 										{item.stage || 'Starting...'}
 									</span>
 									{item.progress > 0 && (
@@ -266,7 +266,7 @@ const TracerRow = memo(function TracerRow({
 							type="button"
 							aria-label={`Trace ${item.file.name}`}
 							onClick={() => onTrace(item.id)}
-							className="hover:bg-accent/10 text-accent flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2.5 transition-colors sm:min-h-0 sm:min-w-0 sm:p-1.5"
+							className="hover:bg-accent/10 text-accent-text flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2.5 transition-colors sm:min-h-0 sm:min-w-0 sm:p-1.5"
 							title="Trace to SVG"
 						>
 							<svg
@@ -347,7 +347,7 @@ const TracerRow = memo(function TracerRow({
 									type="button"
 									aria-label={`Share ${item.file.name} SVG`}
 									onClick={() => onShare(item.id)}
-									className="hover:bg-accent/10 text-accent flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2.5 transition-colors sm:min-h-0 sm:min-w-0 sm:p-1.5"
+									className="hover:bg-accent/10 text-accent-text flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2.5 transition-colors sm:min-h-0 sm:min-w-0 sm:p-1.5"
 									title={canShare ? 'Share SVG' : 'Share (mobile HTTPS)'}
 								>
 									<svg

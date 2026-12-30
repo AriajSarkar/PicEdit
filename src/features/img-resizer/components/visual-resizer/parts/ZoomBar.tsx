@@ -86,7 +86,7 @@ export const ZoomBar = memo(function ZoomBar({ zoom, onZoom, onReset }: ZoomBarP
 							onClick={() => (q.label === 'Fit' ? onReset() : onZoom(q.value))}
 							className={`min-h-9 rounded-md px-2.5 py-1.5 text-[11px] transition-colors sm:min-h-0 sm:rounded sm:px-1.5 sm:py-0.5 sm:text-[10px] ${
 								active
-									? 'text-accent bg-accent/10 font-medium'
+									? 'text-accent-text bg-accent/10 font-medium'
 									: 'text-muted hover:text-foreground hover:bg-white/5'
 							}`}
 							title={

@@ -2,17 +2,25 @@
 
 import { useCanShareFiles } from '@/hooks/useCanShareFiles';
 import { useState, useCallback, useRef, useMemo, useEffect } from 'react';
-import type { ConverterConfig, ConvertedResult } from '@/features/img-converter/types';
+import type {
+	ConverterConfig,
+	ConvertOutputFormat,
+	ConvertedResult,
+	PerFileOverride,
+} from '@/features/img-converter/types';
 import {
 	CONVERTER_CONFIG_STORAGE_KEY,
 	DEFAULT_CONVERTER_CONFIG,
 	sanitizeConverterConfig,
 } from '@/features/img-converter/types';
 import {
+	downloadAllDeduped,
+	resolveItemConfig,
+} from '@/features/img-converter/lib/converterActionUtils';
+import {
 	initConversionWorkers,
 	convertImageInWorker,
 	terminateConversionWorkers,
-	buildMultiPagePdfInWorker,
 	decodeTiffPreview,
 	terminatePreviewWorkers,
 } from '@/features/img-converter/lib/conversionWorkerBridge';
@@ -20,17 +28,20 @@ import { formatBytes } from '@/lib/imageUtils';
 import { useBatchProcessor } from '@/hooks/useBatchProcessor';
 import type { BatchItem } from '@/types/batch';
 import { createThumbnailItems, cleanupItemUrls, cleanupAllItemUrls } from '@/lib/thumbnailUtils';
-import {
-	downloadOne as downloadOneItem,
-	downloadAll as downloadAllItems,
-} from '@/lib/downloadUtils';
+import { downloadOne as downloadOneItem } from '@/lib/downloadUtils';
 import { usePersistedConfig } from '@/hooks/usePersistedConfig';
+import { shareOne as shareOneItem, shareAll as shareAllItems } from '@/lib/shareUtils';
 import {
-	shareOne as shareOneItem,
-	shareAll as shareAllItems,
-	sharePdfBlob,
-	type ShareResult,
-} from '@/lib/shareUtils';
+	useShareFeedback,
+	type ShareFeedback,
+} from '@/features/img-converter/hooks/useShareFeedback';
+import {
+	usePdfBuilder,
+	type BuiltPdf,
+	type PdfCreateAction,
+} from '@/features/img-converter/hooks/usePdfBuilder';
+
+export type { ShareFeedback, BuiltPdf, PdfCreateAction };
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -39,41 +50,29 @@ export interface ConversionItem extends BatchItem {
 	preview: string;
 	/** Tiny ~88px JPEG thumbnail for list rendering */
 	thumbnail: string;
-	result?: ConvertedResult;
-}
-
-export interface BuiltPdf {
-	blob: Blob;
-	filename: string;
-	pageCount: number;
-	size: number;
-}
-
-export interface ShareFeedback {
-	type: 'success' | 'error' | 'info';
-	text: string;
-}
-
-export type PdfCreateAction = 'download' | 'share' | 'ready';
-
-// ── Helpers ──────────────────────────────────────────────────────────────────
-
-function triggerBlobDownload(blob: Blob, filename: string): void {
-	const url = URL.createObjectURL(blob);
-	const a = document.createElement('a');
-	a.href = url;
-	a.download = filename;
-	a.click();
-	window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+	/** Optional per-file format override layered on global config */
+	override?: PerFileOverride | undefined;
+	/** True when an already-converted item's format changed and awaits re-conversion */
+	isStale?: boolean | undefined;
+	result?: ConvertedResult | undefined;
 }
 
 // ── Return type ──────────────────────────────────────────────────────────────
 
 export interface UseConversionReturn {
 	items: ConversionItem[];
+	/** Effective config (saved config layered with any active session shortcut override) */
 	config: ConverterConfig;
+	/** Persisted default format from localStorage */
+	savedOutputFormat: ConvertOutputFormat;
+	/** Session-only format override (e.g. from ?mode=pdf shortcut) */
+	shortcutFormatOverride: ConvertOutputFormat | null;
+	setShortcutFormatOverride: (format: ConvertOutputFormat | null) => void;
+	dismissShortcutOverride: () => void;
 	setConfig: (next: ConverterConfig | ((prev: ConverterConfig) => ConverterConfig)) => void;
 	resetConfig: () => void;
+	setItemFormatOverride: (id: string, format: ConvertOutputFormat | null) => void;
+	clearAllOverrides: () => void;
 	isHydrated: boolean;
 	addFiles: (files: File[]) => void;
 	removeItem: (id: string) => void;
@@ -96,7 +95,6 @@ export interface UseConversionReturn {
 	shareBuiltPdf: () => Promise<void>;
 	downloadBuiltPdf: () => void;
 	clearBuiltPdf: () => void;
-	downloadAsPdf: (selectedIds?: string[]) => Promise<void>;
 	isProcessing: boolean;
 	isBuildingPdf: boolean;
 	pdfProgress: { stage: string; percent: number } | null;
@@ -116,68 +114,66 @@ export interface UseConversionReturn {
 // ── Hook ─────────────────────────────────────────────────────────────────────
 
 export function useConversion(): UseConversionReturn {
-	const { config, setConfig, resetConfig, isHydrated } = usePersistedConfig<ConverterConfig>(
+	const {
+		config: savedConfig,
+		setConfig: setSavedConfig,
+		resetConfig: resetSavedConfig,
+		isHydrated,
+	} = usePersistedConfig<ConverterConfig>(
 		CONVERTER_CONFIG_STORAGE_KEY,
 		DEFAULT_CONVERTER_CONFIG,
 		sanitizeConverterConfig,
 	);
-	const canShare = useCanShareFiles();
-	const [isBuildingPdf, setIsBuildingPdf] = useState(false);
-	const [pdfProgress, setPdfProgress] = useState<{ stage: string; percent: number } | null>(null);
-	const [lastBuiltPdf, setLastBuiltPdf] = useState<BuiltPdf | null>(null);
-	const [shareFeedback, setShareFeedback] = useState<ShareFeedback | null>(null);
-	const idCounter = useRef(0);
-	const feedbackTimerRef = useRef<number | null>(null);
+	const [shortcutFormatOverride, setShortcutFormatOverride] =
+		useState<ConvertOutputFormat | null>(null);
 
-	const clearShareFeedback = useCallback(() => {
-		if (feedbackTimerRef.current !== null) {
-			window.clearTimeout(feedbackTimerRef.current);
-			feedbackTimerRef.current = null;
-		}
-		setShareFeedback(null);
+	const config = useMemo<ConverterConfig>(
+		() =>
+			shortcutFormatOverride
+				? { ...savedConfig, outputFormat: shortcutFormatOverride }
+				: savedConfig,
+		[savedConfig, shortcutFormatOverride],
+	);
+
+	const dismissShortcutOverride = useCallback(() => {
+		setShortcutFormatOverride(null);
 	}, []);
 
-	const showFeedback = useCallback((type: ShareFeedback['type'], text: string) => {
-		if (feedbackTimerRef.current !== null) {
-			window.clearTimeout(feedbackTimerRef.current);
-		}
-		setShareFeedback({ type, text });
-		const durationMs = type === 'error' ? 6000 : 4500;
-		feedbackTimerRef.current = window.setTimeout(() => {
-			setShareFeedback(null);
-			feedbackTimerRef.current = null;
-		}, durationMs);
-	}, []);
-
-	const handleShareResult = useCallback(
-		(result: ShareResult, blockedMessage?: string) => {
-			if (result.status === 'shared') {
-				showFeedback('success', 'Shared successfully.');
-			} else if (result.status === 'blocked') {
-				showFeedback('info', blockedMessage || 'Tap Share again to open your share menu.');
-			} else if (result.status === 'unsupported') {
-				const msg =
-					result.message && result.message.includes('multiple files')
-						? result.message
-						: 'Direct sharing works on mobile (Android/iOS) over HTTPS — use Download here on PC.';
-				showFeedback('info', msg);
-			} else if (result.status === 'error') {
-				showFeedback(
-					'error',
-					result.message || 'Could not share file. Please try downloading instead.',
-				);
+	const setConfig = useCallback(
+		(next: ConverterConfig | ((prev: ConverterConfig) => ConverterConfig)) => {
+			if (!shortcutFormatOverride) {
+				setSavedConfig(next);
+				return;
+			}
+			const effectivePrev = { ...savedConfig, outputFormat: shortcutFormatOverride };
+			const resolved = typeof next === 'function' ? next(effectivePrev) : next;
+			if (resolved.outputFormat !== shortcutFormatOverride) {
+				// User explicitly switched formats — clear session override and persist choice
+				setShortcutFormatOverride(null);
+				setSavedConfig(resolved);
+			} else {
+				// Non-format edit while in session shortcut mode — preserve saved default format
+				setSavedConfig({ ...resolved, outputFormat: savedConfig.outputFormat });
 			}
 		},
-		[showFeedback],
+		[savedConfig, setSavedConfig, shortcutFormatOverride],
 	);
+
+	const resetConfig = useCallback(() => {
+		setShortcutFormatOverride(null);
+		resetSavedConfig();
+	}, [resetSavedConfig]);
+
+	const canShare = useCanShareFiles();
+	const { shareFeedback, clearShareFeedback, showFeedback, handleShareResult } =
+		useShareFeedback();
+	const idCounter = useRef(0);
+	const clearBuiltPdfRef = useRef<() => void>(() => {});
 
 	// ── Init worker pool on mount, cleanup on unmount ─────────────────
 	useEffect(() => {
 		initConversionWorkers();
 		return () => {
-			if (feedbackTimerRef.current !== null) {
-				window.clearTimeout(feedbackTimerRef.current);
-			}
 			terminateConversionWorkers();
 			terminatePreviewWorkers();
 		};
@@ -189,11 +185,6 @@ export function useConversion(): UseConversionReturn {
 		configRef.current = config;
 	}, [config]);
 
-	const lastBuiltPdfRef = useRef(lastBuiltPdf);
-	useEffect(() => {
-		lastBuiltPdfRef.current = lastBuiltPdf;
-	}, [lastBuiltPdf]);
-
 	// ── Process function fed to the global batch processor ────────────
 	const processFn = useCallback(
 		async (
@@ -203,9 +194,10 @@ export function useConversion(): UseConversionReturn {
 		): Promise<Partial<ConversionItem>> => {
 			if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
 
+			const effectiveConfig = resolveItemConfig(item, configRef.current);
 			const result = await convertImageInWorker(
 				item.file,
-				configRef.current,
+				effectiveConfig,
 				(stage, percent) => {
 					if (signal.aborted) return;
 					onProgress(stage, percent);
@@ -213,7 +205,7 @@ export function useConversion(): UseConversionReturn {
 			);
 
 			if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
-			return { result };
+			return { result, isStale: false };
 		},
 		[],
 	);
@@ -225,7 +217,7 @@ export function useConversion(): UseConversionReturn {
 
 	const handleClear = useCallback((allItems: ConversionItem[]) => {
 		cleanupAllItemUrls(allItems);
-		setLastBuiltPdf(null);
+		clearBuiltPdfRef.current();
 	}, []);
 
 	// ── Delegate to global batch processor ───────────────────────────────
@@ -314,13 +306,64 @@ export function useConversion(): UseConversionReturn {
 		[addItems, setItems],
 	);
 
+	// ── Per-file format overrides ────────────────────────────────────────
+	const setItemFormatOverride = useCallback(
+		(id: string, format: ConvertOutputFormat | null) => {
+			const globalFormat = configRef.current.outputFormat;
+			setItems((prev) =>
+				prev.map((item) => {
+					if (item.id !== id || item.status === 'processing') return item;
+					const nextFormat = format ?? globalFormat;
+					const nextOverride: PerFileOverride | undefined =
+						format && format !== globalFormat ? { outputFormat: format } : undefined;
+					if (item.status === 'done' && item.result?.outputFormat !== nextFormat) {
+						return {
+							...item,
+							override: nextOverride,
+							status: 'pending' as const,
+							stage: '',
+							progress: 0,
+							error: undefined,
+							result: undefined,
+							isStale: true,
+						};
+					}
+					return { ...item, override: nextOverride };
+				}),
+			);
+		},
+		[setItems],
+	);
+
+	const clearAllOverrides = useCallback(() => {
+		const globalFormat = configRef.current.outputFormat;
+		setItems((prev) =>
+			prev.map((item) => {
+				if (!item.override?.outputFormat || item.status === 'processing') return item;
+				if (item.status === 'done' && item.result?.outputFormat !== globalFormat) {
+					return {
+						...item,
+						override: undefined,
+						status: 'pending' as const,
+						stage: '',
+						progress: 0,
+						error: undefined,
+						result: undefined,
+						isStale: true,
+					};
+				}
+				return { ...item, override: undefined };
+			}),
+		);
+	}, [setItems]);
+
 	// ── Downloads ────────────────────────────────────────────────────────
 	const downloadOne = useCallback((id: string) => {
 		downloadOneItem(itemsRef.current, id, 'converted');
 	}, []);
 
 	const downloadAll = useCallback(async () => {
-		await downloadAllItems(itemsRef.current, 'converted', 'PicEdit', downloadOne);
+		await downloadAllDeduped(itemsRef.current, 'converted', 'PicEdit', downloadOne);
 	}, [downloadOne]);
 
 	// ── Web Share ────────────────────────────────────────────────────────
@@ -343,110 +386,23 @@ export function useConversion(): UseConversionReturn {
 	}, [handleShareResult]);
 
 	// ── Multi-page PDF creation (1+ images, preserves selectedIds order) ─
-	const clearBuiltPdf = useCallback(() => {
-		setLastBuiltPdf(null);
-	}, []);
-
-	const shareBuiltPdf = useCallback(async () => {
-		const built = lastBuiltPdfRef.current;
-		if (!built) return;
-		const label = built.pageCount === 1 ? '1 page' : `${built.pageCount} pages`;
-		const res = await sharePdfBlob(built.blob, built.filename, `PicEdit PDF (${label})`);
-		handleShareResult(res, 'Tap "Share PDF" again to open WhatsApp or your share menu.');
-	}, [handleShareResult]);
-
-	const downloadBuiltPdf = useCallback(() => {
-		const built = lastBuiltPdfRef.current;
-		if (!built) return;
-		triggerBlobDownload(built.blob, built.filename);
-		showFeedback('info', 'PDF downloaded.');
-	}, [showFeedback]);
-
-	const createPdf = useCallback(
-		async (
-			selectedIds?: string[],
-			action: PdfCreateAction = 'ready',
-		): Promise<BuiltPdf | null> => {
-			const allItems = itemsRef.current;
-			// Preserve exact user-chosen order from selectedIds
-			const targetItems = selectedIds
-				? selectedIds
-						.map((id) => allItems.find((item) => item.id === id))
-						.filter((item): item is ConversionItem => Boolean(item))
-				: allItems;
-
-			if (targetItems.length === 0) return null;
-
-			setLastBuiltPdf(null);
-			setIsBuildingPdf(true);
-			setPdfProgress({ stage: 'Starting...', percent: 0 });
-
-			try {
-				const files = targetItems.map((i) => i.file);
-				const result = await buildMultiPagePdfInWorker(
-					files,
-					configRef.current,
-					(stage, percent) => setPdfProgress({ stage, percent }),
-				);
-
-				const randomSuffix = Math.random().toString(36).substring(2, 8);
-				const pageLabel = result.pageCount === 1 ? '1page' : `${result.pageCount}pages`;
-				const filename = `PicEdit-${pageLabel}-${randomSuffix}.pdf`;
-				const built: BuiltPdf = {
-					blob: result.blob,
-					filename,
-					pageCount: result.pageCount,
-					size: result.blob.size,
-				};
-
-				setLastBuiltPdf(built);
-				lastBuiltPdfRef.current = built;
-
-				if (action === 'download') {
-					triggerBlobDownload(built.blob, built.filename);
-					showFeedback(
-						'info',
-						`PDF ready and downloaded (${built.pageCount} ${built.pageCount === 1 ? 'page' : 'pages'}).`,
-					);
-				} else if (action === 'share') {
-					const titleLabel =
-						built.pageCount === 1 ? '1 page' : `${built.pageCount} pages`;
-					const res = await sharePdfBlob(
-						built.blob,
-						built.filename,
-						`PicEdit PDF (${titleLabel})`,
-					);
-					if (res.status === 'blocked') {
-						showFeedback(
-							'info',
-							'PDF is ready! Tap "Share PDF" in the banner above to open WhatsApp or your share menu.',
-						);
-					} else {
-						handleShareResult(res);
-					}
-				} else {
-					showFeedback('info', 'PDF is ready to share or download.');
-				}
-
-				return built;
-			} catch (err) {
-				console.error('[converter] PDF build failed:', err);
-				showFeedback('error', 'Could not create PDF. Please try again.');
-				return null;
-			} finally {
-				setIsBuildingPdf(false);
-				setPdfProgress(null);
-			}
-		},
-		[handleShareResult, showFeedback],
-	);
-
-	const downloadAsPdf = useCallback(
-		async (selectedIds?: string[]) => {
-			await createPdf(selectedIds, 'download');
-		},
-		[createPdf],
-	);
+	const {
+		isBuildingPdf,
+		pdfProgress,
+		lastBuiltPdf,
+		createPdf,
+		shareBuiltPdf,
+		downloadBuiltPdf,
+		clearBuiltPdf,
+	} = usePdfBuilder({
+		itemsRef,
+		configRef,
+		showFeedback,
+		handleShareResult,
+	});
+	useEffect(() => {
+		clearBuiltPdfRef.current = clearBuiltPdf;
+	}, [clearBuiltPdf]);
 
 	// ── Stats ────────────────────────────────────────────────────────────
 	const stats = useMemo(() => {
@@ -474,8 +430,14 @@ export function useConversion(): UseConversionReturn {
 	return {
 		items,
 		config,
+		savedOutputFormat: savedConfig.outputFormat,
+		shortcutFormatOverride,
+		setShortcutFormatOverride,
+		dismissShortcutOverride,
 		setConfig,
 		resetConfig,
+		setItemFormatOverride,
+		clearAllOverrides,
 		isHydrated,
 		addFiles,
 		removeItem,
@@ -498,7 +460,6 @@ export function useConversion(): UseConversionReturn {
 		shareBuiltPdf,
 		downloadBuiltPdf,
 		clearBuiltPdf,
-		downloadAsPdf,
 		isProcessing,
 		isBuildingPdf,
 		pdfProgress,

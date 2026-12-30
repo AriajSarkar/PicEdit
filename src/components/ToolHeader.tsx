@@ -63,11 +63,11 @@ export const ToolHeader = memo(function ToolHeader({
 					href="/"
 					className="group order-1 flex min-h-11 shrink-0 items-center gap-1.5 sm:gap-2.5"
 				>
-					<div className="from-accent shadow-accent/20 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-linear-to-br to-amber-600 shadow-lg sm:h-8 sm:w-8">
+					<div className="from-accent to-accent-hover shadow-accent/20 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-linear-to-br shadow-lg sm:h-8 sm:w-8">
 						{LOGO_SVG}
 					</div>
 					<div className="flex min-w-0 items-baseline gap-1.5">
-						<span className="text-foreground group-hover:text-accent text-sm font-semibold whitespace-nowrap transition-colors min-[380px]:text-base sm:text-lg">
+						<span className="text-foreground group-hover:text-accent-text text-sm font-semibold whitespace-nowrap transition-colors min-[380px]:text-base sm:text-lg">
 							PicEdit
 						</span>
 						<span className="text-muted hidden text-xs font-medium whitespace-nowrap sm:inline">

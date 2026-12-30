@@ -1,7 +1,7 @@
 'use client';
 
 import { memo, useCallback, useState, useMemo, useEffect, useRef } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion } from 'motion/react';
 import { ResizerHeader } from '@/features/img-resizer/components/ResizerHeader';
 import { ResizeControls } from '@/features/img-resizer/components/ResizeControls';
 import { ResizeResults } from '@/features/img-resizer/components/ResizeResults';
@@ -12,9 +12,13 @@ import { FileUploader } from '@/components/FileUploader';
 import { RetryButton } from '@/components/RetryButton';
 import { CancelButton } from '@/components/CancelButton';
 import { ShareButton } from '@/components/ShareButton';
+import { FeedbackBanner, StepGuide, ToolPageHero } from '@/components';
 import { useResize } from '@/features/img-resizer/hooks/useResize';
 import { formatBytes } from '@/lib/imageUtils';
 import type { ShareResult } from '@/lib/shareUtils';
+
+const DESKTOP_SHARE_HINT =
+	'Direct sharing works on mobile (Android/iOS) over HTTPS — use Download here on PC.';
 
 // Hoisted constants — prevent new array/object refs every render
 const SUPPORTED_FORMATS: string[] = ['JPEG', 'PNG', 'WebP'];
@@ -56,7 +60,7 @@ const STEPS = [
 	},
 	{
 		step: '3',
-		label: 'Download',
+		label: 'Share / Save',
 		icon: 'M3 16.5v2.25A2.25 2.25 0 005.25 21h13.5A2.25 2.25 0 0021 18.75V16.5M16.5 12L12 16.5m0 0L7.5 12m4.5 4.5V3',
 	},
 ] as const;
@@ -117,7 +121,11 @@ export function ResizerWorkspace() {
 		} else if (result.status === 'unsupported') {
 			setShareFeedback({
 				type: 'info',
-				text: result.message || 'Sharing multiple files is not supported on this browser.',
+				text:
+					result.message === 'Sharing files is not supported on this browser.' ||
+					!result.message
+						? DESKTOP_SHARE_HINT
+						: result.message,
 			});
 		} else {
 			setShareFeedback({
@@ -126,6 +134,11 @@ export function ResizerWorkspace() {
 			});
 		}
 		feedbackTimerRef.current = setTimeout(() => setShareFeedback(null), 4000);
+	}, []);
+
+	const clearShareFeedback = useCallback(() => {
+		clearTimeout(feedbackTimerRef.current);
+		setShareFeedback(null);
 	}, []);
 
 	const handleShareOne = useCallback(
@@ -260,12 +273,16 @@ export function ResizerWorkspace() {
 		<div className="bg-background text-foreground min-h-screen">
 			<ResizerHeader />
 
-			<main className="mx-auto max-w-6xl px-3 py-6 sm:px-4 sm:py-8">
+			<main className="mx-auto max-w-6xl px-3 py-6 pb-24 sm:px-4 sm:py-8 lg:pb-8">
 				{/* Hero */}
-				<HeroSection />
+				<ToolPageHero
+					title="Image Resizer"
+					subtitle="Resize images to exact dimensions, percentages, or social media presets. Everything runs locally — your images never leave your device."
+					metaLine="Social Presets · Batch Resize · High Quality"
+				/>
 
 				{/* 3-Step Guide */}
-				{!hasItems && <StepGuide />}
+				{!hasItems && <StepGuide steps={STEPS} className="mb-8" />}
 
 				{/* Main Layout: on mobile Upload -> Settings (collapsible) -> Results; on lg+ Upload/Results left, sticky Settings right */}
 				<div
@@ -295,7 +312,7 @@ export function ResizerWorkspace() {
 							>
 								<div className="bg-accent/10 group-hover:bg-accent/15 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors">
 									<svg
-										className="text-accent h-4.5 w-4.5"
+										className="text-accent-text h-4.5 w-4.5"
 										fill="none"
 										viewBox="0 0 24 24"
 										stroke="currentColor"
@@ -309,7 +326,7 @@ export function ResizerWorkspace() {
 									</svg>
 								</div>
 								<div className="min-w-0 flex-1 text-left">
-									<span className="text-foreground group-hover:text-accent text-sm font-medium transition-colors">
+									<span className="text-foreground group-hover:text-accent-text text-sm font-medium transition-colors">
 										Open Visual Resizer
 									</span>
 									<p className="text-muted mt-0.5 text-[10px]">
@@ -318,7 +335,7 @@ export function ResizerWorkspace() {
 									</p>
 								</div>
 								<svg
-									className="text-muted group-hover:text-accent h-4 w-4 shrink-0 transition-colors"
+									className="text-muted group-hover:text-accent-text h-4 w-4 shrink-0 transition-colors"
 									fill="none"
 									viewBox="0 0 24 24"
 									stroke="currentColor"
@@ -367,7 +384,7 @@ export function ResizerWorkspace() {
 								>
 									<div className="flex min-w-0 items-center gap-2">
 										<svg
-											className="text-accent h-4 w-4 shrink-0"
+											className="text-accent-text h-4 w-4 shrink-0"
 											fill="none"
 											viewBox="0 0 24 24"
 											stroke="currentColor"
@@ -409,7 +426,7 @@ export function ResizerWorkspace() {
 								<div className="mb-4 hidden items-center justify-between gap-2 lg:flex">
 									<h2 className="text-foreground flex items-center gap-2 text-sm font-medium">
 										<svg
-											className="text-accent h-4 w-4"
+											className="text-accent-text h-4 w-4"
 											fill="none"
 											viewBox="0 0 24 24"
 											stroke="currentColor"
@@ -424,7 +441,21 @@ export function ResizerWorkspace() {
 										Resize Settings
 									</h2>
 									{isHydrated && (
-										<span className="text-muted/80 bg-background border-border rounded-full border px-2 py-0.5 text-[10px]">
+										<span className="text-muted inline-flex items-center gap-1 text-[11px]">
+											<svg
+												className="h-3 w-3 shrink-0"
+												fill="none"
+												viewBox="0 0 24 24"
+												stroke="currentColor"
+												strokeWidth={2}
+												aria-hidden="true"
+											>
+												<path
+													strokeLinecap="round"
+													strokeLinejoin="round"
+													d="M5 13l4 4L19 7"
+												/>
+											</svg>
 											Saved locally
 										</span>
 									)}
@@ -455,14 +486,14 @@ export function ResizerWorkspace() {
 					{hasItems && (
 						<div className="min-w-0 space-y-4 lg:col-start-1 lg:row-start-2 lg:space-y-5">
 							{/* Action bar */}
-							<div className="flex flex-wrap items-center justify-between gap-2">
-								<div className="flex flex-wrap items-center gap-2">
+							<div className="flex items-start justify-between gap-2">
+								<div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
 									{pendingCount > 0 && (
 										<button
 											type="button"
 											onClick={resizeAll}
 											disabled={isProcessing}
-											className="btn-primary min-h-11 px-4 py-2 text-sm sm:min-h-0"
+											className="btn-primary hidden min-h-11 px-4 py-2 text-sm sm:min-h-0 lg:inline-flex lg:items-center lg:gap-2"
 										>
 											{isProcessing ? (
 												<span className="flex items-center gap-2">
@@ -492,13 +523,21 @@ export function ResizerWorkspace() {
 											)}
 										</button>
 									)}
+									{pendingCount > 0 && (
+										<span className="text-muted text-xs lg:hidden">
+											{pendingCount} queued &middot;{' '}
+											{FORMAT_LABELS[config.outputFormat]}
+										</span>
+									)}
 									{isProcessing && (
-										<CancelButton
-											onClick={cancelAll}
-											variant="all"
-											count={processingIds.length}
-											size="md"
-										/>
+										<span className="hidden lg:inline-flex">
+											<CancelButton
+												onClick={cancelAll}
+												variant="all"
+												count={processingIds.length}
+												size="md"
+											/>
+										</span>
 									)}
 									{!isProcessing && retryableCount > 0 && (
 										<RetryButton
@@ -509,78 +548,49 @@ export function ResizerWorkspace() {
 										/>
 									)}
 									{doneCount > 0 && (
-										<button
-											type="button"
-											onClick={downloadAll}
-											className="btn-secondary min-h-11 px-4 py-2 text-sm sm:min-h-0"
-										>
-											Download All ({doneCount})
-										</button>
-									)}
-									{canShare && doneCount > 0 && (
-										<ShareButton
-											onClick={handleShareAll}
-											label={
-												doneCount === 1
-													? 'Share'
-													: `Share All (${doneCount})`
-											}
-											variant="secondary"
-											fullWidth={false}
-											size="md"
-										/>
+										<>
+											<button
+												type="button"
+												onClick={downloadAll}
+												className={`${canShare || pendingCount > 0 ? 'btn-secondary' : 'btn-primary'} hidden min-h-11 px-4 py-2 text-sm sm:min-h-0 lg:inline-flex`}
+											>
+												Download All ({doneCount})
+											</button>
+											<span className="hidden lg:inline-flex">
+												<ShareButton
+													onClick={handleShareAll}
+													label={
+														doneCount === 1
+															? 'Share'
+															: `Share All (${doneCount})`
+													}
+													variant={
+														canShare && pendingCount === 0
+															? 'primary'
+															: 'secondary'
+													}
+													fullWidth={false}
+													size="md"
+												/>
+											</span>
+										</>
 									)}
 								</div>
 								<button
 									type="button"
 									onClick={clearAll}
 									disabled={isProcessing}
-									className="text-muted min-h-11 px-2 text-sm transition-colors hover:text-red-400 disabled:opacity-50 sm:min-h-0"
+									className="text-muted min-h-11 shrink-0 px-2 py-2 text-sm transition-colors hover:text-red-400 disabled:opacity-50 sm:min-h-0"
 								>
 									Clear All
 								</button>
 							</div>
 
 							{/* Share feedback banner */}
-							<AnimatePresence>
-								{shareFeedback && (
-									<motion.div
-										initial={{ opacity: 0, y: -6 }}
-										animate={{ opacity: 1, y: 0 }}
-										exit={{ opacity: 0, y: -6 }}
-										role="status"
-										className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
-											shareFeedback.type === 'success'
-												? 'border-green-500/20 bg-green-500/10 text-green-300'
-												: shareFeedback.type === 'error'
-													? 'border-red-500/20 bg-red-500/10 text-red-300'
-													: 'bg-accent/10 border-accent/20 text-foreground'
-										}`}
-									>
-										<span>{shareFeedback.text}</span>
-										<button
-											type="button"
-											onClick={() => setShareFeedback(null)}
-											aria-label="Dismiss notification"
-											className="text-muted hover:text-foreground shrink-0 p-1"
-										>
-											<svg
-												className="h-3.5 w-3.5"
-												fill="none"
-												viewBox="0 0 24 24"
-												stroke="currentColor"
-												strokeWidth={2}
-											>
-												<path
-													strokeLinecap="round"
-													strokeLinejoin="round"
-													d="M6 18L18 6M6 6l12 12"
-												/>
-											</svg>
-										</button>
-									</motion.div>
-								)}
-							</AnimatePresence>
+							<FeedbackBanner
+								feedback={shareFeedback}
+								onDismiss={clearShareFeedback}
+							/>
 
 							<ResizeResults
 								items={items}
@@ -602,68 +612,64 @@ export function ResizerWorkspace() {
 					)}
 				</div>
 			</main>
+
+			{/* Sticky mobile bottom thumb-zone bar */}
+			{hasItems && (
+				<div className="glass fixed inset-x-0 bottom-0 z-30 border-t border-white/8 px-3 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] lg:hidden">
+					<div className="mx-auto flex max-w-lg items-center gap-2">
+						{isProcessing ? (
+							<CancelButton
+								onClick={cancelAll}
+								variant="all"
+								count={processingIds.length}
+								size="md"
+							/>
+						) : pendingCount > 0 ? (
+							<button
+								type="button"
+								onClick={resizeAll}
+								disabled={isProcessing}
+								className="btn-primary min-h-11 flex-1 rounded-xl px-4 py-2.5 text-sm font-medium"
+							>
+								Resize All ({pendingCount})
+							</button>
+						) : doneCount > 0 ? (
+							<>
+								<div className="flex-1">
+									<ShareButton
+										onClick={handleShareAll}
+										label={doneCount === 1 ? 'Share' : `Share (${doneCount})`}
+										variant={canShare ? 'primary' : 'secondary'}
+										fullWidth
+										size="md"
+									/>
+								</div>
+								<button
+									type="button"
+									onClick={downloadAll}
+									className={`${canShare ? 'btn-secondary' : 'btn-primary'} min-h-11 flex-1 rounded-xl px-4 py-2.5 text-sm font-medium`}
+								>
+									{doneCount === 1 ? 'Download' : `Download (${doneCount})`}
+								</button>
+							</>
+						) : (
+							retryableCount > 0 && (
+								<RetryButton
+									onClick={retryAll}
+									variant="all"
+									count={retryableCount}
+									size="md"
+								/>
+							)
+						)}
+					</div>
+				</div>
+			)}
 		</div>
 	);
 }
 
 // ── Extracted memoized sub-components ─────────────────────────────────────
-
-const HeroSection = memo(function HeroSection() {
-	return (
-		<motion.div
-			initial={{ opacity: 0, y: 20 }}
-			animate={{ opacity: 1, y: 0 }}
-			className="mb-8 text-center"
-		>
-			<div className="border-accent/20 bg-accent/5 mb-4 inline-flex items-center gap-2 rounded-full border px-3 py-1">
-				<div className="bg-accent badge-dot h-1.5 w-1.5 animate-pulse rounded-full [animation-iteration-count:3]" />
-				<span className="text-accent text-xs font-medium tracking-wide">
-					Social Presets · Batch Resize · High Quality
-				</span>
-			</div>
-			<h1 className="mb-2 text-3xl font-bold sm:text-4xl">
-				<span className="text-gradient">Image Resizer</span>
-			</h1>
-			<p className="text-muted mx-auto max-w-md text-sm">
-				Resize images to exact dimensions, percentages, or social media presets. Everything
-				runs locally — your images never leave your device.
-			</p>
-		</motion.div>
-	);
-});
-
-const StepGuide = memo(function StepGuide() {
-	return (
-		<motion.div
-			initial={{ opacity: 0 }}
-			animate={{ opacity: 1 }}
-			transition={{ delay: 0.2 }}
-			className="mb-8 flex items-center justify-center gap-2 sm:gap-4"
-		>
-			{STEPS.map((s, i) => (
-				<div key={s.step} className="flex items-center gap-2 sm:gap-4">
-					<div className="flex flex-col items-center gap-1.5">
-						<div className="bg-accent/10 flex h-10 w-10 items-center justify-center rounded-xl">
-							<svg
-								className="text-accent h-5 w-5"
-								fill="none"
-								viewBox="0 0 24 24"
-								stroke="currentColor"
-								strokeWidth={1.5}
-							>
-								<path strokeLinecap="round" strokeLinejoin="round" d={s.icon} />
-							</svg>
-						</div>
-						<span className="text-muted text-xs">{s.label}</span>
-					</div>
-					{i < 2 && (
-						<div className="from-accent/30 -mt-5 h-px w-5 bg-linear-to-r to-transparent sm:w-8" />
-					)}
-				</div>
-			))}
-		</motion.div>
-	);
-});
 
 interface ResizeSummaryProps {
 	stats: {
@@ -686,7 +692,7 @@ const ResizeSummary = memo(function ResizeSummary({ stats, totalCount }: ResizeS
 			<div className="mb-3 flex flex-wrap items-center justify-between gap-1.5">
 				<span className="text-foreground flex items-center gap-2 text-sm font-medium">
 					<svg
-						className="text-accent h-3.5 w-3.5 shrink-0"
+						className="text-accent-text h-3.5 w-3.5 shrink-0"
 						fill="none"
 						viewBox="0 0 24 24"
 						stroke="currentColor"

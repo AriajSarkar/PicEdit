@@ -20,7 +20,7 @@ const siteUrl = 'https://ariajsarkar.github.io/PicEdit';
 const basePath = process.env.NEXT_PUBLIC_BASE_PATH || '';
 
 export const viewport: Viewport = {
-	themeColor: '#e07a5f',
+	themeColor: '#a8573e',
 	width: 'device-width',
 	initialScale: 1,
 	viewportFit: 'cover',

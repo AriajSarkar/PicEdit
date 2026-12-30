@@ -192,7 +192,7 @@ export const TracerControls = memo(function TracerControls({
 								disabled={disabled}
 								className={`flex min-h-11 items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium transition-all ${
 									isActive
-										? 'bg-accent/15 text-accent border-accent/30 border'
+										? 'bg-accent-soft text-accent-text border-accent/30 border'
 										: 'bg-elevated text-muted hover:text-foreground border-border border'
 								} disabled:opacity-50`}
 							>
@@ -230,14 +230,14 @@ export const TracerControls = memo(function TracerControls({
 								disabled={disabled}
 								className={`min-h-11 rounded-lg px-2.5 py-2 text-left text-sm font-medium transition-all ${
 									isActive
-										? 'bg-accent/15 text-accent border-accent/30 border'
+										? 'bg-accent-soft text-accent-text border-accent/30 border'
 										: 'bg-elevated text-muted hover:text-foreground border-border border'
 								} disabled:opacity-50`}
 							>
 								<span className="block leading-tight">{h.label}</span>
 								<span
 									className={`mt-0.5 block text-[10px] leading-snug ${
-										isActive ? 'text-accent/70' : 'text-muted'
+										isActive ? 'text-accent-text/85' : 'text-muted'
 									}`}
 								>
 									{h.desc}
@@ -254,7 +254,7 @@ export const TracerControls = memo(function TracerControls({
 					type="button"
 					aria-expanded={showAdvanced}
 					onClick={() => setShowAdvanced((v) => !v)}
-					className="text-muted hover:text-accent flex min-h-11 w-full items-center gap-2 rounded-lg px-1 text-xs font-medium transition-colors"
+					className="text-muted hover:text-accent-text flex min-h-11 w-full items-center gap-2 rounded-lg px-1 text-xs font-medium transition-colors"
 				>
 					<svg
 						className={`h-3.5 w-3.5 transition-transform ${showAdvanced ? 'rotate-90' : ''}`}
@@ -286,7 +286,7 @@ export const TracerControls = memo(function TracerControls({
 									>
 										{s.label}
 									</label>
-									<span className="text-accent font-mono text-xs tabular-nums">
+									<span className="text-accent-text font-mono text-xs tabular-nums">
 										{val}
 										{s.unit || ''}
 									</span>
@@ -320,8 +320,8 @@ export const TracerControls = memo(function TracerControls({
 			{/* Info note */}
 			<div className="bg-elevated border-border rounded-lg border p-3">
 				<p className="text-muted text-[11px] leading-relaxed">
-					<span className="text-accent font-medium">SVG Tracer</span> — Converts raster
-					images (JPEG, PNG, WebP, etc.) into scalable vector graphics using{' '}
+					<span className="text-accent-text font-medium">SVG Tracer</span> — Converts
+					raster images (JPEG, PNG, WebP, etc.) into scalable vector graphics using{' '}
 					<span className="font-mono text-[10px]">vtracer</span> (Rust WASM). Output SVGs
 					are resolution-independent and infinitely scalable.
 				</p>

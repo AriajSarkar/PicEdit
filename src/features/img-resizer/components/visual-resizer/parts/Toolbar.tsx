@@ -19,7 +19,7 @@ export const Toolbar = memo(function Toolbar({
 			<div className="flex items-center gap-2.5">
 				<div className="bg-accent/10 flex h-6 w-6 items-center justify-center rounded-md">
 					<svg
-						className="text-accent h-3.5 w-3.5"
+						className="text-accent-text h-3.5 w-3.5"
 						fill="none"
 						viewBox="0 0 24 24"
 						stroke="currentColor"
@@ -63,7 +63,7 @@ export const Toolbar = memo(function Toolbar({
 				</svg>
 
 				<div className="bg-accent/8 border-accent/20 flex items-center gap-1 rounded-md border px-2 py-0.5">
-					<span className="text-accent font-mono text-[10px] font-semibold">
+					<span className="text-accent-text font-mono text-[10px] font-semibold">
 						{liveW}×{liveH}
 					</span>
 				</div>
@@ -81,7 +81,7 @@ export const Toolbar = memo(function Toolbar({
 				<div
 					className={`flex h-5 w-5 items-center justify-center rounded ${
 						config.lockAspectRatio
-							? 'text-accent bg-accent/8'
+							? 'text-accent-text bg-accent/8'
 							: 'text-muted bg-background/40'
 					}`}
 					title={config.lockAspectRatio ? 'Aspect ratio locked' : 'Free resize'}

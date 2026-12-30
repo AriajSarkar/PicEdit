@@ -49,7 +49,7 @@ function SegmentedButtonsInner<T extends string>({
 				const isActive = value === opt.value;
 				const activeClass =
 					variant === 'accent'
-						? 'bg-accent/15 text-accent border-accent/30'
+						? 'bg-accent/15 text-accent-text border-accent/30'
 						: 'bg-accent text-white shadow-lg shadow-accent/25';
 				const inactiveClass = 'bg-elevated text-muted hover:text-foreground border-border';
 

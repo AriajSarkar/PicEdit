@@ -21,10 +21,10 @@
 
 | Sprint | Status | Commit | Notes |
 | --- | --- | --- | --- |
-| **0 — Hygiene & Plan** | `done` | `16fda27` | `git worktree prune` done; `feat/v2-overhaul` created from `5c087eb`; `temp/` ignored |
-| **1 — Agents, Tooling, Strict TS, Restructure & WASM CI** | `done` | `16fda27` | `oxlint` 0/0, `oxfmt` 144/144, `tsc` main+worker 0 errors, `/` + `/PicEdit` builds green, PolyForm NC 1.0.0 + `NOTICE`, WASM release CI, Cargo `[workspace.lints]` + `cargo-llvm-cov` |
-| **2 — UI/UX, Converter v2, Parity, OG/PWA Assets** | `in_progress` | — | `s2-design-landing`, `s2-converter-v2`, `s2-tools-parity` launched |
-| **3 — Production Hardening + Core WASM Engines** | `pending` | — | Docs 04, 02 (`wasm/scanner`), 05 (`wasm/compressor`), 06 (`wasm/post-refinement`), 07 (`wasm/resizer`) |
+| **0 — Hygiene & Plan** | `done` | `7cb6380` | `git worktree prune` done; `feat/v2-overhaul` created from `5c087eb`; `temp/` ignored |
+| **1 — Agents, Tooling, Strict TS, Restructure & WASM CI** | `done` | `7cb6380` | `oxlint` 0/0, `oxfmt` 144/144, `tsc` main+worker 0 errors, `/` + `/PicEdit` builds green, PolyForm NC 1.0.0 + `NOTICE`, WASM release CI, Cargo `[workspace.lints]` + `cargo-llvm-cov` |
+| **2 — UI/UX, Converter v2, Parity, OG/PWA Assets** | `done` | (this commit) | Dusk Terracotta AA split, single CTA, ExportSheet, mixed-format batch, all-tool parity, `og-image.png`, `robots.txt`, `sitemap.xml`, `oxlint` 0/0, `oxfmt` 160/160, `tsc` 0/0, `/` + `/PicEdit` builds green |
+| **3 — Production Hardening + Core WASM Engines** | `in_progress` | — | Docs 04, 02 (`wasm/scanner`), 05 (`wasm/compressor`), 06 (`wasm/pre-refinement` + `wasm/post-refinement`), 07 (`wasm/resizer`), plus `wasm/converter` clippy/`ico.rs` fix |
 | **4 — Wire Scanner, BG Remover v2, Compressor v2, Resizer v2** | `pending` | — | Docs 02, 06, 05, 07 |
 | **5 — Final Verification, Assets, Docs & Audit** | `pending` | — | Playwright smoke + screenshots + full build/lint/test/clippy |
 
@@ -38,4 +38,4 @@
 
 ## Next Action on Resume
 
-Wait for `s2-design-landing`, `s2-converter-v2`, and `s2-tools-parity` → run `oxlint` + `oxfmt --check` + `tsc` (main+worker) + `build:next` (root + `/PicEdit`) → commit Sprint 2 → advance to Sprint 3 (prod hardening + Rust WASM engines).
+Sprint 3 in progress: launch parallel workers (`s3-prod-hardening`, `s3-wasm-scanner`, `s3-wasm-compressor`, `s3-wasm-bg-refiner`, `s3-wasm-resizer`, `s3-wasm-converter`) → integrate `scanner` into `wasm/Cargo.toml` + `scripts/wasm-hash.mjs` → run `cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace`, `cargo llvm-cov`, `bun test --coverage`, `bun run lint`, `bun run format:check`, `bun run typecheck`, `bun run build:next` (root + `/PicEdit`) → rebuild local `public/wasm/` → commit Sprint 3 → advance to Sprint 4.

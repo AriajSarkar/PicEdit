@@ -1,8 +1,12 @@
 'use client';
 
-import { useState, useCallback, useRef, useMemo, useEffect } from 'react';
+import { useCallback, useRef, useMemo, useEffect, useState } from 'react';
 import type { CompressorConfig } from '@/features/img-compressor/types';
-import { DEFAULT_COMPRESSOR_CONFIG } from '@/features/img-compressor/types';
+import {
+	COMPRESSOR_STORAGE_KEY,
+	DEFAULT_COMPRESSOR_CONFIG,
+	sanitizeCompressorConfig,
+} from '@/features/img-compressor/types';
 import type { CompressedResult } from '@/features/img-compressor/lib/compressionUtils';
 import {
 	initCompressionWorkers,
@@ -11,12 +15,27 @@ import {
 } from '@/features/img-compressor/lib/compressionWorkerBridge';
 import { formatBytes } from '@/lib/imageUtils';
 import { useBatchProcessor } from '@/hooks/useBatchProcessor';
+import { usePersistedConfig } from '@/hooks/usePersistedConfig';
+import { useCanShareFiles } from '@/hooks/useCanShareFiles';
 import type { BatchItem } from '@/types/batch';
 import { createThumbnailItems, cleanupItemUrls, cleanupAllItemUrls } from '@/lib/thumbnailUtils';
 import {
 	downloadOne as downloadOneItem,
 	downloadAll as downloadAllItems,
 } from '@/lib/downloadUtils';
+import {
+	shareOne as shareOneItem,
+	shareAll as shareAllItems,
+	type ShareResult,
+} from '@/lib/shareUtils';
+
+const DESKTOP_SHARE_HINT =
+	'Direct sharing works on mobile (Android/iOS) over HTTPS — use Download here on PC.';
+
+export interface ShareFeedback {
+	type: 'success' | 'error' | 'info';
+	text: string;
+}
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -63,7 +82,9 @@ function estimateCompressedSize(originalSize: number, config: CompressorConfig):
 export interface UseCompressionReturn {
 	items: CompressionItem[];
 	config: CompressorConfig;
-	setConfig: (config: CompressorConfig) => void;
+	setConfig: (config: CompressorConfig | ((prev: CompressorConfig) => CompressorConfig)) => void;
+	resetConfig: () => void;
+	isHydrated: boolean;
 	addFiles: (files: File[]) => void;
 	removeItem: (id: string) => void;
 	clearAll: () => void;
@@ -75,6 +96,11 @@ export interface UseCompressionReturn {
 	cancelAll: () => void;
 	downloadOne: (id: string) => void;
 	downloadAll: () => Promise<void>;
+	canShare: boolean;
+	shareOne: (id: string) => Promise<ShareResult>;
+	shareAll: () => Promise<ShareResult>;
+	shareFeedback: ShareFeedback | null;
+	clearShareFeedback: () => void;
 	isProcessing: boolean;
 	processingIds: string[];
 	stats: {
@@ -98,8 +124,17 @@ export interface UseCompressionReturn {
 // ── Hook ─────────────────────────────────────────────────────────────────────
 
 export function useCompression(): UseCompressionReturn {
-	const [config, setConfig] = useState<CompressorConfig>(DEFAULT_COMPRESSOR_CONFIG);
+	const { config, setConfig, resetConfig, isHydrated } = usePersistedConfig<CompressorConfig>(
+		COMPRESSOR_STORAGE_KEY,
+		DEFAULT_COMPRESSOR_CONFIG,
+		sanitizeCompressorConfig,
+	);
+	const canShare = useCanShareFiles();
+	const [shareFeedback, setShareFeedback] = useState<ShareFeedback | null>(null);
+	const feedbackTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const idCounter = useRef(0);
+
+	useEffect(() => () => clearTimeout(feedbackTimerRef.current), []);
 
 	// ── Init compression worker pool on mount, cleanup on unmount ─────
 	useEffect(() => {
@@ -197,7 +232,7 @@ export function useCompression(): UseCompressionReturn {
 		[addItems],
 	);
 
-	// ── Downloads ────────────────────────────────────────────────────────
+	// ── Downloads & Share ────────────────────────────────────────────────
 	const downloadOne = useCallback((id: string) => {
 		downloadOneItem(itemsRef.current, id, 'compressed');
 	}, []);
@@ -205,6 +240,67 @@ export function useCompression(): UseCompressionReturn {
 	const downloadAll = useCallback(async () => {
 		await downloadAllItems(itemsRef.current, 'compressed', 'PicEdit', downloadOne);
 	}, [downloadOne]);
+
+	const showShareFeedback = useCallback((result: ShareResult) => {
+		clearTimeout(feedbackTimerRef.current);
+		if (result.status === 'aborted') {
+			setShareFeedback(null);
+			return;
+		}
+		if (result.status === 'shared') {
+			setShareFeedback({ type: 'success', text: 'Opened share sheet.' });
+		} else if (result.status === 'blocked') {
+			setShareFeedback({
+				type: 'info',
+				text: result.message || 'Tap Share again to open the share sheet.',
+			});
+		} else if (result.status === 'unsupported') {
+			setShareFeedback({
+				type: 'info',
+				text:
+					result.message === 'Sharing files is not supported on this browser.' ||
+					!result.message
+						? DESKTOP_SHARE_HINT
+						: result.message,
+			});
+		} else {
+			setShareFeedback({
+				type: 'error',
+				text: result.message || 'Could not share image.',
+			});
+		}
+		feedbackTimerRef.current = setTimeout(() => setShareFeedback(null), 4000);
+	}, []);
+
+	const clearShareFeedback = useCallback(() => {
+		clearTimeout(feedbackTimerRef.current);
+		setShareFeedback(null);
+	}, []);
+
+	const shareOne = useCallback(
+		async (id: string): Promise<ShareResult> => {
+			const item = itemsRef.current.find((i) => i.id === id);
+			const result = await shareOneItem(
+				itemsRef.current,
+				id,
+				'compressed',
+				item ? `Compressed: ${item.file.name}` : 'Compressed image',
+			);
+			showShareFeedback(result);
+			return result;
+		},
+		[showShareFeedback],
+	);
+
+	const shareAll = useCallback(async (): Promise<ShareResult> => {
+		const result = await shareAllItems(
+			itemsRef.current,
+			'compressed',
+			'PicEdit Compressed Images',
+		);
+		showShareFeedback(result);
+		return result;
+	}, [showShareFeedback]);
 
 	// ── Stats & estimates ────────────────────────────────────────────────
 	const stats = useMemo(() => {
@@ -255,6 +351,8 @@ export function useCompression(): UseCompressionReturn {
 		items,
 		config,
 		setConfig,
+		resetConfig,
+		isHydrated,
 		addFiles,
 		removeItem,
 		clearAll,
@@ -266,6 +364,11 @@ export function useCompression(): UseCompressionReturn {
 		cancelAll,
 		downloadOne,
 		downloadAll,
+		canShare,
+		shareOne,
+		shareAll,
+		shareFeedback,
+		clearShareFeedback,
 		isProcessing,
 		processingIds,
 		stats,

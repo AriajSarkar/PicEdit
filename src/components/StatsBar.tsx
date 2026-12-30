@@ -114,7 +114,7 @@ export const SummaryStatsBar = memo(function SummaryStatsBar({
 			<div className="mb-3 flex items-center justify-between">
 				<span className="text-foreground flex items-center gap-2 text-sm font-medium">
 					<svg
-						className="text-accent h-3.5 w-3.5"
+						className="text-accent-text h-3.5 w-3.5"
 						fill="none"
 						viewBox="0 0 24 24"
 						stroke="currentColor"

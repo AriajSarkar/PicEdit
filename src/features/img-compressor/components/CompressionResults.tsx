@@ -7,6 +7,8 @@ interface CompressionResultsProps {
 	items: CompressionItem[];
 	onRemove: (id: string) => void;
 	onDownload: (id: string) => void;
+	onShare?: (id: string) => void;
+	canShare?: boolean;
 	onCompress: (id: string) => void;
 	onRetry: (id: string) => void;
 	onCancel: (id: string) => void;

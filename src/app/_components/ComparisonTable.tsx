@@ -6,7 +6,7 @@ export function ComparisonTable() {
 			<div className="via-accent/20 absolute inset-x-0 top-0 h-px bg-linear-to-r from-transparent to-transparent" />
 			<div className="mx-auto max-w-4xl px-6">
 				<div className="mb-12 text-center">
-					<p className="text-accent mb-3 text-xs font-semibold tracking-widest uppercase">
+					<p className="text-accent-text mb-3 text-xs font-semibold tracking-widest uppercase">
 						Comparison
 					</p>
 					<h2 className="mb-3 text-2xl font-bold sm:text-3xl">
@@ -22,7 +22,7 @@ export function ComparisonTable() {
 									<th className="text-secondary px-3 py-4 text-left font-medium sm:px-6">
 										Feature
 									</th>
-									<th className="text-accent bg-accent-soft px-3 py-4 font-semibold sm:px-6">
+									<th className="text-accent-text bg-accent-soft px-3 py-4 font-semibold sm:px-6">
 										PicEdit
 									</th>
 									<th className="text-secondary px-3 py-4 font-medium sm:px-6">
@@ -85,7 +85,7 @@ export function ComparisonTable() {
 														</span>
 													) : (
 														<span
-															className={`text-xs font-medium ${j === 0 ? 'text-accent' : 'text-muted'}`}
+															className={`text-xs font-medium ${j === 0 ? 'text-accent-text' : 'text-muted'}`}
 														>
 															{val as string}
 														</span>

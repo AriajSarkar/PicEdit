@@ -101,7 +101,7 @@ export const ConversionControls = memo(function ConversionControls({
 						>
 							Quality
 						</label>
-						<span className="text-accent font-mono text-sm tabular-nums">
+						<span className="text-accent-text font-mono text-sm tabular-nums">
 							{Math.round(config.quality * 100)}%
 						</span>
 					</div>
@@ -216,7 +216,7 @@ export const ConversionControls = memo(function ConversionControls({
 									disabled={disabled}
 									className={`min-h-11 rounded-lg px-1.5 py-2 font-mono text-xs transition-all sm:text-sm ${
 										selected
-											? 'bg-accent/15 text-accent border-accent/30 border'
+											? 'bg-accent-soft text-accent-text border-accent/30 border'
 											: 'bg-elevated text-muted border-border hover:text-foreground border'
 									} disabled:opacity-50`}
 								>
@@ -267,10 +267,10 @@ export const ConversionControls = memo(function ConversionControls({
 											if (next.length > 0) update({ icoSizes: next });
 										}}
 										disabled={disabled}
-										className="bg-accent/10 text-accent border-accent/20 hover:bg-accent/20 flex min-h-8 items-center gap-1 rounded border px-2.5 py-1 font-mono text-xs disabled:opacity-50"
+										className="bg-accent-soft text-accent-text border-accent/20 hover:bg-accent/20 flex min-h-8 items-center gap-1 rounded border px-2.5 py-1 font-mono text-xs disabled:opacity-50"
 									>
 										{size}×{size}
-										<span className="text-accent/60">×</span>
+										<span className="text-accent-text/75">×</span>
 									</button>
 								))}
 						</div>
@@ -308,7 +308,7 @@ export const ConversionControls = memo(function ConversionControls({
 										disabled={disabled}
 										className={`min-h-11 rounded-lg px-2 py-2 font-mono text-sm transition-all ${
 											isActive
-												? 'bg-accent/15 text-accent border-accent/30 border'
+												? 'bg-accent-soft text-accent-text border-accent/30 border'
 												: 'bg-elevated text-muted border-border hover:text-foreground border'
 										} disabled:opacity-50`}
 									>
@@ -350,7 +350,7 @@ export const ConversionControls = memo(function ConversionControls({
 										disabled={disabled}
 										className={`min-h-11 rounded-lg px-2 py-2 text-sm transition-all ${
 											isActive
-												? 'bg-accent/15 text-accent border-accent/30 border'
+												? 'bg-accent-soft text-accent-text border-accent/30 border'
 												: 'bg-elevated text-muted border-border hover:text-foreground border'
 										} disabled:opacity-50`}
 									>
@@ -385,7 +385,7 @@ export const ConversionControls = memo(function ConversionControls({
 											disabled={disabled}
 											className={`min-h-11 rounded-lg px-1 py-2 transition-all ${
 												isActive
-													? 'bg-accent/15 text-accent border-accent/30 border'
+													? 'bg-accent-soft text-accent-text border-accent/30 border'
 													: 'bg-elevated text-muted border-border hover:text-foreground border'
 											} disabled:opacity-50`}
 										>
@@ -426,7 +426,7 @@ export const ConversionControls = memo(function ConversionControls({
 											disabled={disabled}
 											className={`min-h-11 rounded-lg px-1 py-2 text-xs transition-all sm:text-sm ${
 												isActive
-													? 'bg-accent/15 text-accent border-accent/30 border'
+													? 'bg-accent-soft text-accent-text border-accent/30 border'
 													: 'bg-elevated text-muted border-border hover:text-foreground border'
 											} disabled:opacity-50`}
 										>
@@ -444,7 +444,7 @@ export const ConversionControls = memo(function ConversionControls({
 			<div className="bg-elevated border-border rounded-lg border px-3 py-2.5">
 				<div className="mb-1 flex items-center gap-2">
 					<svg
-						className="text-accent h-3.5 w-3.5 shrink-0"
+						className="text-accent-text h-3.5 w-3.5 shrink-0"
 						fill="none"
 						viewBox="0 0 24 24"
 						stroke="currentColor"
@@ -478,10 +478,10 @@ export const ConversionControls = memo(function ConversionControls({
 					{config.outputFormat === 'avif' &&
 						'Next-gen format with superior compression. Supports transparency & lossy/lossless. Requires modern browser.'}
 					{config.outputFormat === 'pdf' &&
-						'High-quality PDF with configurable DPI and page sizing. Supports standard page sizes (A4, Letter, A3, Legal) or pixel-perfect fit. Use "Create PDF" to merge 1 or more images, reorder pages, and Download or Share PDF directly.'}
+						'High-quality PDF with configurable DPI and page sizing. Supports standard page sizes (A4, Letter, A3, Legal) or pixel-perfect fit. Use "Export & Share" to merge 1 or more images, reorder pages, and Share or Save PDF.'}
 				</p>
 				{currentFormat.needsWasm && (
-					<p className="text-accent/70 mt-1 text-xs">
+					<p className="text-accent-text/85 mt-1 text-xs">
 						Encoded by Rust WASM for maximum performance
 					</p>
 				)}

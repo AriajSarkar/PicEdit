@@ -88,7 +88,7 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 									{formatBytes(compressionItem.result.originalSize)}
 								</span>
 								<svg
-									className="text-accent h-3 w-3 shrink-0"
+									className="text-accent-text h-3 w-3 shrink-0"
 									fill="none"
 									viewBox="0 0 24 24"
 									stroke="currentColor"
@@ -126,7 +126,7 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 								{resizeItem.originalWidth}x{resizeItem.originalHeight}
 							</span>
 							<svg
-								className="text-accent h-3 w-3 shrink-0"
+								className="text-accent-text h-3 w-3 shrink-0"
 								fill="none"
 								viewBox="0 0 24 24"
 								stroke="currentColor"
@@ -138,7 +138,7 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 									d="M13 7l5 5m0 0l-5 5m5-5H6"
 								/>
 							</svg>
-							<span className="text-accent text-xs font-medium">
+							<span className="text-accent-text text-xs font-medium">
 								{resizeDims.width}x{resizeDims.height}
 							</span>
 							<span className="text-muted text-xs">
@@ -153,7 +153,7 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 								{conversionItem.result.originalFormat}
 							</span>
 							<svg
-								className="text-accent h-3 w-3 shrink-0"
+								className="text-accent-text h-3 w-3 shrink-0"
 								fill="none"
 								viewBox="0 0 24 24"
 								stroke="currentColor"
@@ -165,7 +165,7 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 									d="M13 7l5 5m0 0l-5 5m5-5H6"
 								/>
 							</svg>
-							<span className="bg-accent/10 text-accent inline-flex items-center rounded px-1.5 py-0.5 font-mono text-[10px] uppercase">
+							<span className="bg-accent/10 text-accent-text inline-flex items-center rounded px-1.5 py-0.5 font-mono text-[10px] uppercase">
 								{conversionItem.result.outputFormat}
 							</span>
 							<span className="text-muted text-xs">
@@ -188,7 +188,7 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 						<p className="text-muted mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
 							<span>{formatBytes(item.file.size)}</span>
 							{props.getEstimate && (
-								<span className="text-accent/70">
+								<span className="text-accent-text">
 									-&gt; ~{formatBytes(props.getEstimate(compressionItem!))}{' '}
 									estimated
 								</span>
@@ -209,7 +209,7 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 							<span>
 								{resizeItem!.originalWidth}x{resizeItem!.originalHeight}
 							</span>
-							<span className="text-accent/70">
+							<span className="text-accent-text">
 								-&gt; {resizeDims.width}x{resizeDims.height}
 							</span>
 							<span>- Ready to resize</span>
@@ -224,7 +224,7 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 						type="button"
 						aria-label={`Compress ${item.file.name}`}
 						onClick={() => props.onCompress(item.id)}
-						className="hover:bg-accent/10 text-accent inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors sm:min-h-0 sm:min-w-0 sm:p-1.5"
+						className="hover:bg-accent/10 text-accent-text inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors sm:min-h-0 sm:min-w-0 sm:p-1.5"
 						title="Compress"
 					>
 						<svg
@@ -248,7 +248,7 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 						type="button"
 						aria-label={`Convert ${item.file.name}`}
 						onClick={() => props.onConvert(item.id)}
-						className="hover:bg-accent/10 text-accent inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors sm:min-h-0 sm:min-w-0 sm:p-1.5"
+						className="hover:bg-accent/10 text-accent-text inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors sm:min-h-0 sm:min-w-0 sm:p-1.5"
 						title="Convert"
 					>
 						<svg
@@ -272,7 +272,7 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 						type="button"
 						aria-label={`Resize ${item.file.name}`}
 						onClick={() => props.onResize(item.id)}
-						className="hover:bg-accent/10 text-accent inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors sm:min-h-0 sm:min-w-0 sm:p-1.5"
+						className="hover:bg-accent/10 text-accent-text inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors sm:min-h-0 sm:min-w-0 sm:p-1.5"
 						title="Resize"
 					>
 						<svg
@@ -361,7 +361,7 @@ export const ResultRow = memo(function ResultRow({ item, props }: ResultRowProps
 								type="button"
 								aria-label={`Share ${item.file.name}`}
 								onClick={() => props.onShare!(item.id)}
-								className="hover:bg-accent/10 text-accent inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors sm:min-h-0 sm:min-w-0 sm:p-1.5"
+								className="hover:bg-accent/10 text-accent-text inline-flex min-h-10 min-w-10 items-center justify-center rounded-lg p-2 transition-colors sm:min-h-0 sm:min-w-0 sm:p-1.5"
 								title={props.canShare ? 'Share' : 'Share (mobile HTTPS)'}
 							>
 								<svg

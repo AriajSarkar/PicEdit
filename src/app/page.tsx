@@ -13,7 +13,7 @@ export default function Home() {
 				className="pointer-events-none fixed inset-0"
 				style={{
 					background:
-						'radial-gradient(ellipse 80% 50% at 50% 0%, rgba(224,122,95,0.06) 0%, transparent 70%)',
+						'radial-gradient(ellipse 80% 50% at 50% 0%, rgba(168,87,62,0.06) 0%, transparent 70%)',
 				}}
 			/>
 
@@ -147,7 +147,7 @@ export default function Home() {
 							href="https://bgbye.io/"
 							target="_blank"
 							rel="noopener noreferrer"
-							className="text-accent font-medium hover:underline"
+							className="text-accent-text font-medium hover:underline"
 						>
 							bgbye.io
 						</a>{' '}
@@ -183,7 +183,7 @@ export default function Home() {
 								href="https://github.com/AriajSarkar"
 								target="_blank"
 								rel="noopener noreferrer"
-								className="text-foreground hover:text-accent transition-colors"
+								className="text-foreground hover:text-accent-text transition-colors"
 							>
 								AriajSarkar
 							</a>

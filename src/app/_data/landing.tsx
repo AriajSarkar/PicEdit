@@ -19,6 +19,25 @@ export interface ToolDef {
 
 export const TOOLS: ToolDef[] = [
 	{
+		name: 'Format Converter & PDF',
+		description:
+			'Convert JPEG, PNG, WebP, AVIF, BMP, TIFF & ICO, or turn images into shareable PDFs with page ordering and direct Share.',
+		href: '/img-converter',
+		badge: 'Ready',
+		gradient: 'from-emerald-500 via-green-500 to-teal-500',
+		iconBg: 'bg-emerald-500/10',
+		icon: (
+			<svg className="h-7 w-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+				<path
+					strokeLinecap="round"
+					strokeLinejoin="round"
+					strokeWidth={1.5}
+					d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"
+				/>
+			</svg>
+		),
+	},
+	{
 		name: 'Background Remover',
 		description: 'AI-powered background removal. Upload, process, download — 3 taps.',
 		href: '/bg-remover',
@@ -73,30 +92,11 @@ export const TOOLS: ToolDef[] = [
 		),
 	},
 	{
-		name: 'Format Converter',
-		description:
-			'Convert JPEG, PNG, WebP, AVIF, BMP, TIFF & ICO, or turn images into shareable PDFs with page ordering and direct Share.',
-		href: '/img-converter',
-		badge: 'Ready',
-		gradient: 'from-emerald-500 via-green-500 to-teal-500',
-		iconBg: 'bg-emerald-500/10',
-		icon: (
-			<svg className="h-7 w-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-				<path
-					strokeLinecap="round"
-					strokeLinejoin="round"
-					strokeWidth={1.5}
-					d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"
-				/>
-			</svg>
-		),
-	},
-	{
 		name: 'AI Image Upscaler',
 		description:
 			'Enhance resolution with AI super-resolution. 2× and 4× upscale, powered by Swin2SR — 100% client-side.',
 		href: '/img-upscaler',
-		badge: 'AI',
+		badge: 'AI · Soon',
 		gradient: 'from-pink-500 via-rose-500 to-red-500',
 		iconBg: 'bg-pink-500/10',
 		icon: (
