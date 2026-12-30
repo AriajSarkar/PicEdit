@@ -3,11 +3,17 @@
  * Used when the Web Worker pool is unavailable — does NOT spawn a second worker.
  */
 
-import type { CompressorConfig } from '@/features/img-compressor/types';
-import { blobToDataUrl, getMimeType } from '@/lib/imageUtils';
+import type {
+	CompressorConfig,
+	ContentClass,
+	TargetBudgetInfo,
+} from '@/features/img-compressor/types';
+import { getMimeType } from '@/lib/imageUtils';
+import { encodeToTargetBytes } from '@/lib/targetSizeEncode';
 
 export interface CompressedResult {
 	blob: Blob;
+	/** Revocable Object URL (`blob:`) created on the main thread for preview rendering. */
 	dataUrl: string;
 	width: number;
 	height: number;
@@ -16,6 +22,20 @@ export interface CompressedResult {
 	compressionRatio: number;
 	format: string;
 	ssim?: number | undefined;
+	msSsim?: number | undefined;
+	contentClass?: ContentClass | undefined;
+	targetBudget?: TargetBudgetInfo | undefined;
+	keptOriginal?: boolean | undefined;
+	metadataStripped?: boolean | undefined;
+	usedNativePng?: boolean | undefined;
+}
+
+async function decodeOrientedBitmap(file: File): Promise<ImageBitmap> {
+	try {
+		return await createImageBitmap(file, { imageOrientation: 'from-image' });
+	} catch {
+		return createImageBitmap(file);
+	}
 }
 
 /**
@@ -33,9 +53,10 @@ export async function compressImage(
 	let blob: Blob;
 	let width = 0;
 	let height = 0;
+	let targetBudget: TargetBudgetInfo | undefined;
 
 	try {
-		bitmap = await createImageBitmap(file);
+		bitmap = await decodeOrientedBitmap(file);
 		width = bitmap.width;
 		height = bitmap.height;
 
@@ -44,8 +65,8 @@ export async function compressImage(
 			(width > config.maxDimension || height > config.maxDimension)
 		) {
 			const scale = config.maxDimension / Math.max(width, height);
-			width = Math.round(width * scale);
-			height = Math.round(height * scale);
+			width = Math.max(1, Math.round(width * scale));
+			height = Math.max(1, Math.round(height * scale));
 		}
 
 		onProgress?.('Processing', 30);
@@ -65,7 +86,27 @@ export async function compressImage(
 		const quality = config.format === 'png' ? undefined : config.quality;
 
 		if (config.targetSize > 0 && config.format !== 'png') {
-			blob = await binarySearchQuality(canvas, mimeType, config.targetSize);
+			const activeCanvas = canvas;
+			const targetRes = await encodeToTargetBytes(
+				(q) => activeCanvas.convertToBlob({ type: mimeType, quality: q }),
+				{
+					maxBytes: config.targetSize,
+					minBytes: config.targetMinSize > 0 ? config.targetMinSize : 0,
+					minQuality: 0.05,
+					maxQuality: 0.98,
+					maxIterations: 10,
+					fillRatio: 0.9,
+				},
+			);
+			blob = targetRes.blob;
+			targetBudget = {
+				withinBudget: targetRes.withinBudget,
+				exceededMax: targetRes.exceededMax,
+				belowMin: targetRes.belowMin,
+				targetBytes: config.targetSize,
+				minBytes: config.targetMinSize > 0 ? config.targetMinSize : undefined,
+				quality: targetRes.quality,
+			};
 		} else {
 			blob = await canvas.convertToBlob(
 				quality !== undefined ? { type: mimeType, quality } : { type: mimeType },
@@ -86,7 +127,7 @@ export async function compressImage(
 
 	onProgress?.('Finalizing', 95);
 
-	const dataUrl = await blobToDataUrl(blob);
+	const dataUrl = URL.createObjectURL(blob);
 	const originalSize = file.size;
 	const compressedSize = blob.size;
 
@@ -101,38 +142,7 @@ export async function compressImage(
 		compressedSize,
 		compressionRatio: originalSize > 0 ? (1 - compressedSize / originalSize) * 100 : 0,
 		format: config.format,
+		targetBudget,
+		metadataStripped: config.metadataPolicy === 'strip-all',
 	};
-}
-
-/**
- * Binary search for the quality that produces a file closest to targetSize.
- */
-async function binarySearchQuality(
-	canvas: OffscreenCanvas,
-	mimeType: string,
-	targetSize: number,
-	maxIterations: number = 8,
-): Promise<Blob> {
-	let lo = 0.01;
-	let hi = 1.0;
-	let bestBlob = await canvas.convertToBlob({ type: mimeType, quality: hi });
-
-	for (let i = 0; i < maxIterations; i++) {
-		const mid = (lo + hi) / 2;
-		const blob = await canvas.convertToBlob({ type: mimeType, quality: mid });
-
-		if (blob.size <= targetSize) {
-			bestBlob = blob;
-			lo = mid;
-		} else {
-			hi = mid;
-		}
-
-		if (Math.abs(blob.size - targetSize) / targetSize < 0.05) {
-			bestBlob = blob;
-			break;
-		}
-	}
-
-	return bestBlob;
 }

@@ -2,94 +2,35 @@
 
 import { useCanShareFiles } from '@/hooks/useCanShareFiles';
 import { useState, useCallback, useRef, useMemo, useEffect } from 'react';
-import type { ResizerConfig, ResizeItem } from '@/features/img-resizer/types';
-import { DEFAULT_RESIZER_CONFIG, RESIZE_PRESETS } from '@/features/img-resizer/types';
-import { calculateOutputDimensions } from '@/features/img-resizer/lib/resizeUtils';
+import type {
+	CropRect,
+	FocalPoint,
+	PerImageDims,
+	ResizerConfig,
+	ResizeItem,
+} from '@/features/img-resizer/types';
+import { DEFAULT_RESIZER_CONFIG } from '@/features/img-resizer/types';
+import {
+	calculateOutputDimensions,
+	findPreset,
+	RESIZER_CONFIG_STORAGE_KEY,
+	sanitizeResizerConfig,
+} from '@/features/img-resizer/lib/resizeUtils';
 import {
 	initResizeWorkers,
 	resizeImageInWorker,
 	terminateResizeWorkers,
 } from '@/features/img-resizer/lib/resizeWorkerBridge';
 import { formatBytes } from '@/lib/imageUtils';
+import { formatFilenameTemplate } from '@/lib/filenameTemplate';
 import { useBatchProcessor } from '@/hooks/useBatchProcessor';
 import { createThumbnailItems, cleanupItemUrls, cleanupAllItemUrls } from '@/lib/thumbnailUtils';
-import {
-	downloadOne as downloadOneItem,
-	downloadAll as downloadAllItems,
-} from '@/lib/downloadUtils';
+import { createZipFromBlobs, streamZipToFilePicker, triggerBlobDownload } from '@/lib/zipUtils';
 import { usePersistedConfig } from '@/hooks/usePersistedConfig';
-import {
-	shareOne as shareOneItem,
-	shareAll as shareAllItems,
-	type ShareResult,
-} from '@/lib/shareUtils';
+import { buildOutputFile, shareFiles, type ShareResult } from '@/lib/shareUtils';
 
-// ── Persistence ──────────────────────────────────────────────────────────────
-
-export const RESIZER_CONFIG_STORAGE_KEY = 'picedit:resizer-config:v1';
-
-const VALID_METHODS = new Set<ResizerConfig['method']>(['dimensions', 'percentage', 'preset']);
-const VALID_FITS = new Set<ResizerConfig['fit']>(['contain', 'cover', 'stretch']);
-const VALID_OUTPUT_FORMATS = new Set<ResizerConfig['outputFormat']>([
-	'preserve',
-	'jpeg',
-	'png',
-	'webp',
-]);
-const VALID_PRESET_IDS = new Set(RESIZE_PRESETS.map((p) => p.id));
-
-function clampInt(value: unknown, min: number, max: number, fallback: number): number {
-	if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
-	return Math.max(min, Math.min(max, Math.round(value)));
-}
-
-function clampFloat(value: unknown, min: number, max: number, fallback: number): number {
-	if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
-	return Math.max(min, Math.min(max, value));
-}
-
-export function sanitizeResizerConfig(
-	raw: Partial<ResizerConfig>,
-	defaults: ResizerConfig,
-): ResizerConfig {
-	return {
-		method:
-			typeof raw.method === 'string' &&
-			VALID_METHODS.has(raw.method as ResizerConfig['method'])
-				? (raw.method as ResizerConfig['method'])
-				: defaults.method,
-		width: clampInt(raw.width, 1, 16384, defaults.width),
-		height: clampInt(raw.height, 1, 16384, defaults.height),
-		lockAspectRatio:
-			typeof raw.lockAspectRatio === 'boolean'
-				? raw.lockAspectRatio
-				: defaults.lockAspectRatio,
-		percentage: clampInt(raw.percentage, 1, 500, defaults.percentage),
-		presetId:
-			typeof raw.presetId === 'string' &&
-			(raw.presetId === '' || VALID_PRESET_IDS.has(raw.presetId))
-				? raw.presetId
-				: defaults.presetId,
-		fit:
-			typeof raw.fit === 'string' && VALID_FITS.has(raw.fit as ResizerConfig['fit'])
-				? (raw.fit as ResizerConfig['fit'])
-				: defaults.fit,
-		outputFormat:
-			typeof raw.outputFormat === 'string' &&
-			VALID_OUTPUT_FORMATS.has(raw.outputFormat as ResizerConfig['outputFormat'])
-				? (raw.outputFormat as ResizerConfig['outputFormat'])
-				: defaults.outputFormat,
-		quality: clampFloat(raw.quality, 0.1, 1, defaults.quality),
-	};
-}
-
-// ── Return type ──────────────────────────────────────────────────────────────
-
-/** Per-image dimension overrides (from visual resizer adjustments) */
-export type PerImageDims = Map<
-	string,
-	{ width: number; height: number; cropX?: number; cropY?: number }
->;
+export { RESIZER_CONFIG_STORAGE_KEY, sanitizeResizerConfig };
+export type { PerImageDims };
 
 export interface UseResizeReturn {
 	items: ResizeItem[];
@@ -121,20 +62,39 @@ export interface UseResizeReturn {
 		formattedResized: string;
 	};
 	getOutputDimensions: (item: ResizeItem) => { width: number; height: number };
-	/** Per-image dimension overrides — set by visual resizer, used at resize/download time */
 	perImageDims: PerImageDims;
 	setPerImageDims: (
 		id: string,
 		width: number,
 		height: number,
-		cropX?: number,
-		cropY?: number,
+		crop?: CropRect,
+		focalPoint?: FocalPoint,
 	) => void;
+	setFocalPoint: (id: string, focalPoint: FocalPoint | null) => void;
 	clearPerImageDims: (id: string) => void;
-	clearAllPerImageDims: () => void;
+	clearAllPerImageDims: (preserveFocalPoints?: boolean) => void;
 }
 
-// ── Hook ─────────────────────────────────────────────────────────────────────
+function buildItemFilename(
+	item: ResizeItem,
+	config: ResizerConfig,
+	index: number,
+	total: number,
+): string {
+	const result = item.result;
+	const preset = config.method === 'preset' ? findPreset(config.presetId) : undefined;
+	return formatFilenameTemplate(config.filenameTemplate, {
+		originalName: item.file.name,
+		preset:
+			preset?.id ?? (config.method === 'percentage' ? `${config.percentage}pct` : 'resized'),
+		platform: preset?.platform ?? 'custom',
+		width: result?.width ?? config.width,
+		height: result?.height ?? config.height,
+		index,
+		total,
+		ext: result?.format ?? 'jpg',
+	});
+}
 
 export function useResize(): UseResizeReturn {
 	const { config, setConfig, resetConfig, isHydrated } = usePersistedConfig<ResizerConfig>(
@@ -145,13 +105,11 @@ export function useResize(): UseResizeReturn {
 	const canShare = useCanShareFiles();
 	const idCounter = useRef(0);
 
-	// ── Init resize worker pool on mount, cleanup on unmount ──────────
 	useEffect(() => {
 		initResizeWorkers();
 		return () => terminateResizeWorkers();
 	}, []);
 
-	/** Per-image dimension overrides from visual resizer adjustments */
 	const [perImageDims, setPerImageDimsState] = useState<PerImageDims>(() => new Map());
 	const perImageDimsRef = useRef(perImageDims);
 	useEffect(() => {
@@ -159,20 +117,51 @@ export function useResize(): UseResizeReturn {
 	}, [perImageDims]);
 
 	const setPerImageDims = useCallback(
-		(id: string, width: number, height: number, cropX?: number, cropY?: number) => {
+		(id: string, width: number, height: number, crop?: CropRect, focalPoint?: FocalPoint) => {
 			setPerImageDimsState((prev) => {
 				const next = new Map(prev);
+				const existing = prev.get(id);
+				const resolvedFocal = focalPoint ?? existing?.focalPoint;
 				next.set(id, {
 					width,
 					height,
-					...(cropX !== undefined ? { cropX } : {}),
-					...(cropY !== undefined ? { cropY } : {}),
+					...(crop !== undefined ? { crop } : {}),
+					...(resolvedFocal !== undefined ? { focalPoint: resolvedFocal } : {}),
 				});
 				return next;
 			});
 		},
 		[],
 	);
+
+	const setFocalPoint = useCallback((id: string, focalPoint: FocalPoint | null) => {
+		setPerImageDimsState((prev) => {
+			const next = new Map(prev);
+			const existing = prev.get(id);
+			if (focalPoint === null) {
+				if (!existing) return prev;
+				if (!existing.crop && existing.width <= 0) {
+					next.delete(id);
+				} else {
+					next.set(id, {
+						width: existing.width,
+						height: existing.height,
+						...(existing.crop !== undefined ? { crop: existing.crop } : {}),
+					});
+				}
+				return next;
+			}
+			next.set(id, {
+				width: existing?.width ?? 0,
+				height: existing?.height ?? 0,
+				focalPoint: {
+					x: Math.max(0, Math.min(1, focalPoint.x)),
+					y: Math.max(0, Math.min(1, focalPoint.y)),
+				},
+			});
+			return next;
+		});
+	}, []);
 
 	const clearPerImageDims = useCallback((id: string) => {
 		setPerImageDimsState((prev) => {
@@ -183,8 +172,18 @@ export function useResize(): UseResizeReturn {
 		});
 	}, []);
 
-	const clearAllPerImageDims = useCallback(() => {
-		setPerImageDimsState((prev) => (prev.size === 0 ? prev : new Map()));
+	const clearAllPerImageDims = useCallback((preserveFocalPoints = false) => {
+		setPerImageDimsState((prev) => {
+			if (prev.size === 0) return prev;
+			if (!preserveFocalPoints) return new Map();
+			const next: PerImageDims = new Map();
+			for (const [id, entry] of prev.entries()) {
+				if (entry.focalPoint) {
+					next.set(id, { width: 0, height: 0, focalPoint: entry.focalPoint });
+				}
+			}
+			return next;
+		});
 	}, []);
 
 	const configRef = useRef(config);
@@ -192,7 +191,8 @@ export function useResize(): UseResizeReturn {
 		configRef.current = config;
 	}, [config]);
 
-	// ── Process function ──────────────────────────────────────────────────
+	const itemsRef = useRef<ResizeItem[]>([]);
+
 	const processFn = useCallback(
 		async (
 			item: ResizeItem,
@@ -201,45 +201,20 @@ export function useResize(): UseResizeReturn {
 		): Promise<Partial<ResizeItem>> => {
 			if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
 
-			// Build effective config: apply per-image dimension overrides if available
 			let effectiveConfig = configRef.current;
-			const dims = perImageDimsRef.current.get(item.id);
-			let crop: { x: number; y: number; w: number; h: number } | undefined;
-			if (dims) {
-				// Visual resizer already handles aspect ratio during drag —
-				// these ARE the exact desired output dims. Override lockAspectRatio
-				// so calculateOutputDimensions doesn't apply contain-fit AGAIN.
+			const override = perImageDimsRef.current.get(item.id);
+			const crop = override?.crop;
+			const focalPoint = override?.focalPoint;
+
+			if (override && override.width > 0 && override.height > 0) {
 				effectiveConfig = {
 					...effectiveConfig,
 					method: 'dimensions' as const,
-					width: dims.width,
-					height: dims.height,
+					width: override.width,
+					height: override.height,
 					lockAspectRatio: false,
+					fit: override.crop ? 'cover' : effectiveConfig.fit,
 				};
-				// If crop coordinates are set, build crop region in original-image pixels
-				if (
-					dims.cropX !== undefined &&
-					dims.cropX !== null &&
-					dims.cropY !== undefined &&
-					dims.cropY !== null
-				) {
-					const clampedW = Math.max(
-						1,
-						Math.min(Math.round(dims.width), item.originalWidth),
-					);
-					const clampedH = Math.max(
-						1,
-						Math.min(Math.round(dims.height), item.originalHeight),
-					);
-					const maxX = Math.max(0, item.originalWidth - clampedW);
-					const maxY = Math.max(0, item.originalHeight - clampedH);
-					crop = {
-						x: Math.max(0, Math.min(Math.round(dims.cropX), maxX)),
-						y: Math.max(0, Math.min(Math.round(dims.cropY), maxY)),
-						w: clampedW,
-						h: clampedH,
-					};
-				}
 			}
 
 			const result = await resizeImageInWorker(
@@ -250,24 +225,41 @@ export function useResize(): UseResizeReturn {
 					onProgress(stage, percent);
 				},
 				crop,
+				focalPoint,
+				signal,
 			);
 
-			if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+			if (signal.aborted) {
+				if (result.dataUrl.startsWith('blob:')) URL.revokeObjectURL(result.dataUrl);
+				throw new DOMException('Cancelled', 'AbortError');
+			}
+
+			// Revoke prior result Object URL on retry/re-resize
+			const prevUrl = itemsRef.current.find((i) => i.id === item.id)?.result?.dataUrl;
+			if (prevUrl && prevUrl !== result.dataUrl && prevUrl.startsWith('blob:')) {
+				URL.revokeObjectURL(prevUrl);
+			}
+
 			return { result };
 		},
 		[],
 	);
 
-	// ── Cleanup callbacks ─────────────────────────────────────────────────
 	const handleRemove = useCallback((item: ResizeItem) => {
 		cleanupItemUrls(item);
+		setPerImageDimsState((prev) => {
+			if (!prev.has(item.id)) return prev;
+			const next = new Map(prev);
+			next.delete(item.id);
+			return next;
+		});
 	}, []);
 
 	const handleClear = useCallback((allItems: ResizeItem[]) => {
 		cleanupAllItemUrls(allItems);
+		setPerImageDimsState(new Map());
 	}, []);
 
-	// ── Batch processor ───────────────────────────────────────────────────
 	const {
 		items,
 		processOne: resizeOne,
@@ -286,12 +278,17 @@ export function useResize(): UseResizeReturn {
 		onClear: handleClear,
 	});
 
-	const itemsRef = useRef(items);
 	useEffect(() => {
 		itemsRef.current = items;
 	}, [items]);
 
-	// ── Add files ─────────────────────────────────────────────────────────
+	// Cleanup all Object URLs on unmount
+	useEffect(() => {
+		return () => {
+			cleanupAllItemUrls(itemsRef.current);
+		};
+	}, []);
+
 	const addFiles = useCallback(
 		(files: File[]) => {
 			createThumbnailItems(
@@ -317,30 +314,58 @@ export function useResize(): UseResizeReturn {
 		[addItems],
 	);
 
-	// ── Downloads & Share ─────────────────────────────────────────────────
 	const downloadOne = useCallback((id: string) => {
-		downloadOneItem(itemsRef.current, id, 'resized');
+		const list = itemsRef.current;
+		const idx = list.findIndex((i) => i.id === id);
+		const item = list[idx];
+		if (!item?.result) return;
+		const name = buildItemFilename(item, configRef.current, idx + 1, list.length);
+		triggerBlobDownload(item.result.blob, name);
 	}, []);
 
 	const downloadAll = useCallback(async () => {
-		await downloadAllItems(itemsRef.current, 'resized', 'PicEdit-resized', downloadOne);
+		const done = itemsRef.current.filter((i) => i.status === 'done' && i.result);
+		if (done.length === 0) return;
+		if (done.length === 1) {
+			downloadOne(done[0]!.id);
+			return;
+		}
+		const entries = done.map((item, idx) => ({
+			name: buildItemFilename(item, configRef.current, idx + 1, done.length),
+			blob: item.result!.blob,
+		}));
+		const zipName = `PicEdit-resized-${Math.random().toString(36).slice(2, 8)}.zip`;
+		const streamed = await streamZipToFilePicker(entries, zipName);
+		if (streamed === 'saved' || streamed === 'cancelled') return;
+		const zip = await createZipFromBlobs(entries);
+		triggerBlobDownload(zip, zipName);
 	}, [downloadOne]);
 
 	const shareOne = useCallback(async (id: string): Promise<ShareResult> => {
-		const item = itemsRef.current.find((i) => i.id === id);
-		return shareOneItem(
-			itemsRef.current,
-			id,
-			'resized',
-			item ? `Resized: ${item.file.name}` : 'Resized image',
-		);
+		const list = itemsRef.current;
+		const idx = list.findIndex((i) => i.id === id);
+		const item = list[idx];
+		if (!item?.result) {
+			return { status: 'error', message: 'Processed file is not ready to share.' };
+		}
+		const name = buildItemFilename(item, configRef.current, idx + 1, list.length);
+		return shareFiles([buildOutputFile(item.result.blob, name, item.result.format)], {
+			title: `Resized: ${item.file.name}`,
+		});
 	}, []);
 
 	const shareAll = useCallback(async (): Promise<ShareResult> => {
-		return shareAllItems(itemsRef.current, 'resized', 'PicEdit Resized Images');
+		const done = itemsRef.current.filter((i) => i.status === 'done' && i.result);
+		if (done.length === 0) {
+			return { status: 'error', message: 'No completed files to share.' };
+		}
+		const files = done.map((item, idx) => {
+			const name = buildItemFilename(item, configRef.current, idx + 1, done.length);
+			return buildOutputFile(item.result!.blob, name, item.result!.format);
+		});
+		return shareFiles(files, { title: 'PicEdit Resized Images' });
 	}, []);
 
-	// ── Stats ─────────────────────────────────────────────────────────────
 	const stats = useMemo(() => {
 		const done = items.filter((i) => i.status === 'done' && i.result);
 		const totalOriginal = done.reduce((s, i) => s + i.result!.originalSize, 0);
@@ -354,31 +379,21 @@ export function useResize(): UseResizeReturn {
 		};
 	}, [items]);
 
-	const getOutputDimensions = useCallback(
-		(item: ResizeItem) => {
-			if (item.status === 'done' && item.result) {
-				return { width: item.result.width, height: item.result.height };
-			}
-			if (item.originalWidth === 0) return { width: 0, height: 0 };
-			// Check per-image overrides first — visual resizer dims are exact, no re-fitting
-			const dims = perImageDimsRef.current.get(item.id);
-			if (dims) {
-				return calculateOutputDimensions(item.originalWidth, item.originalHeight, {
-					...configRef.current,
-					method: 'dimensions' as const,
-					width: dims.width,
-					height: dims.height,
-					lockAspectRatio: false,
-				});
-			}
-			return calculateOutputDimensions(
-				item.originalWidth,
-				item.originalHeight,
-				configRef.current,
-			);
-		},
-		[], // stable — reads config from ref
-	);
+	const getOutputDimensions = useCallback((item: ResizeItem) => {
+		if (item.status === 'done' && item.result) {
+			return { width: item.result.width, height: item.result.height };
+		}
+		if (item.originalWidth === 0) return { width: 0, height: 0 };
+		const override = perImageDimsRef.current.get(item.id);
+		if (override && override.width > 0 && override.height > 0) {
+			return { width: override.width, height: override.height };
+		}
+		return calculateOutputDimensions(
+			item.originalWidth,
+			item.originalHeight,
+			configRef.current,
+		);
+	}, []);
 
 	const processingIds = useMemo(
 		() => items.filter((i) => i.status === 'processing').map((i) => i.id),
@@ -411,6 +426,7 @@ export function useResize(): UseResizeReturn {
 		getOutputDimensions,
 		perImageDims,
 		setPerImageDims,
+		setFocalPoint,
 		clearPerImageDims,
 		clearAllPerImageDims,
 	};

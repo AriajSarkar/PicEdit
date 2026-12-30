@@ -1,81 +1,236 @@
 /**
- * Resize Worker Bridge — thin wrapper around WorkerPoolBridge.
+ * Resize Worker Bridge — single shared `WorkerPoolBridge` for resize,
+ * multi-platform packs, carousel slicing, and saliency heatmap requests.
  *
- * Spawns a pool of Web Workers (2–4) for parallel image resizing.
- * Falls back to main-thread resize if workers are unavailable.
+ * Returns revocable `blob:` Object URLs (zero base64 dataUrl overhead!).
  */
 
-import type { ResizerConfig, ResizeResult } from '@/features/img-resizer/types';
+import type {
+	CarouselSliceOutput,
+	CropRect,
+	FocalPoint,
+	PackOutputItem,
+	ResizerConfig,
+	ResizeResult,
+	TargetCompliance,
+} from '@/features/img-resizer/types';
 import { WorkerPoolBridge } from '@/lib/workerPoolBridge';
 
-// ── Bridge instance ─────────────────────────────────────────────────────────
+export type { CropRect };
 
-const bridge = new WorkerPoolBridge<ResizeResult>({
+export interface SaliencyResult {
+	heatmap: Uint8Array;
+	suggestedCrop?: CropRect | undefined;
+}
+
+type BridgePayload =
+	| { kind: 'resize'; data: ResizeResult }
+	| { kind: 'pack'; data: PackOutputItem[] }
+	| { kind: 'carousel'; data: CarouselSliceOutput[] }
+	| { kind: 'saliency'; data: SaliencyResult };
+
+interface RawPackWire {
+	presetId: string;
+	label: string;
+	platform: string;
+	width: number;
+	height: number;
+	format: string;
+	arrayBuf: ArrayBuffer;
+	newSize: number;
+	targetCompliance?: TargetCompliance | undefined;
+}
+
+interface RawCarouselWire {
+	index: number;
+	total: number;
+	width: number;
+	height: number;
+	format: string;
+	arrayBuf: ArrayBuffer;
+	newSize: number;
+}
+
+const bridge = new WorkerPoolBridge<BridgePayload>({
+	scope: 'img-resizer',
 	workerFactory: () =>
 		new Worker(new URL('./resizeWorker.ts', import.meta.url), { type: 'module' }),
 	wasmJsPath: '/wasm/resizer/resizer.js',
 	wasmBgPath: '/wasm/resizer/resizer_bg.wasm',
 	messageType: 'resize',
 	transformResult: (r) => {
-		// Reconstruct Blob from transferred ArrayBuffer
-		const blob = new Blob([r.arrayBuf as ArrayBuffer], {
-			type: `image/${r.format}`,
-		});
+		const kind = r.kind as BridgePayload['kind'];
+
+		if (kind === 'pack') {
+			const rawItems = (r.items as RawPackWire[] | undefined) ?? [];
+			const data: PackOutputItem[] = rawItems.map((item) => {
+				const blob = new Blob([item.arrayBuf], { type: `image/${item.format}` });
+				return {
+					presetId: item.presetId,
+					label: item.label,
+					platform: item.platform,
+					width: item.width,
+					height: item.height,
+					format: item.format,
+					blob,
+					url: URL.createObjectURL(blob),
+					newSize: item.newSize,
+					...(item.targetCompliance !== undefined
+						? { targetCompliance: item.targetCompliance }
+						: {}),
+				};
+			});
+			return { kind: 'pack', data };
+		}
+
+		if (kind === 'carousel') {
+			const rawItems = (r.items as RawCarouselWire[] | undefined) ?? [];
+			const data: CarouselSliceOutput[] = rawItems.map((item) => {
+				const blob = new Blob([item.arrayBuf], { type: `image/${item.format}` });
+				return {
+					index: item.index,
+					total: item.total,
+					width: item.width,
+					height: item.height,
+					format: item.format,
+					blob,
+					url: URL.createObjectURL(blob),
+					newSize: item.newSize,
+				};
+			});
+			return { kind: 'carousel', data };
+		}
+
+		if (kind === 'saliency') {
+			const heatmap = new Uint8Array(r.heatmapBuf as ArrayBuffer);
+			const suggestedCrop = r.suggestedCrop as CropRect | undefined;
+			return {
+				kind: 'saliency',
+				data: {
+					heatmap,
+					...(suggestedCrop !== undefined ? { suggestedCrop } : {}),
+				},
+			};
+		}
+
+		const format = r.format as string;
+		const blob = new Blob([r.arrayBuf as ArrayBuffer], { type: `image/${format}` });
+		const targetCompliance = r.targetCompliance as TargetCompliance | undefined;
 		return {
-			blob,
-			dataUrl: r.dataUrl as string,
-			width: r.width as number,
-			height: r.height as number,
-			originalSize: r.originalSize as number,
-			newSize: r.newSize as number,
-			format: r.format as string,
+			kind: 'resize',
+			data: {
+				blob,
+				dataUrl: URL.createObjectURL(blob),
+				width: r.width as number,
+				height: r.height as number,
+				originalSize: r.originalSize as number,
+				newSize: r.newSize as number,
+				format,
+				...(targetCompliance !== undefined ? { targetCompliance } : {}),
+			},
 		};
 	},
 });
 
-// ── Types ───────────────────────────────────────────────────────────────────
-
-/** Crop region in original-image pixels (optional). */
-export interface CropRect {
-	x: number;
-	y: number;
-	w: number;
-	h: number;
-}
-
-// ── Public API ──────────────────────────────────────────────────────────────
-
-/**
- * Initialize the resize worker pool.
- * Safe to call multiple times — returns cached promise.
- */
 export function initResizeWorkers(): Promise<boolean> {
 	return bridge.init();
 }
 
-/**
- * Resize a single image file in a background worker.
- * Falls back to main-thread resize if workers are unavailable.
- */
 export async function resizeImageInWorker(
 	file: File,
 	config: ResizerConfig,
 	onProgress?: (stage: string, percent: number) => void,
 	crop?: CropRect,
+	focalPoint?: FocalPoint,
+	signal?: AbortSignal,
 ): Promise<ResizeResult> {
-	const result = await bridge.execute({ file, config, crop }, onProgress);
+	const result = await bridge.execute(
+		{ file, config, crop, focalPoint },
+		onProgress,
+		undefined,
+		undefined,
+		{ messageType: 'resize', signal },
+	);
 	if (result === null) {
-		// Workers unavailable — fall back to main-thread resize
-		console.warn('[resizer] No workers available, falling back to main thread');
-		const { resizeImage } = await import('./resizeUtils');
-		return resizeImage(file, config, onProgress, crop);
+		const { resizeImage } = await import('./resizeImage');
+		return resizeImage(file, config, onProgress, crop, focalPoint);
 	}
-	return result;
+	if (result.kind !== 'resize') {
+		throw new Error('Unexpected worker response kind');
+	}
+	return result.data;
 }
 
-/**
- * Terminate all workers and reset state. Call on unmount / cleanup.
- */
+export async function resizePackInWorker(
+	file: File,
+	config: ResizerConfig,
+	focalPoint?: FocalPoint,
+	onProgress?: (stage: string, percent: number) => void,
+	signal?: AbortSignal,
+): Promise<PackOutputItem[]> {
+	const result = await bridge.execute(
+		{ file, config, focalPoint },
+		onProgress,
+		undefined,
+		undefined,
+		{ messageType: 'pack', signal },
+	);
+	if (result === null) {
+		const { runMainThreadPack } = await import('./resizeImage');
+		return runMainThreadPack(file, config, focalPoint, onProgress);
+	}
+	if (result.kind !== 'pack') {
+		throw new Error('Unexpected worker response kind');
+	}
+	return result.data;
+}
+
+export async function sliceCarouselInWorker(
+	file: File,
+	config: ResizerConfig,
+	focalPoint?: FocalPoint,
+	onProgress?: (stage: string, percent: number) => void,
+	signal?: AbortSignal,
+): Promise<CarouselSliceOutput[]> {
+	const result = await bridge.execute(
+		{ file, config, focalPoint },
+		onProgress,
+		undefined,
+		undefined,
+		{ messageType: 'carousel', signal },
+	);
+	if (result === null) {
+		const { runMainThreadCarousel } = await import('./resizeImage');
+		return runMainThreadCarousel(file, config, focalPoint, onProgress);
+	}
+	if (result.kind !== 'carousel') {
+		throw new Error('Unexpected worker response kind');
+	}
+	return result.data;
+}
+
+export async function computeSaliencyInWorker(
+	file: File,
+	targetW?: number,
+	targetH?: number,
+): Promise<SaliencyResult> {
+	const result = await bridge.execute(
+		{ file, targetW, targetH },
+		undefined,
+		undefined,
+		undefined,
+		{ messageType: 'saliency' },
+	);
+	if (result === null) {
+		const { runMainThreadSaliency } = await import('./resizeImage');
+		return runMainThreadSaliency(file, targetW, targetH);
+	}
+	if (result.kind !== 'saliency') {
+		throw new Error('Unexpected worker response kind');
+	}
+	return result.data;
+}
+
 export function terminateResizeWorkers(): void {
 	bridge.terminate();
 }

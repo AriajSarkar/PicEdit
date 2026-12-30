@@ -1,0 +1,321 @@
+'use client';
+
+import { memo, useId } from 'react';
+import type {
+	ClassicCutoutConfig,
+	RefinementConfig,
+	RemovalMode,
+	TouchUpTool,
+	WandConfig,
+} from '@/features/bg-remover/types';
+
+interface SliderRowProps {
+	label: string;
+	valueLabel: string;
+	min: number;
+	max: number;
+	step?: number;
+	value: number;
+	disabled?: boolean;
+	onChange: (value: number) => void;
+}
+
+function SliderRow({
+	label,
+	valueLabel,
+	min,
+	max,
+	step = 1,
+	value,
+	disabled,
+	onChange,
+}: SliderRowProps) {
+	const id = useId();
+	return (
+		<div>
+			<div className="mb-1 flex justify-between text-xs">
+				<label htmlFor={id} className="text-muted">
+					{label}
+				</label>
+				<span className="text-accent-text font-mono">{valueLabel}</span>
+			</div>
+			<input
+				id={id}
+				type="range"
+				min={min}
+				max={max}
+				step={step}
+				disabled={disabled}
+				value={value}
+				onChange={(e) => onChange(Number(e.target.value))}
+				className="accent-accent w-full disabled:opacity-50"
+			/>
+		</div>
+	);
+}
+
+interface ToggleRowProps {
+	label: string;
+	checked: boolean;
+	disabled?: boolean;
+	onChange: (checked: boolean) => void;
+}
+
+function ToggleRow({ label, checked, disabled, onChange }: ToggleRowProps) {
+	return (
+		<label className="text-secondary flex min-h-9 cursor-pointer items-center justify-between gap-2 text-xs">
+			<span>{label}</span>
+			<input
+				type="checkbox"
+				checked={checked}
+				disabled={disabled}
+				onChange={(e) => onChange(e.target.checked)}
+				className="accent-accent h-4 w-4 rounded"
+			/>
+		</label>
+	);
+}
+
+interface EdgeRefinementPanelProps {
+	mode: RemovalMode;
+	hasRawBuffers: boolean;
+	isRefining: boolean;
+	disabled: boolean;
+	classic: ClassicCutoutConfig;
+	onClassicChange: (patch: Partial<ClassicCutoutConfig>) => void;
+	refinement: RefinementConfig;
+	onRefinementChange: (patch: Partial<RefinementConfig>) => void;
+	wand: WandConfig;
+	onWandChange: (patch: Partial<WandConfig>) => void;
+	activeTool: TouchUpTool;
+	onToolChange: (tool: TouchUpTool) => void;
+	brushSize: number;
+	onBrushSizeChange: (size: number) => void;
+	canUndoLocks: boolean;
+	hasLocks: boolean;
+	onUndoLocks: () => void;
+	onResetLocks: () => void;
+}
+
+const TOOL_OPTIONS: { id: TouchUpTool; label: string; title: string }[] = [
+	{ id: 'none', label: 'Split', title: 'Compare before and after' },
+	{ id: 'keep', label: 'Keep', title: 'Paint pixels to force keep (foreground)' },
+	{ id: 'erase', label: 'Erase', title: 'Paint pixels to force erase (background)' },
+	{ id: 'wand', label: 'Wand', title: 'Click a color region to erase matching pixels' },
+];
+
+export const EdgeRefinementPanel = memo(function EdgeRefinementPanel({
+	mode,
+	hasRawBuffers,
+	isRefining,
+	disabled,
+	classic,
+	onClassicChange,
+	refinement,
+	onRefinementChange,
+	wand,
+	onWandChange,
+	activeTool,
+	onToolChange,
+	brushSize,
+	onBrushSizeChange,
+	canUndoLocks,
+	hasLocks,
+	onUndoLocks,
+	onResetLocks,
+}: EdgeRefinementPanelProps) {
+	const isInstant = mode === 'instant';
+	const controlsDisabled = disabled || !hasRawBuffers;
+
+	return (
+		<div className="bg-surface border-border space-y-4 rounded-2xl border p-4">
+			<div className="flex items-center justify-between gap-2">
+				<h2 className="text-foreground text-sm font-medium">Refinement & Touch-Up</h2>
+				{isRefining && <span className="text-accent-text text-[11px]">Updating…</span>}
+			</div>
+
+			{!hasRawBuffers && (
+				<p className="text-muted bg-elevated border-border rounded-lg border px-3 py-2 text-[11px] leading-relaxed">
+					Re-process this image to unlock non-destructive sliders and Keep / Erase / Wand
+					tools.
+				</p>
+			)}
+
+			{isInstant && (
+				<div className="border-border/70 space-y-3 border-b pb-4">
+					<span className="text-secondary block text-xs font-medium">
+						Instant Classic Cutout (0 MB)
+					</span>
+					<SliderRow
+						label="Tolerance"
+						valueLabel={`${Math.round(classic.tolerance)} ΔE`}
+						min={2}
+						max={60}
+						value={classic.tolerance}
+						disabled={controlsDisabled}
+						onChange={(tolerance) => onClassicChange({ tolerance })}
+					/>
+					<SliderRow
+						label="Edge softness"
+						valueLabel={`${Math.round(classic.softness)}`}
+						min={0}
+						max={40}
+						value={classic.softness}
+						disabled={controlsDisabled}
+						onChange={(softness) => onClassicChange({ softness })}
+					/>
+					<SliderRow
+						label="Chroma despill"
+						valueLabel={`${Math.round(classic.despillStrength * 100)}%`}
+						min={0}
+						max={100}
+						step={5}
+						value={Math.round(classic.despillStrength * 100)}
+						disabled={controlsDisabled}
+						onChange={(v) => onClassicChange({ despillStrength: v / 100 })}
+					/>
+					<ToggleRow
+						label="Remove interior holes (O, A, loops)"
+						checked={classic.removeHoles}
+						disabled={controlsDisabled}
+						onChange={(removeHoles) => onClassicChange({ removeHoles })}
+					/>
+				</div>
+			)}
+
+			<div className="space-y-3">
+				<span className="text-secondary block text-xs font-medium">Edge Refinement</span>
+				<SliderRow
+					label="Color decontamination"
+					valueLabel={`${Math.round(refinement.decontamStrength * 100)}%`}
+					min={0}
+					max={100}
+					step={5}
+					value={Math.round(refinement.decontamStrength * 100)}
+					disabled={controlsDisabled}
+					onChange={(v) => onRefinementChange({ decontamStrength: v / 100 })}
+				/>
+				<SliderRow
+					label="Edge smooth (band only)"
+					valueLabel={`${refinement.featherRadius}px`}
+					min={0}
+					max={5}
+					value={refinement.featherRadius}
+					disabled={controlsDisabled}
+					onChange={(featherRadius) => onRefinementChange({ featherRadius })}
+				/>
+				<SliderRow
+					label="Expand / Choke"
+					valueLabel={`${refinement.chokePx > 0 ? `+${refinement.chokePx}` : refinement.chokePx}px`}
+					min={-5}
+					max={5}
+					value={refinement.chokePx}
+					disabled={controlsDisabled}
+					onChange={(chokePx) => onRefinementChange({ chokePx })}
+				/>
+				<div className="space-y-1 pt-1">
+					<ToggleRow
+						label="Hard Edge / Logo mode"
+						checked={refinement.hardEdgeLogo}
+						disabled={controlsDisabled}
+						onChange={(hardEdgeLogo) => onRefinementChange({ hardEdgeLogo })}
+					/>
+					<ToggleRow
+						label="Shared Matting (hair detail)"
+						checked={refinement.useSharedMatting}
+						disabled={controlsDisabled}
+						onChange={(useSharedMatting) => onRefinementChange({ useSharedMatting })}
+					/>
+					{!isInstant && (
+						<ToggleRow
+							label="Low-light pre-enhance (re-run AI)"
+							checked={refinement.enablePreProcess}
+							disabled={disabled}
+							onChange={(enablePreProcess) =>
+								onRefinementChange({ enablePreProcess })
+							}
+						/>
+					)}
+				</div>
+			</div>
+
+			<div className="border-border/70 space-y-3 border-t pt-4">
+				<div className="flex items-center justify-between gap-2">
+					<span className="text-secondary text-xs font-medium">Touch-Up Tools</span>
+					<div className="flex items-center gap-1.5">
+						<button
+							type="button"
+							disabled={controlsDisabled || !canUndoLocks}
+							onClick={onUndoLocks}
+							className="text-muted hover:text-foreground border-border min-h-8 rounded-md border px-2 py-1 text-[11px] transition-colors hover:bg-white/5 disabled:opacity-40"
+						>
+							Undo
+						</button>
+						<button
+							type="button"
+							disabled={controlsDisabled || !hasLocks}
+							onClick={onResetLocks}
+							className="text-muted hover:text-foreground border-border min-h-8 rounded-md border px-2 py-1 text-[11px] transition-colors hover:bg-white/5 disabled:opacity-40"
+						>
+							Reset
+						</button>
+					</div>
+				</div>
+
+				<div
+					className="grid grid-cols-4 gap-1 rounded-lg bg-white/5 p-0.5"
+					role="group"
+					aria-label="Touch-up tool"
+				>
+					{TOOL_OPTIONS.map((tool) => (
+						<button
+							type="button"
+							key={tool.id}
+							disabled={tool.id !== 'none' && controlsDisabled}
+							onClick={() => onToolChange(tool.id)}
+							aria-pressed={activeTool === tool.id}
+							title={tool.title}
+							className={`min-h-10 rounded-md border px-2 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 sm:min-h-8 ${
+								activeTool === tool.id
+									? 'bg-accent/15 text-accent-text border-accent/30'
+									: 'text-muted hover:text-foreground border-transparent'
+							}`}
+						>
+							{tool.label}
+						</button>
+					))}
+				</div>
+
+				{(activeTool === 'keep' || activeTool === 'erase') && (
+					<SliderRow
+						label="Brush radius"
+						valueLabel={`${brushSize}px`}
+						min={4}
+						max={80}
+						step={2}
+						value={brushSize}
+						onChange={onBrushSizeChange}
+					/>
+				)}
+
+				{activeTool === 'wand' && (
+					<div className="space-y-2">
+						<SliderRow
+							label="Wand tolerance"
+							valueLabel={`${Math.round(wand.tolerance)} ΔE`}
+							min={4}
+							max={60}
+							value={wand.tolerance}
+							onChange={(tolerance) => onWandChange({ tolerance })}
+						/>
+						<ToggleRow
+							label="Contiguous region only"
+							checked={wand.contiguous}
+							onChange={(contiguous) => onWandChange({ contiguous })}
+						/>
+					</div>
+				)}
+			</div>
+		</div>
+	);
+});

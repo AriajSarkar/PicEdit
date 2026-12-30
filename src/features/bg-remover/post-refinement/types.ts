@@ -4,37 +4,115 @@ export interface PostProcessingConfig {
 	guideRadius: number;
 	/** Guided filter regularization epsilon (default 0.01) */
 	guideEps: number;
-	/** Sobel edge strength threshold for refinement (default 10) */
+	/** Scharr edge strength threshold for hard-edge/logo mode (default 12) */
 	edgeThreshold: number;
-	/** Gaussian feathering radius for edge smoothing (default 2) */
+	/** Unknown-band feather radius (default 1, range 0..5) */
 	featherRadius: number;
+}
+
+export interface PostProcessV2Config extends PostProcessingConfig {
+	/** Unknown-band choke/expand in pixels (-5..+5) */
+	chokePx: number;
+	/** Germer et al. (2020) foreground decontamination strength (0..1, default 0.85) */
+	decontamStrength: number;
+	/** Opt-in Scharr hard-edge / logo sharpening (default false for hair/portraits) */
+	hardEdgeLogo: boolean;
+	/** Opt-in upgraded Shared Matting inside unknown band (default false) */
+	useSharedMatting: boolean;
+}
+
+export interface ClassicBgParams {
+	tolerance: number;
+	softness: number;
+	removeHoles: boolean;
+	despillStrength: number;
+}
+
+export interface MagicWandParams {
+	seedX: number;
+	seedY: number;
+	tolerance: number;
+	softness: number;
+	contiguous: boolean;
 }
 
 export const DEFAULT_POST_PROCESSING_CONFIG: PostProcessingConfig = {
 	enabled: true,
 	guideRadius: 8,
 	guideEps: 0.01,
-	edgeThreshold: 10,
-	featherRadius: 2,
+	edgeThreshold: 12,
+	featherRadius: 1,
 };
 
-export interface PostProcessMessage {
-	type: 'init' | 'process';
-	requestId?: number;
-	wasmJsUrl?: string;
-	wasmBgUrl?: string;
-	maskRgba?: ArrayBuffer;
-	originalRgba?: ArrayBuffer;
-	width?: number;
-	height?: number;
-	config?: PostProcessingConfig;
-}
+export const DEFAULT_POST_PROCESS_V2_CONFIG: PostProcessV2Config = {
+	...DEFAULT_POST_PROCESSING_CONFIG,
+	chokePx: 0,
+	decontamStrength: 0.85,
+	hardEdgeLogo: false,
+	useSharedMatting: false,
+};
 
-export interface PostProcessResult {
-	type: 'ready' | 'result' | 'error';
-	requestId?: number;
-	rgba?: ArrayBuffer;
-	width?: number;
-	height?: number;
-	message?: string;
-}
+export type PostProcessMessage =
+	| {
+			type: 'init';
+			wasmJsUrl: string;
+			wasmBgUrl: string;
+	  }
+	| {
+			type: 'process';
+			requestId: number;
+			maskRgba: ArrayBuffer;
+			originalRgba: ArrayBuffer;
+			width: number;
+			height: number;
+			config: PostProcessingConfig;
+	  }
+	| {
+			type: 'process_v2';
+			requestId: number;
+			maskRgba: ArrayBuffer;
+			originalRgba: ArrayBuffer;
+			lockMask: ArrayBuffer;
+			width: number;
+			height: number;
+			config: PostProcessV2Config;
+	  }
+	| {
+			type: 'decontaminate';
+			requestId: number;
+			rgba: ArrayBuffer;
+			width: number;
+			height: number;
+			strength: number;
+	  }
+	| {
+			type: 'classic';
+			requestId: number;
+			rgba: ArrayBuffer;
+			width: number;
+			height: number;
+			params: ClassicBgParams;
+	  }
+	| {
+			type: 'wand';
+			requestId: number;
+			rgba: ArrayBuffer;
+			width: number;
+			height: number;
+			params: MagicWandParams;
+	  };
+
+export type PostProcessResult =
+	| { type: 'ready' }
+	| {
+			type: 'result';
+			requestId: number;
+			rgba: ArrayBuffer;
+			width: number;
+			height: number;
+	  }
+	| {
+			type: 'error';
+			requestId?: number;
+			message: string;
+	  };

@@ -54,8 +54,9 @@ function estimateCompressedSize(originalSize: number, config: CompressorConfig):
 	const baseRatio = FORMAT_RATIO[config.format] ?? 0.5;
 
 	if (config.format === 'png') {
-		const quantRatio = config.maxColors > 0 ? Math.max(0.3, config.maxColors / 256) : 1;
-		return Math.round(originalSize * baseRatio * quantRatio);
+		const quantRatio = config.maxColors > 0 ? Math.max(0.28, config.maxColors / 256) : 0.85;
+		const denoiseFactor = config.denoisePng ? 1 - config.optimizeStrength * 0.08 : 1;
+		return Math.max(Math.round(originalSize * baseRatio * quantRatio * denoiseFactor), 1024);
 	}
 
 	const qualityFactor = 0.15 + config.quality * 0.85;
@@ -133,6 +134,7 @@ export function useCompression(): UseCompressionReturn {
 	const [shareFeedback, setShareFeedback] = useState<ShareFeedback | null>(null);
 	const feedbackTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 	const idCounter = useRef(0);
+	const prevResultUrlsRef = useRef<Set<string>>(new Set());
 
 	useEffect(() => () => clearTimeout(feedbackTimerRef.current), []);
 
@@ -166,7 +168,12 @@ export function useCompression(): UseCompressionReturn {
 				},
 			);
 
-			if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+			if (signal.aborted) {
+				if (result.dataUrl.startsWith('blob:')) {
+					URL.revokeObjectURL(result.dataUrl);
+				}
+				throw new DOMException('Cancelled', 'AbortError');
+			}
 			return { result };
 		},
 		[],
@@ -174,10 +181,13 @@ export function useCompression(): UseCompressionReturn {
 
 	// ── URL cleanup callbacks ────────────────────────────────────────────
 	const handleRemove = useCallback((item: CompressionItem) => {
+		const resultUrl = item.result?.dataUrl;
+		if (resultUrl) prevResultUrlsRef.current.delete(resultUrl);
 		cleanupItemUrls(item);
 	}, []);
 
 	const handleClear = useCallback((allItems: CompressionItem[]) => {
+		prevResultUrlsRef.current.clear();
 		cleanupAllItemUrls(allItems);
 	}, []);
 
@@ -200,11 +210,35 @@ export function useCompression(): UseCompressionReturn {
 		onClear: handleClear,
 	});
 
-	// Stable ref to items for download helpers
+	// Stable ref to items for download helpers and unmount cleanup
 	const itemsRef = useRef(items);
 	useEffect(() => {
 		itemsRef.current = items;
+		const nextUrls = new Set<string>();
+		for (const item of items) {
+			const url = item.result?.dataUrl;
+			if (url && url.startsWith('blob:')) {
+				nextUrls.add(url);
+			}
+		}
+		for (const prevUrl of prevResultUrlsRef.current) {
+			if (!nextUrls.has(prevUrl)) {
+				URL.revokeObjectURL(prevUrl);
+			}
+		}
+		prevResultUrlsRef.current = nextUrls;
 	}, [items]);
+
+	useEffect(
+		() => () => {
+			cleanupAllItemUrls(itemsRef.current);
+			for (const url of prevResultUrlsRef.current) {
+				URL.revokeObjectURL(url);
+			}
+			prevResultUrlsRef.current.clear();
+		},
+		[],
+	);
 
 	// ── Add files (wraps addItems with File → CompressionItem mapping) ───
 	// Generates tiny 88px JPEG thumbnails at add-time so the list never renders
@@ -255,19 +289,14 @@ export function useCompression(): UseCompressionReturn {
 				text: result.message || 'Tap Share again to open the share sheet.',
 			});
 		} else if (result.status === 'unsupported') {
-			setShareFeedback({
-				type: 'info',
-				text:
-					result.message === 'Sharing files is not supported on this browser.' ||
-					!result.message
-						? DESKTOP_SHARE_HINT
-						: result.message,
-			});
+			const text =
+				!result.message ||
+				result.message === 'Sharing files is not supported on this browser.'
+					? DESKTOP_SHARE_HINT
+					: result.message;
+			setShareFeedback({ type: 'info', text });
 		} else {
-			setShareFeedback({
-				type: 'error',
-				text: result.message || 'Could not share image.',
-			});
+			setShareFeedback({ type: 'error', text: result.message || 'Could not share image.' });
 		}
 		feedbackTimerRef.current = setTimeout(() => setShareFeedback(null), 4000);
 	}, []);

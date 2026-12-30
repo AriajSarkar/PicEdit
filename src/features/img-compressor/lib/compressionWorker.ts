@@ -1,5 +1,6 @@
 /**
  * Compression Web Worker — offloads ALL heavy image processing off the main thread.
+ * Transfers raw ArrayBuffer bytes only (zero base64 dataUrl double-RAM copy).
  *
  * Messages:
  *  Main → Worker: { type: 'init', wasmJsUrl, wasmBgUrl, wasmModule? }
@@ -12,17 +13,18 @@
  */
 
 import type { CompressorWasmModule } from '@/types/wasm';
-
-interface CompressorConfig {
-	quality: number;
-	format: 'jpeg' | 'png' | 'webp';
-	enableWasmOptimize: boolean;
-	optimizeStrength: number;
-	maxColors: number;
-	verifySsim: boolean;
-	targetSize: number;
-	maxDimension: number;
-}
+import type {
+	CompressorConfig,
+	ContentClass,
+	TargetBudgetInfo,
+} from '@/features/img-compressor/types';
+import { parseClassificationJson } from '@/features/img-compressor/lib/compressorMeta';
+import {
+	computePerceptualMetrics,
+	decodeOrientedBitmap,
+	encodeJpegOrWebp,
+	encodePngV2,
+} from '@/features/img-compressor/lib/compressionEncode';
 
 let wasmModule: CompressorWasmModule | null = null;
 let initDone: Promise<boolean> | null = null;
@@ -35,63 +37,10 @@ function throwIfCancelled(id: number): void {
 	}
 }
 
-function getMimeType(format: string): string {
-	switch (format) {
-		case 'jpeg':
-			return 'image/jpeg';
-		case 'webp':
-			return 'image/webp';
-		case 'png':
-			return 'image/png';
-		default:
-			return 'image/jpeg';
-	}
-}
-
-function blobToDataUrl(blob: Blob): Promise<string> {
-	return new Promise((resolve, reject) => {
-		const reader = new FileReader();
-		reader.onload = () => resolve(reader.result as string);
-		reader.onerror = () => reject(new Error('Failed to read blob'));
-		reader.readAsDataURL(blob);
-	});
-}
-
-async function binarySearchQuality(
-	canvas: OffscreenCanvas,
-	mimeType: string,
-	targetSize: number,
-	maxIterations: number = 8,
-): Promise<Blob> {
-	let lo = 0.01;
-	let hi = 1.0;
-	let bestBlob = await canvas.convertToBlob({ type: mimeType, quality: lo });
-
-	for (let i = 0; i < maxIterations; i++) {
-		const mid = (lo + hi) / 2;
-		const blob = await canvas.convertToBlob({ type: mimeType, quality: mid });
-
-		if (blob.size <= targetSize) {
-			bestBlob = blob;
-			lo = mid;
-		} else {
-			if (blob.size < bestBlob.size) {
-				bestBlob = blob;
-			}
-			hi = mid;
-		}
-
-		if (Math.abs(blob.size - targetSize) / targetSize < 0.05) {
-			const currentDelta = Math.abs(blob.size - targetSize);
-			const bestDelta = Math.abs(bestBlob.size - targetSize);
-			if (currentDelta < bestDelta) {
-				bestBlob = blob;
-			}
-			break;
-		}
-	}
-
-	return bestBlob;
+function getMimeType(format: CompressorConfig['format']): string {
+	if (format === 'png') return 'image/png';
+	if (format === 'webp') return 'image/webp';
+	return 'image/jpeg';
 }
 
 async function processCompress(id: number, file: File, config: CompressorConfig) {
@@ -105,16 +54,19 @@ async function processCompress(id: number, file: File, config: CompressorConfig)
 	try {
 		throwIfCancelled(id);
 		postProgress('Loading image', 10);
-		bitmap = await createImageBitmap(file);
-		let { width, height } = bitmap;
+		bitmap = await decodeOrientedBitmap(file);
+		const origWidth = bitmap.width;
+		const origHeight = bitmap.height;
+		let width = origWidth;
+		let height = origHeight;
 
 		if (
 			config.maxDimension > 0 &&
 			(width > config.maxDimension || height > config.maxDimension)
 		) {
 			const scale = config.maxDimension / Math.max(width, height);
-			width = Math.round(width * scale);
-			height = Math.round(height * scale);
+			width = Math.max(1, Math.round(width * scale));
+			height = Math.max(1, Math.round(height * scale));
 		}
 
 		throwIfCancelled(id);
@@ -122,44 +74,47 @@ async function processCompress(id: number, file: File, config: CompressorConfig)
 
 		canvas = new OffscreenCanvas(width, height);
 		const ctx = canvas.getContext('2d');
-		if (!ctx) {
-			throw new Error('Failed to get 2D canvas context');
-		}
+		if (!ctx) throw new Error('Failed to get 2D canvas context');
 		ctx.drawImage(bitmap, 0, 0, width, height);
 		bitmap.close();
 		bitmap = null;
 
-		let imageData = ctx.getImageData(0, 0, width, height);
+		const imageData = ctx.getImageData(0, 0, width, height);
+		const rawRgba = new Uint8Array(imageData.data.buffer);
 
-		if (config.enableWasmOptimize && wasmModule) {
+		let contentClass: ContentClass | undefined;
+		if (wasmModule) {
+			try {
+				contentClass = parseClassificationJson(
+					wasmModule.classify_image(rawRgba, width, height),
+				)?.contentClass;
+			} catch {
+				// Classification is non-fatal
+			}
+		}
+
+		// Preserve untouched pre-optimization pixels only when metric verification is enabled.
+		const sourceRgbaForMetric =
+			config.verifySsim && wasmModule ? new Uint8Array(rawRgba) : null;
+
+		if (
+			config.format !== 'png' &&
+			config.enableWasmOptimize &&
+			wasmModule &&
+			config.optimizeStrength > 0
+		) {
 			try {
 				throwIfCancelled(id);
 				postProgress('Optimizing', 50);
-				const input = new Uint8Array(imageData.data.buffer);
 				const optimized = wasmModule.optimize_for_compression(
-					input,
+					rawRgba,
 					width,
 					height,
 					config.optimizeStrength,
 				);
-
-				let finalData = optimized;
-				if (config.format === 'png' && config.maxColors > 0) {
-					throwIfCancelled(id);
-					postProgress('Quantizing colors', 65);
-					finalData = wasmModule.quantize_colors(
-						finalData,
-						width,
-						height,
-						config.maxColors,
-					);
-				}
-
-				const copy = new Uint8ClampedArray(finalData.length);
-				copy.set(finalData);
-				const newImageData = new ImageData(copy, width, height);
-				ctx.putImageData(newImageData, 0, 0);
-				imageData = newImageData;
+				const copy = new Uint8ClampedArray(optimized.length);
+				copy.set(optimized);
+				ctx.putImageData(new ImageData(copy, width, height), 0, 0);
 			} catch (err) {
 				if (err instanceof DOMException && err.name === 'AbortError') throw err;
 				console.warn('[compression-worker] WASM optimization failed:', err);
@@ -167,74 +122,82 @@ async function processCompress(id: number, file: File, config: CompressorConfig)
 		}
 
 		throwIfCancelled(id);
-		postProgress('Encoding', 80);
+		postProgress('Encoding', 75);
 		const mimeType = getMimeType(config.format);
-		const quality = config.format === 'png' ? undefined : config.quality;
+		const keepColorProfile = config.metadataPolicy === 'keep-color-profile';
 
-		let blob: Blob;
-		if (config.targetSize > 0 && config.format !== 'png') {
-			blob = await binarySearchQuality(canvas, mimeType, config.targetSize);
-		} else {
-			blob = await canvas.convertToBlob(
-				quality !== undefined ? { type: mimeType, quality } : { type: mimeType },
+		let outputBytes: Uint8Array<ArrayBuffer>;
+		let targetBudget: TargetBudgetInfo | undefined;
+		let keptOriginal = false;
+		let metadataStripped = false;
+		let usedNativePng = false;
+
+		if (config.format === 'png') {
+			const res = await encodePngV2(
+				file,
+				canvas,
+				rawRgba,
+				width,
+				height,
+				origWidth,
+				origHeight,
+				config,
+				wasmModule,
+				keepColorProfile,
 			);
-		}
-		if (blob.size === 0) {
-			throw new Error('Canvas encoding produced an empty file.');
+			outputBytes = res.bytes;
+			keptOriginal = res.keptOriginal;
+			metadataStripped = res.metadataStripped;
+			usedNativePng = res.usedNativePng;
+		} else {
+			const res = await encodeJpegOrWebp(
+				canvas,
+				config,
+				mimeType,
+				wasmModule,
+				keepColorProfile,
+				() => throwIfCancelled(id),
+			);
+			outputBytes = res.bytes;
+			targetBudget = res.targetBudget;
+			metadataStripped = res.metadataStripped;
 		}
 
-		// Release source canvas immediately before SSIM decode/allocation.
+		// Release source canvas immediately before metric decode/allocation.
 		canvas.width = 0;
 		canvas.height = 0;
 		canvas = null;
 
 		throwIfCancelled(id);
-		postProgress('Finalizing', 90);
+		postProgress('Finalizing', 92);
 
 		let ssim: number | undefined;
-		if (config.verifySsim && wasmModule) {
-			let compressedBitmap: ImageBitmap | null = null;
-			let compCanvas: OffscreenCanvas | null = null;
-			try {
-				compressedBitmap = await createImageBitmap(blob);
-				compCanvas = new OffscreenCanvas(width, height);
-				const compCtx = compCanvas.getContext('2d');
-				if (compCtx) {
-					compCtx.drawImage(compressedBitmap, 0, 0, width, height);
-					const compData = compCtx.getImageData(0, 0, width, height);
-					ssim = wasmModule.calculate_ssim(
-						new Uint8Array(imageData.data.buffer),
-						new Uint8Array(compData.data.buffer),
-						width,
-						height,
-					);
-				}
-			} catch {
-				// SSIM is optional — don't block on failure
-			} finally {
-				compressedBitmap?.close();
-				if (compCanvas) {
-					compCanvas.width = 0;
-					compCanvas.height = 0;
-				}
-			}
+		let msSsim: number | undefined;
+		if (sourceRgbaForMetric && wasmModule) {
+			const metrics = await computePerceptualMetrics(
+				wasmModule,
+				outputBytes,
+				mimeType,
+				sourceRgbaForMetric,
+				width,
+				height,
+			);
+			ssim = metrics.ssim;
+			msSsim = metrics.msSsim;
 		}
 
 		throwIfCancelled(id);
-		const dataUrl = await blobToDataUrl(blob);
 		const originalSize = file.size;
-		const compressedSize = blob.size;
-		const arrayBuf = await blob.arrayBuffer();
+		const compressedSize = outputBytes.byteLength;
+		const arrayBuf: ArrayBuffer = outputBytes.buffer;
 
 		postProgress('Done', 100);
-
 		self.postMessage(
 			{
 				id,
 				type: 'result',
 				result: {
 					arrayBuf,
-					dataUrl,
 					width,
 					height,
 					originalSize,
@@ -243,6 +206,12 @@ async function processCompress(id: number, file: File, config: CompressorConfig)
 						originalSize > 0 ? (1 - compressedSize / originalSize) * 100 : 0,
 					format: config.format,
 					ssim,
+					msSsim,
+					contentClass,
+					targetBudget,
+					keptOriginal,
+					metadataStripped,
+					usedNativePng,
 				},
 			},
 			[arrayBuf],

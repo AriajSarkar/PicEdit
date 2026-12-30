@@ -1,322 +1,264 @@
 /**
- * Resize Web Worker — offloads ALL heavy image processing off the main thread.
+ * Resize Web Worker — offloads heavy resampling, smart cropping, smart fill,
+ * multi-platform packs, carousel slicing, and saliency heatmaps off the main thread.
  *
- * Pipeline per image:
- *  1. createImageBitmap (decode)
- *  2. Extract RGBA pixels via OffscreenCanvas
- *  3. WASM Lanczos3 resize (or Canvas fallback)
- *  4. Encode to target format blob
- *  5. Convert blob → dataUrl
- *  6. Transfer result back
- *
- * Messages:
- *  Main → Worker: { type: 'init', wasmJsUrl, wasmBgUrl }
- *  Main → Worker: { type: 'resize', id, file, config, effectiveConfig }
- *  Worker → Main: { type: 'ready' }
- *  Worker → Main: { type: 'init-error', message }
- *  Worker → Main: { id, type: 'progress', stage, percent }
- *  Worker → Main: { id, type: 'result', result }
- *  Worker → Main: { id, type: 'error', message }
+ * Uses zero-copy ArrayBuffer transfers (no base64 dataUrl bloat!).
  */
 
 import type { ResizerWasmModule } from '@/types/wasm';
-import type { ResizerConfig } from '../types';
-import { calculateOutputDimensions, getCoverTargetDimensions } from './dimensions';
+import type { CropRect, FocalPoint, ResizerConfig } from '../types';
+import { runCoreResize } from './resizeCore';
+import { runCoreCarousel, runCorePack, runCoreSaliency } from './resizeBatchOps';
 
-// ── WASM state ──────────────────────────────────────────────────────────────
+interface InitMessage {
+	type: 'init';
+	wasmJsUrl: string;
+	wasmBgUrl: string;
+	wasmModule?: WebAssembly.Module;
+}
 
-let wasmResize: ResizerWasmModule['resize_rgba'] | null = null;
+interface CancelMessage {
+	type: 'cancel';
+	id: number;
+}
+
+interface ResizeMessage {
+	type: 'resize';
+	id: number;
+	file: File;
+	config: ResizerConfig;
+	crop?: CropRect;
+	focalPoint?: FocalPoint;
+}
+
+interface PackMessage {
+	type: 'pack';
+	id: number;
+	file: File;
+	config: ResizerConfig;
+	focalPoint?: FocalPoint;
+}
+
+interface CarouselMessage {
+	type: 'carousel';
+	id: number;
+	file: File;
+	config: ResizerConfig;
+	focalPoint?: FocalPoint;
+}
+
+interface SaliencyMessage {
+	type: 'saliency';
+	id: number;
+	file: File;
+	targetW?: number;
+	targetH?: number;
+}
+
+type IncomingMessage =
+	| InitMessage
+	| CancelMessage
+	| ResizeMessage
+	| PackMessage
+	| CarouselMessage
+	| SaliencyMessage;
+
+let wasmMod: ResizerWasmModule | null = null;
 let initDone: Promise<boolean> | null = null;
+const cancelledIds = new Set<number>();
 
-// ── Canvas helpers (OffscreenCanvas — always available in worker) ────────────
-
-function bitmapToRGBA(bitmap: ImageBitmap): { data: Uint8Array; w: number; h: number } {
-	const w = bitmap.width;
-	const h = bitmap.height;
-	const canvas = new OffscreenCanvas(w, h);
-	const ctx = canvas.getContext('2d');
-	if (!ctx) throw new Error('Failed to get 2D context');
-	ctx.drawImage(bitmap, 0, 0);
-	const imgData = ctx.getImageData(0, 0, w, h);
-	return { data: new Uint8Array(imgData.data.buffer), w, h };
-}
-
-function rgbaToBlob(
-	rgba: Uint8Array,
-	w: number,
-	h: number,
-	mimeType: string,
-	quality?: number,
-): Promise<Blob> {
-	const canvas = new OffscreenCanvas(w, h);
-	const ctx = canvas.getContext('2d');
-	if (!ctx) throw new Error('Failed to get 2D context');
-	const copy = new Uint8ClampedArray(rgba.length);
-	copy.set(rgba);
-	ctx.putImageData(new ImageData(copy, w, h), 0, 0);
-	return canvas.convertToBlob(
-		quality !== undefined ? { type: mimeType, quality } : { type: mimeType },
-	);
-}
-
-function resolveOutputMime(config: ResizerConfig, originalType: string): string {
-	if (config.outputFormat === 'preserve') {
-		if (originalType === 'image/png') return 'image/png';
-		if (originalType === 'image/webp') return 'image/webp';
-		return 'image/jpeg';
-	}
-	const map: Record<string, string> = {
-		jpeg: 'image/jpeg',
-		png: 'image/png',
-		webp: 'image/webp',
+function makeCancelGuard(id: number): () => void {
+	return () => {
+		if (cancelledIds.has(id)) {
+			cancelledIds.delete(id);
+			throw new DOMException('Cancelled', 'AbortError');
+		}
 	};
-	return map[config.outputFormat] || 'image/jpeg';
 }
 
-function blobToDataUrl(blob: Blob): Promise<string> {
-	return new Promise((resolve, reject) => {
-		const reader = new FileReader();
-		reader.onload = () => resolve(reader.result as string);
-		reader.onerror = () => reject(new Error('Failed to read blob'));
-		reader.readAsDataURL(blob);
+function makeProgressPoster(id: number): (stage: string, percent: number) => void {
+	return (stage, percent) => {
+		self.postMessage({ id, type: 'progress', stage, percent });
+	};
+}
+
+function postError(id: number, err: unknown): void {
+	cancelledIds.delete(id);
+	self.postMessage({
+		id,
+		type: 'error',
+		message: err instanceof Error ? err.message : String(err),
 	});
 }
 
-// ── Resize implementations ──────────────────────────────────────────────────
-
-async function resizeWithWasm(
-	bitmap: ImageBitmap,
-	outW: number,
-	outH: number,
-	mimeType: string,
-	quality: number | undefined,
-	postProgress: (stage: string, percent: number) => void,
-): Promise<{ blob: Blob; width: number; height: number }> {
-	postProgress('Extracting pixels', 30);
-	const { data, w: srcW, h: srcH } = bitmapToRGBA(bitmap);
-	postProgress('WASM Lanczos3 resize', 50);
-	const resized = wasmResize!(data, srcW, srcH, outW, outH, 0);
-	postProgress('Encoding', 80);
-	const blob = await rgbaToBlob(resized, outW, outH, mimeType, quality);
-	return { blob, width: outW, height: outH };
-}
-
-async function resizeWithCanvas(
-	bitmap: ImageBitmap,
-	outW: number,
-	outH: number,
-	mimeType: string,
-	quality: number | undefined,
-	postProgress: (stage: string, percent: number) => void,
-): Promise<{ blob: Blob; width: number; height: number }> {
-	postProgress('Resizing (Canvas)', 40);
-	const canvas = new OffscreenCanvas(outW, outH);
-	const ctx = canvas.getContext('2d');
-	if (!ctx) throw new Error('Failed to get 2D context');
-	ctx.imageSmoothingEnabled = true;
-	ctx.imageSmoothingQuality = 'high';
-	ctx.drawImage(bitmap, 0, 0, outW, outH);
-	postProgress('Encoding', 80);
-	const blob = await canvas.convertToBlob(
-		quality !== undefined ? { type: mimeType, quality } : { type: mimeType },
-	);
-	return { blob, width: outW, height: outH };
-}
-
-async function resizeCoverWithCanvas(
-	bitmap: ImageBitmap,
-	targetW: number,
-	targetH: number,
-	mimeType: string,
-	quality: number | undefined,
-	postProgress: (stage: string, percent: number) => void,
-): Promise<{ blob: Blob; width: number; height: number }> {
-	postProgress('Resizing (cover)', 40);
-	const canvas = new OffscreenCanvas(targetW, targetH);
-	const ctx = canvas.getContext('2d');
-	if (!ctx) throw new Error('Failed to get 2D context');
-	ctx.imageSmoothingEnabled = true;
-	ctx.imageSmoothingQuality = 'high';
-	const scale = Math.max(targetW / bitmap.width, targetH / bitmap.height);
-	const scaledW = bitmap.width * scale;
-	const scaledH = bitmap.height * scale;
-	ctx.drawImage(bitmap, (targetW - scaledW) / 2, (targetH - scaledH) / 2, scaledW, scaledH);
-	postProgress('Encoding', 80);
-	const blob = await canvas.convertToBlob(
-		quality !== undefined ? { type: mimeType, quality } : { type: mimeType },
-	);
-	return { blob, width: targetW, height: targetH };
-}
-
-// ── Main resize orchestrator ────────────────────────────────────────────────
-
-async function processResize(
-	id: number,
-	file: File,
-	config: ResizerConfig,
-	crop?: { x: number; y: number; w: number; h: number },
-) {
-	const postProgress = (stage: string, percent: number) => {
-		self.postMessage({ id, type: 'progress', stage, percent });
-	};
-
-	let bitmap: ImageBitmap | null = null;
-	let fullBitmap: ImageBitmap | null = null;
+async function initWasm(msg: InitMessage): Promise<boolean> {
 	try {
-		postProgress('Loading image', 10);
-		// If crop is specified, extract only the crop region from the source image
-		let origWidth: number;
-		let origHeight: number;
-
-		if (crop && crop.w > 0 && crop.h > 0) {
-			// First decode full image to get dimensions
-			fullBitmap = await createImageBitmap(file);
-			// Clamp crop to image bounds
-			const cx = Math.max(0, Math.min(crop.x, fullBitmap.width));
-			const cy = Math.max(0, Math.min(crop.y, fullBitmap.height));
-			const cw = Math.min(crop.w, fullBitmap.width - cx);
-			const ch = Math.min(crop.h, fullBitmap.height - cy);
-			if (cw > 0 && ch > 0) {
-				// Extract cropped region
-				bitmap = await createImageBitmap(fullBitmap, cx, cy, cw, ch);
-				fullBitmap.close();
-				fullBitmap = null;
-			} else {
-				// Clamped crop region is empty — fall back to uncropped image
-				bitmap = fullBitmap;
-				fullBitmap = null;
+		const mod = (await import(
+			/* webpackIgnore: true */ /* turbopackIgnore: true */ msg.wasmJsUrl
+		)) as ResizerWasmModule;
+		if (msg.wasmModule) {
+			try {
+				await mod.default({ module_or_path: msg.wasmModule });
+			} catch {
+				await mod.default({ module_or_path: msg.wasmBgUrl });
 			}
-			origWidth = bitmap.width;
-			origHeight = bitmap.height;
 		} else {
-			bitmap = await createImageBitmap(file);
-			origWidth = bitmap.width;
-			origHeight = bitmap.height;
+			await mod.default({ module_or_path: msg.wasmBgUrl });
 		}
-
-		postProgress('Calculating dimensions', 20);
-		const { width: outW, height: outH } = calculateOutputDimensions(
-			origWidth,
-			origHeight,
-			config,
-		);
-		const mimeType = resolveOutputMime(config, file.type);
-		const quality = mimeType === 'image/png' ? undefined : config.quality;
-
-		let result: { blob: Blob; width: number; height: number };
-
-		// Cover mode needs separate handling
-		if (config.fit === 'cover' && config.method !== 'percentage') {
-			const { targetW, targetH } = getCoverTargetDimensions(config, outW, outH);
-			// Cover requires scale-and-crop semantics. Use the dedicated cover path.
-			result = await resizeCoverWithCanvas(
-				bitmap,
-				targetW,
-				targetH,
-				mimeType,
-				quality,
-				postProgress,
-			);
-		} else {
-			if (wasmResize) {
-				try {
-					result = await resizeWithWasm(
-						bitmap,
-						outW,
-						outH,
-						mimeType,
-						quality,
-						postProgress,
-					);
-				} catch {
-					result = await resizeWithCanvas(
-						bitmap,
-						outW,
-						outH,
-						mimeType,
-						quality,
-						postProgress,
-					);
-				}
-			} else {
-				result = await resizeWithCanvas(
-					bitmap,
-					outW,
-					outH,
-					mimeType,
-					quality,
-					postProgress,
-				);
-			}
-		}
-
-		postProgress('Finalizing', 90);
-
-		const dataUrl = await blobToDataUrl(result.blob);
-
-		postProgress('Done', 100);
-
-		// Transfer the blob's array buffer for zero-copy
-		const arrayBuf = await result.blob.arrayBuffer();
-
-		self.postMessage(
-			{
-				id,
-				type: 'result',
-				result: {
-					arrayBuf,
-					dataUrl,
-					width: result.width,
-					height: result.height,
-					originalSize: file.size,
-					newSize: result.blob.size,
-					format: mimeType.replace('image/', ''),
-				},
-			},
-			[arrayBuf],
-		);
-	} catch (err: unknown) {
-		self.postMessage({
-			id,
-			type: 'error',
-			message: err instanceof Error ? err.message : String(err),
-		});
-	} finally {
-		bitmap?.close();
-		fullBitmap?.close();
+		wasmMod = mod;
+		self.postMessage({ type: 'ready', hasWasm: true });
+		return true;
+	} catch {
+		wasmMod = null;
+		self.postMessage({ type: 'ready', hasWasm: false });
+		return false;
 	}
 }
 
-// ── Message handler ─────────────────────────────────────────────────────────
-
-self.onmessage = async (e: MessageEvent) => {
+self.onmessage = async (e: MessageEvent<IncomingMessage>) => {
 	const msg = e.data;
+	if (!msg) return;
 
-	// ── Init WASM ──────────────────────────────────────────────────────
 	if (msg.type === 'init') {
-		initDone = (async () => {
-			try {
-				const mod = (await import(
-					/* webpackIgnore: true */ /* turbopackIgnore: true */ msg.wasmJsUrl
-				)) as ResizerWasmModule;
-				await mod.default({ module_or_path: msg.wasmBgUrl });
-				wasmResize = mod.resize_rgba;
-				self.postMessage({ type: 'ready', hasWasm: true });
-				return true;
-			} catch {
-				// WASM not available — will use Canvas fallback
-				self.postMessage({ type: 'ready', hasWasm: false });
-				return false;
-			}
-		})();
+		initDone = initWasm(msg);
 		return;
 	}
 
-	// ── Resize request ─────────────────────────────────────────────────
-	if (msg.type === 'resize') {
-		// Wait for init to complete
-		if (initDone) await initDone;
-		await processResize(msg.id, msg.file, msg.config, msg.crop);
+	if (msg.type === 'cancel') {
+		cancelledIds.add(msg.id);
 		return;
+	}
+
+	if (initDone) await initDone;
+
+	if (msg.type === 'resize') {
+		try {
+			const res = await runCoreResize(wasmMod, msg.file, msg.config, {
+				crop: msg.crop,
+				focalPoint: msg.focalPoint,
+				onProgress: makeProgressPoster(msg.id),
+				checkCancelled: makeCancelGuard(msg.id),
+			});
+			const arrayBuf = await res.blob.arrayBuffer();
+			cancelledIds.delete(msg.id);
+			self.postMessage(
+				{
+					id: msg.id,
+					type: 'result',
+					result: {
+						kind: 'resize',
+						arrayBuf,
+						width: res.width,
+						height: res.height,
+						originalSize: res.originalSize,
+						newSize: res.newSize,
+						format: res.format,
+						targetCompliance: res.targetCompliance,
+					},
+				},
+				[arrayBuf],
+			);
+		} catch (err) {
+			postError(msg.id, err);
+		}
+		return;
+	}
+
+	if (msg.type === 'pack') {
+		try {
+			const entries = await runCorePack(
+				wasmMod,
+				msg.file,
+				msg.config,
+				msg.focalPoint,
+				makeProgressPoster(msg.id),
+				makeCancelGuard(msg.id),
+			);
+			const transfers: Transferable[] = [];
+			const serialized = [];
+			for (const item of entries) {
+				const arrayBuf = await item.blob.arrayBuffer();
+				transfers.push(arrayBuf);
+				serialized.push({
+					presetId: item.presetId,
+					label: item.label,
+					platform: item.platform,
+					width: item.width,
+					height: item.height,
+					format: item.format,
+					arrayBuf,
+					newSize: item.newSize,
+					targetCompliance: item.targetCompliance,
+				});
+			}
+			cancelledIds.delete(msg.id);
+			self.postMessage(
+				{ id: msg.id, type: 'result', result: { kind: 'pack', items: serialized } },
+				transfers,
+			);
+		} catch (err) {
+			postError(msg.id, err);
+		}
+		return;
+	}
+
+	if (msg.type === 'carousel') {
+		try {
+			const slices = await runCoreCarousel(
+				wasmMod,
+				msg.file,
+				msg.config,
+				msg.focalPoint,
+				makeProgressPoster(msg.id),
+				makeCancelGuard(msg.id),
+			);
+			const transfers: Transferable[] = [];
+			const serialized = [];
+			for (const s of slices) {
+				const arrayBuf = await s.blob.arrayBuffer();
+				transfers.push(arrayBuf);
+				serialized.push({
+					index: s.index,
+					total: s.total,
+					width: s.width,
+					height: s.height,
+					format: s.format,
+					arrayBuf,
+					newSize: s.newSize,
+				});
+			}
+			cancelledIds.delete(msg.id);
+			self.postMessage(
+				{ id: msg.id, type: 'result', result: { kind: 'carousel', items: serialized } },
+				transfers,
+			);
+		} catch (err) {
+			postError(msg.id, err);
+		}
+		return;
+	}
+
+	if (msg.type === 'saliency') {
+		try {
+			const res = await runCoreSaliency(wasmMod, msg.file, msg.targetW, msg.targetH);
+			const heatmapBuf = res.heatmap.buffer.slice(
+				res.heatmap.byteOffset,
+				res.heatmap.byteOffset + res.heatmap.byteLength,
+			) as ArrayBuffer;
+			self.postMessage(
+				{
+					id: msg.id,
+					type: 'result',
+					result: {
+						kind: 'saliency',
+						heatmapBuf,
+						suggestedCrop: res.suggestedCrop,
+					},
+				},
+				[heatmapBuf],
+			);
+		} catch (err) {
+			postError(msg.id, err);
+		}
 	}
 };

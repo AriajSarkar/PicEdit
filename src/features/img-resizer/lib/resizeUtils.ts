@@ -1,18 +1,25 @@
 /**
  * Image Resizer — barrel re-export.
- *
- * All logic has been split into focused modules:
- *  - dimensions.ts         — pure dimension calculations
- *  - canvasHelpers.ts      — Canvas creation, encoding, pixel data helpers
- *  - resizeImplementations.ts — WASM + Canvas resize strategies
- *  - resizeImage.ts        — main resize orchestrator
- *
- * This file re-exports the public API for backwards compatibility.
  */
 
 export {
+	applyFit,
 	calculateOutputDimensions,
-	getPresetDimensions,
+	clampCropRect,
+	computeCarouselSlices,
+	computeCarouselStripRect,
+	computeContainRect,
+	computeCropRectFromFocus,
 	getCoverTargetDimensions,
+	getPresetDimensions,
+	isCropFrameMode,
+	isExactTargetFit,
+	isSmartFillFit,
 } from './dimensions';
 export { resizeImage } from './resizeImage';
+export {
+	RESIZER_CONFIG_STORAGE_KEY,
+	sanitizeResizerConfig,
+	shouldClearManualCrops,
+} from './configSanitizer';
+export { findPack, findPreset, resolvePackPresets } from './resizePresets';

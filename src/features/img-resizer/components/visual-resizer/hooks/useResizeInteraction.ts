@@ -7,8 +7,9 @@ import {
 	useEffect,
 	type PointerEvent as ReactPointerEvent,
 } from 'react';
-import type { ResizerConfig } from '@/features/img-resizer/types';
-import { clamp } from '../utils/geometry';
+import type { CropRect, ResizerConfig } from '@/features/img-resizer/types';
+import { clampCropRect, computeCropRectFromFocus } from '@/features/img-resizer/lib/dimensions';
+import { clamp, moveCropRect, resizeCropRect } from '../utils/geometry';
 import {
 	CORNERS,
 	MIN_DIM,
@@ -20,24 +21,20 @@ import {
 	type DragState,
 } from '../utils/types';
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Types
-// ═══════════════════════════════════════════════════════════════════════════
-
 export interface UseResizeInteractionOptions {
 	config: ResizerConfig;
+	cropModeActive: boolean;
 	effectiveW: number;
 	effectiveH: number;
 	originalWidth: number;
 	originalHeight: number;
+	initialCrop?: CropRect | undefined;
 	disabled: boolean;
 	scale: number;
 	spaceHeld: boolean;
-	onResize: (w: number, h: number, cropX: number, cropY: number) => void;
+	onResize: (w: number, h: number, crop?: CropRect) => void;
 	setPanX: React.Dispatch<React.SetStateAction<number>>;
 	setPanY: React.Dispatch<React.SetStateAction<number>>;
-	initialFrameOffX?: number;
-	initialFrameOffY?: number;
 }
 
 export interface UseResizeInteractionReturn {
@@ -47,37 +44,34 @@ export interface UseResizeInteractionReturn {
 	hoveredHandle: HandleId | null;
 	liveW: number;
 	liveH: number;
-	frameOffX: number;
-	frameOffY: number;
+	liveCrop: CropRect;
 	handlePointerDown: (handle: HandleId, e: ReactPointerEvent) => void;
 	framePointerDown: (e: ReactPointerEvent) => void;
 	canvasPointerDown: (e: ReactPointerEvent) => void;
 	handleKeyDown: (e: React.KeyboardEvent) => void;
 	setHoveredHandle: React.Dispatch<React.SetStateAction<HandleId | null>>;
-	/** Reset all interaction state (e.g. on image switch). */
-	resetInteraction: (offX?: number, offY?: number) => void;
+	setCropDirectly: (crop: CropRect) => void;
 }
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Hook
-// ═══════════════════════════════════════════════════════════════════════════
 
 export function useResizeInteraction({
 	config,
+	cropModeActive,
 	effectiveW,
 	effectiveH,
 	originalWidth,
 	originalHeight,
+	initialCrop,
 	disabled,
 	scale,
 	spaceHeld,
 	onResize,
 	setPanX,
 	setPanY,
-	initialFrameOffX = 0,
-	initialFrameOffY = 0,
 }: UseResizeInteractionOptions): UseResizeInteractionReturn {
 	const dragRef = useRef<DragState | null>(null);
+	const defaultCrop =
+		initialCrop ??
+		computeCropRectFromFocus(originalWidth, originalHeight, effectiveW, effectiveH);
 
 	const [isDragging, setIsDragging] = useState(false);
 	const [interactionMode, setInteractionMode] = useState<InteractionMode>('idle');
@@ -85,58 +79,49 @@ export function useResizeInteraction({
 	const [hoveredHandle, setHoveredHandle] = useState<HandleId | null>(null);
 	const [dragW, setDragW] = useState(effectiveW);
 	const [dragH, setDragH] = useState(effectiveH);
-	const [frameOffX, setFrameOffX] = useState(initialFrameOffX);
-	const [frameOffY, setFrameOffY] = useState(initialFrameOffY);
-
-	const liveW = isDragging && interactionMode === 'resize' ? dragW : effectiveW;
-	const liveH = isDragging && interactionMode === 'resize' ? dragH : effectiveH;
-
-	// ── Stable refs ──────────────────────────────────────────────────
-
-	const configRef = useRef(config);
-	useEffect(() => {
-		configRef.current = config;
-	}, [config]);
-
-	const onResizeRef = useRef(onResize);
-	useEffect(() => {
-		onResizeRef.current = onResize;
-	}, [onResize]);
-
-	const liveRef = useRef({ w: liveW, h: liveH });
-	useEffect(() => {
-		liveRef.current = { w: liveW, h: liveH };
-	}, [liveW, liveH]);
-
-	const scaleRef = useRef(scale);
-	useEffect(() => {
-		scaleRef.current = scale;
-	}, [scale]);
-
-	const frameOffRef = useRef({ x: frameOffX, y: frameOffY });
-	useEffect(() => {
-		frameOffRef.current = { x: frameOffX, y: frameOffY };
-	}, [frameOffX, frameOffY]);
-
-	const panRefState = useRef({ x: 0, y: 0 });
-	// We keep a local ref that tracks setPanX/setPanY values — callers
-	// must update through setPanX/setPanY which we read via the ref.
-	// This avoids needing panX/panY as hook params (circular dep).
-
-	// ── Compute crop origin ──────────────────────────────────────────
-
-	const computeCrop = useCallback(
-		(frameW: number, frameH: number) => {
-			const s = scaleRef.current;
-			const off = frameOffRef.current;
-			const cropX = (originalWidth - frameW) / 2 + (s > 0 ? off.x / s : 0);
-			const cropY = (originalHeight - frameH) / 2 + (s > 0 ? off.y / s : 0);
-			return { cropX, cropY };
-		},
-		[originalWidth, originalHeight],
+	const [liveCrop, setLiveCrop] = useState<CropRect>(() =>
+		clampCropRect(defaultCrop, originalWidth, originalHeight),
 	);
 
-	// ── Pointer: handle resize ───────────────────────────────────────
+	const liveW =
+		isDragging && interactionMode === 'resize' && !cropModeActive ? dragW : effectiveW;
+	const liveH =
+		isDragging && interactionMode === 'resize' && !cropModeActive ? dragH : effectiveH;
+
+	const configRef = useRef(config);
+	const cropModeRef = useRef(cropModeActive);
+	const onResizeRef = useRef(onResize);
+	const liveRef = useRef({ w: liveW, h: liveH });
+	const cropRef = useRef(liveCrop);
+	const scaleRef = useRef(scale);
+	const panRef = useRef({ x: 0, y: 0 });
+	const origRef = useRef({ w: originalWidth, h: originalHeight });
+
+	useEffect(() => {
+		configRef.current = config;
+		cropModeRef.current = cropModeActive;
+		onResizeRef.current = onResize;
+		liveRef.current = { w: liveW, h: liveH };
+		cropRef.current = liveCrop;
+		scaleRef.current = scale;
+		origRef.current = { w: originalWidth, h: originalHeight };
+	}, [
+		config,
+		cropModeActive,
+		onResize,
+		liveW,
+		liveH,
+		liveCrop,
+		scale,
+		originalWidth,
+		originalHeight,
+	]);
+
+	const setCropDirectly = useCallback((crop: CropRect) => {
+		const clamped = clampCropRect(crop, origRef.current.w, origRef.current.h);
+		cropRef.current = clamped;
+		setLiveCrop(clamped);
+	}, []);
 
 	const handlePointerDown = useCallback(
 		(handle: HandleId, e: ReactPointerEvent) => {
@@ -145,21 +130,19 @@ export function useResizeInteraction({
 			e.stopPropagation();
 			(e.target as HTMLElement).setPointerCapture(e.pointerId);
 
-			const cur = liveRef.current;
 			dragRef.current = {
 				mode: 'resize',
 				handle,
 				startX: e.clientX,
 				startY: e.clientY,
-				startW: cur.w,
-				startH: cur.h,
-				startOffX: 0,
-				startOffY: 0,
+				startW: liveRef.current.w,
+				startH: liveRef.current.h,
+				startCrop: cropRef.current,
 				startPanX: 0,
 				startPanY: 0,
 			};
-			setDragW(cur.w);
-			setDragH(cur.h);
+			setDragW(liveRef.current.w);
+			setDragH(liveRef.current.h);
 			setActiveHandle(handle);
 			setIsDragging(true);
 			setInteractionMode('resize');
@@ -167,26 +150,21 @@ export function useResizeInteraction({
 		[disabled],
 	);
 
-	// ── Pointer: frame move ──────────────────────────────────────────
-
 	const framePointerDown = useCallback(
 		(e: ReactPointerEvent) => {
-			if (disabled) return;
+			if (disabled || !cropModeRef.current) return;
 			e.preventDefault();
 			e.stopPropagation();
 			(e.target as HTMLElement).setPointerCapture(e.pointerId);
 
-			const cur = liveRef.current;
-			const off = frameOffRef.current;
 			dragRef.current = {
 				mode: 'move-frame',
 				handle: null,
 				startX: e.clientX,
 				startY: e.clientY,
-				startW: cur.w,
-				startH: cur.h,
-				startOffX: off.x,
-				startOffY: off.y,
+				startW: liveRef.current.w,
+				startH: liveRef.current.h,
+				startCrop: cropRef.current,
 				startPanX: 0,
 				startPanY: 0,
 			};
@@ -196,8 +174,6 @@ export function useResizeInteraction({
 		[disabled],
 	);
 
-	// ── Pointer: image pan ───────────────────────────────────────────
-
 	const imagePanDown = useCallback(
 		(e: ReactPointerEvent) => {
 			if (disabled) return;
@@ -205,28 +181,22 @@ export function useResizeInteraction({
 			e.stopPropagation();
 			(e.target as HTMLElement).setPointerCapture(e.pointerId);
 
-			const cur = liveRef.current;
-			const p = panRefState.current;
 			dragRef.current = {
 				mode: 'pan-image',
 				handle: null,
 				startX: e.clientX,
 				startY: e.clientY,
-				startW: cur.w,
-				startH: cur.h,
-				startOffX: 0,
-				startOffY: 0,
-				startPanX: p.x,
-				startPanY: p.y,
+				startW: liveRef.current.w,
+				startH: liveRef.current.h,
+				startCrop: cropRef.current,
+				startPanX: panRef.current.x,
+				startPanY: panRef.current.y,
 			};
 			setIsDragging(true);
 			setInteractionMode('pan-image');
 		},
 		[disabled],
 	);
-
-	// ── Global pointer move / up ─────────────────────────────────────
-	// RAF-gated for performance.
 
 	const rafId = useRef(0);
 	const pendingPointer = useRef<{ x: number; y: number } | null>(null);
@@ -239,72 +209,72 @@ export function useResizeInteraction({
 
 		const dx = pos.x - d.startX;
 		const dy = pos.y - d.startY;
+		const s = scaleRef.current;
+
+		if (d.mode === 'resize' && cropModeRef.current && d.handle) {
+			const aspect = d.startW / Math.max(1, d.startH);
+			const nextCrop = resizeCropRect(
+				d.startCrop,
+				d.handle,
+				dx,
+				dy,
+				s,
+				origRef.current.w,
+				origRef.current.h,
+				aspect,
+			);
+			cropRef.current = nextCrop;
+			setLiveCrop(nextCrop);
+			return;
+		}
 
 		if (d.mode === 'resize') {
-			const s = scaleRef.current;
-			if (s === 0) return;
+			if (s <= 0) return;
 			const pixDx = dx / s;
 			const pixDy = dy / s;
-			const cfg = configRef.current;
-			const ratio = d.startW / d.startH;
-
+			const ratio = d.startW / Math.max(1, d.startH);
 			let nw = d.startW;
 			let nh = d.startH;
-
-			switch (d.handle) {
-				case 'se':
-					nw += pixDx;
-					nh += pixDy;
-					break;
-				case 'nw':
-					nw -= pixDx;
-					nh -= pixDy;
-					break;
-				case 'ne':
-					nw += pixDx;
-					nh -= pixDy;
-					break;
-				case 'sw':
-					nw -= pixDx;
-					nh += pixDy;
-					break;
-				case 'e':
-					nw += pixDx;
-					break;
-				case 'w':
-					nw -= pixDx;
-					break;
-				case 's':
-					nh += pixDy;
-					break;
-				case 'n':
-					nh -= pixDy;
-					break;
-			}
+			if (d.handle === 'e' || d.handle === 'ne' || d.handle === 'se') nw += pixDx;
+			if (d.handle === 'w' || d.handle === 'nw' || d.handle === 'sw') nw -= pixDx;
+			if (d.handle === 's' || d.handle === 'se' || d.handle === 'sw') nh += pixDy;
+			if (d.handle === 'n' || d.handle === 'ne' || d.handle === 'nw') nh -= pixDy;
 
 			nw = clamp(Math.round(nw), MIN_DIM, MAX_DIM);
 			nh = clamp(Math.round(nh), MIN_DIM, MAX_DIM);
-
-			if (cfg.lockAspectRatio && d.handle && CORNERS.includes(d.handle)) {
-				const adx = Math.abs(nw - d.startW);
-				const ady = Math.abs(nh - d.startH);
-				if (adx >= ady) {
+			if (configRef.current.lockAspectRatio && d.handle && CORNERS.includes(d.handle)) {
+				if (Math.abs(nw - d.startW) >= Math.abs(nh - d.startH)) {
 					nh = clamp(Math.round(nw / ratio), MIN_DIM, MAX_DIM);
 				} else {
 					nw = clamp(Math.round(nh * ratio), MIN_DIM, MAX_DIM);
 				}
 			}
-
 			liveRef.current = { w: nw, h: nh };
 			setDragW(nw);
 			setDragH(nh);
-		} else if (d.mode === 'move-frame') {
-			setFrameOffX(d.startOffX + dx);
-			setFrameOffY(d.startOffY + dy);
-		} else if (d.mode === 'pan-image') {
-			setPanX(() => d.startPanX + dx);
-			setPanY(() => d.startPanY + dy);
-			panRefState.current = { x: d.startPanX + dx, y: d.startPanY + dy };
+			return;
+		}
+
+		if (d.mode === 'move-frame') {
+			const nextCrop = moveCropRect(
+				d.startCrop,
+				dx,
+				dy,
+				s,
+				origRef.current.w,
+				origRef.current.h,
+			);
+			cropRef.current = nextCrop;
+			setLiveCrop(nextCrop);
+			return;
+		}
+
+		if (d.mode === 'pan-image') {
+			const nx = d.startPanX + dx;
+			const ny = d.startPanY + dy;
+			setPanX(nx);
+			setPanY(ny);
+			panRef.current = { x: nx, y: ny };
 		}
 	}, [setPanX, setPanY]);
 
@@ -312,9 +282,7 @@ export function useResizeInteraction({
 		(e: PointerEvent) => {
 			if (!dragRef.current) return;
 			pendingPointer.current = { x: e.clientX, y: e.clientY };
-			if (!rafId.current) {
-				rafId.current = requestAnimationFrame(applyPointerMove);
-			}
+			if (!rafId.current) rafId.current = requestAnimationFrame(applyPointerMove);
 		},
 		[applyPointerMove],
 	);
@@ -323,7 +291,6 @@ export function useResizeInteraction({
 		const d = dragRef.current;
 		if (!d) return;
 		dragRef.current = null;
-
 		if (rafId.current) {
 			cancelAnimationFrame(rafId.current);
 			rafId.current = 0;
@@ -333,20 +300,16 @@ export function useResizeInteraction({
 			pendingPointer.current = null;
 		}
 
-		if (d.mode === 'resize') {
-			const { w, h } = liveRef.current;
-			const { cropX, cropY } = computeCrop(w, h);
-			onResizeRef.current(w, h, cropX, cropY);
-		} else if (d.mode === 'move-frame') {
-			const { w, h } = liveRef.current;
-			const { cropX, cropY } = computeCrop(w, h);
-			onResizeRef.current(w, h, cropX, cropY);
+		if (cropModeRef.current && (d.mode === 'resize' || d.mode === 'move-frame')) {
+			onResizeRef.current(liveRef.current.w, liveRef.current.h, cropRef.current);
+		} else if (d.mode === 'resize') {
+			onResizeRef.current(liveRef.current.w, liveRef.current.h, undefined);
 		}
 
 		setIsDragging(false);
 		setInteractionMode('idle');
 		setActiveHandle(null);
-	}, [applyPointerMove, computeCrop]);
+	}, [applyPointerMove]);
 
 	useEffect(() => {
 		if (!isDragging) return;
@@ -360,8 +323,6 @@ export function useResizeInteraction({
 		};
 	}, [isDragging, pointerMove, pointerUp]);
 
-	// ── Canvas pointer: decide pan vs nothing ────────────────────────
-
 	const canvasPointerDown = useCallback(
 		(e: ReactPointerEvent) => {
 			if (disabled) return;
@@ -372,65 +333,46 @@ export function useResizeInteraction({
 		[disabled, spaceHeld, imagePanDown],
 	);
 
-	// ── Keyboard nudge ───────────────────────────────────────────────
-
 	const handleKeyDown = useCallback(
 		(e: React.KeyboardEvent) => {
-			if (disabled) return;
-			if (e.code === 'Space') return;
-
+			if (disabled || e.code === 'Space') return;
 			const step = e.shiftKey ? NUDGE_SHIFT_PX : NUDGE_PX;
-			const cfg = configRef.current;
-			let nw = cfg.width;
-			let nh = cfg.height;
 
-			switch (e.key) {
-				case 'ArrowRight':
-					nw += step;
-					break;
-				case 'ArrowLeft':
-					nw -= step;
-					break;
-				case 'ArrowDown':
-					nh += step;
-					break;
-				case 'ArrowUp':
-					nh -= step;
-					break;
-				default:
-					return;
+			if (cropModeRef.current) {
+				const c = cropRef.current;
+				let nx = c.x;
+				let ny = c.y;
+				if (e.key === 'ArrowRight') nx += step;
+				else if (e.key === 'ArrowLeft') nx -= step;
+				else if (e.key === 'ArrowDown') ny += step;
+				else if (e.key === 'ArrowUp') ny -= step;
+				else return;
+				e.preventDefault();
+				const next = clampCropRect(
+					{ x: nx, y: ny, w: c.w, h: c.h },
+					origRef.current.w,
+					origRef.current.h,
+				);
+				cropRef.current = next;
+				setLiveCrop(next);
+				onResizeRef.current(liveRef.current.w, liveRef.current.h, next);
+				return;
 			}
+
+			let nw = liveRef.current.w;
+			let nh = liveRef.current.h;
+			if (e.key === 'ArrowRight') nw += step;
+			else if (e.key === 'ArrowLeft') nw -= step;
+			else if (e.key === 'ArrowDown') nh += step;
+			else if (e.key === 'ArrowUp') nh -= step;
+			else return;
 			e.preventDefault();
 			nw = clamp(nw, MIN_DIM, MAX_DIM);
 			nh = clamp(nh, MIN_DIM, MAX_DIM);
-
-			if (cfg.lockAspectRatio) {
-				const ratio = cfg.width / cfg.height;
-				if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-					nh = clamp(Math.round(nw / ratio), MIN_DIM, MAX_DIM);
-				} else {
-					nw = clamp(Math.round(nh * ratio), MIN_DIM, MAX_DIM);
-				}
-			}
-			const { cropX, cropY } = computeCrop(nw, nh);
-			onResizeRef.current(nw, nh, cropX, cropY);
+			onResizeRef.current(nw, nh, undefined);
 		},
-		[disabled, computeCrop],
+		[disabled],
 	);
-
-	// ── Reset (on image switch) ──────────────────────────────────────
-
-	const resetInteraction = useCallback((offX = 0, offY = 0) => {
-		dragRef.current = null;
-		setIsDragging(false);
-		setInteractionMode('idle');
-		setActiveHandle(null);
-		setHoveredHandle(null);
-		setDragW(0);
-		setDragH(0);
-		setFrameOffX(offX);
-		setFrameOffY(offY);
-	}, []);
 
 	return {
 		isDragging,
@@ -439,13 +381,12 @@ export function useResizeInteraction({
 		hoveredHandle,
 		liveW,
 		liveH,
-		frameOffX,
-		frameOffY,
+		liveCrop,
 		handlePointerDown,
 		framePointerDown,
 		canvasPointerDown,
 		handleKeyDown,
 		setHoveredHandle,
-		resetInteraction,
+		setCropDirectly,
 	};
 }

@@ -1,0 +1,122 @@
+'use client';
+
+import { memo } from 'react';
+import {
+	MODE_HIERARCHY,
+	MODE_INFO,
+	ORT_RUNTIME_NOTE,
+	type DeviceType,
+	type RemovalMode,
+} from '@/features/bg-remover/types';
+import { formatModeDownloadHint } from '@/features/bg-remover/lib/bgRemoverUtils';
+
+interface ModePickerProps {
+	mode: RemovalMode;
+	onModeChange: (mode: RemovalMode) => void;
+	device: DeviceType;
+	onDeviceChange: (device: DeviceType) => void;
+	cachedModes: Record<RemovalMode, boolean>;
+	disabled?: boolean;
+	compact?: boolean;
+}
+
+export const ModePicker = memo(function ModePicker({
+	mode,
+	onModeChange,
+	device,
+	onDeviceChange,
+	cachedModes,
+	disabled = false,
+	compact = false,
+}: ModePickerProps) {
+	const selectedMeta = MODE_INFO[mode];
+
+	return (
+		<div
+			className={
+				compact ? 'space-y-2' : 'bg-surface border-border space-y-3 rounded-2xl border p-4'
+			}
+		>
+			<div className="flex flex-wrap items-center justify-between gap-2">
+				<span className="text-secondary text-xs font-medium">Removal Mode</span>
+				{selectedMeta.isAi && (
+					<div
+						className="bg-elevated border-border flex rounded-full border p-0.5"
+						role="group"
+						aria-label="AI compute device"
+					>
+						{(['gpu', 'cpu'] as DeviceType[]).map((d) => (
+							<button
+								type="button"
+								key={d}
+								disabled={disabled}
+								onClick={() => onDeviceChange(d)}
+								aria-pressed={device === d}
+								className={`min-h-8 rounded-full px-3 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50 ${
+									device === d
+										? 'bg-foreground text-background'
+										: 'text-muted hover:text-foreground'
+								}`}
+							>
+								{d.toUpperCase()}
+							</button>
+						))}
+					</div>
+				)}
+			</div>
+
+			<div
+				className={`grid gap-2 ${compact ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-4'}`}
+				role="group"
+				aria-label="Background removal mode"
+			>
+				{MODE_HIERARCHY.map((id) => {
+					const meta = MODE_INFO[id];
+					const active = mode === id;
+					const cached = cachedModes[id];
+					return (
+						<button
+							type="button"
+							key={id}
+							disabled={disabled}
+							onClick={() => onModeChange(id)}
+							aria-pressed={active}
+							title={meta.description}
+							className={`flex min-h-14 flex-col items-start justify-between rounded-xl border px-3 py-2 text-left transition-colors disabled:opacity-50 ${
+								active
+									? 'bg-accent/15 border-accent/40 text-foreground'
+									: 'bg-elevated border-border text-secondary hover:border-border-light hover:text-foreground'
+							}`}
+						>
+							<div className="flex w-full items-center justify-between gap-1">
+								<span
+									className={`text-xs font-semibold ${active ? 'text-accent-text' : 'text-foreground'}`}
+								>
+									{meta.name}
+								</span>
+								{meta.isAi && cached && (
+									<span
+										className="text-success text-[10px] font-medium"
+										aria-label="Cached locally"
+									>
+										✓ Cached
+									</span>
+								)}
+							</div>
+							<span className="text-muted font-mono text-[11px]">
+								{meta.size}
+								{!meta.isAi ? ' · Local' : ''}
+							</span>
+						</button>
+					);
+				})}
+			</div>
+
+			<p className="text-muted text-[11px] leading-relaxed">
+				{selectedMeta.isAi
+					? `${formatModeDownloadHint(mode, device, cachedModes[mode])}. ${ORT_RUNTIME_NOTE}.`
+					: `${selectedMeta.description}. Zero network downloads.`}
+			</p>
+		</div>
+	);
+});

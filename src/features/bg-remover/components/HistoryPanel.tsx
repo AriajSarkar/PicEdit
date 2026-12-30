@@ -1,7 +1,7 @@
 'use client';
 
 import { motion } from 'motion/react';
-import { type HistoryItem } from '@/types';
+import { type HistoryItem } from '@/features/bg-remover/types';
 
 interface HistoryPanelProps {
 	history: HistoryItem[];

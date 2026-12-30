@@ -311,6 +311,11 @@ class ModelCache {
 		return entries.some((entry) => entry.key === key && entry.size > 0);
 	}
 
+	/** List lightweight metadata records without loading ONNX blobs into RAM. */
+	async listMeta(): Promise<ModelMeta[]> {
+		return this.readAllMeta();
+	}
+
 	async clear(): Promise<void> {
 		await this.init();
 		if (!this.db) return;

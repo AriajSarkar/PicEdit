@@ -1,21 +1,43 @@
 'use client';
 
-import { useCallback, useRef, useState } from 'react';
-import { type Config } from '@imgly/background-removal';
-import { type DeviceType, type ModelType, type ProcessingProgress, MODEL_INFO } from '@/types';
-import { formatBytes, formatSpeed, blobToDataUrl, loadImage } from '@/lib/imageUtils';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Config } from '@imgly/background-removal';
+import {
+	DEFAULT_CLASSIC_CONFIG,
+	DEFAULT_REFINEMENT_CONFIG,
+	MODEL_INFO,
+	type ClassicCutoutConfig,
+	type DeviceType,
+	type ModelType,
+	type ProcessingProgress,
+	type RefinementConfig,
+	type RemovalMode,
+	type RgbaBuffer,
+	type WandConfig,
+} from '@/features/bg-remover/types';
+import { formatBytes, formatSpeed, blobToDataUrl } from '@/lib/imageUtils';
 import {
 	installFetchInterceptor,
 	uninstallFetchInterceptor,
 	clearModelCache,
+	modelCache,
 } from '@/features/bg-remover/lib/modelCache';
 import {
 	dataUrlToImageData,
 	blobToImageData,
 	imageDataToBlob,
+	upsampleMaskToSize,
 } from '@/features/bg-remover/lib/dataConversion';
+import {
+	isModelCachedInMeta,
+	shouldRefineClassicOutput,
+} from '@/features/bg-remover/lib/bgRemoverUtils';
 import { preProcess } from '@/features/bg-remover/pre-refinement';
-import { postProcess } from '@/features/bg-remover/post-refinement';
+import {
+	classicRemoveBg,
+	magicWandCutout,
+	postProcessV2,
+} from '@/features/bg-remover/post-refinement';
 
 const DEFAULT_PROGRESS: ProcessingProgress = {
 	stage: 'complete',
@@ -23,338 +45,412 @@ const DEFAULT_PROGRESS: ProcessingProgress = {
 	message: '',
 };
 
-// formatBytes and formatSpeed are imported from @/lib/imageUtils
+const INITIAL_CACHE_MAP: Record<RemovalMode, boolean> = {
+	instant: true,
+	isnet_quint8: false,
+	isnet_fp16: false,
+	isnet: false,
+};
+
+export interface RemovalResult {
+	dataUrl: string;
+	baseMask: RgbaBuffer;
+	originalRgba: RgbaBuffer;
+	mode: RemovalMode;
+	durationMs: number;
+}
+
+export interface ProcessImageOptions {
+	classic?: ClassicCutoutConfig;
+	refinement?: RefinementConfig;
+	lockMask?: Uint8Array | null;
+}
+
+function toPostV2Options(refinement: RefinementConfig, isInstant: boolean) {
+	return {
+		enabled: true,
+		guideRadius: isInstant ? (refinement.hardEdgeLogo ? 2 : 0) : refinement.guideRadius,
+		guideEps: refinement.guideEps,
+		featherRadius: refinement.featherRadius,
+		chokePx: refinement.chokePx,
+		decontamStrength: refinement.decontamStrength,
+		hardEdgeLogo: refinement.hardEdgeLogo,
+		edgeThreshold: refinement.edgeThreshold,
+		useSharedMatting: refinement.useSharedMatting,
+	};
+}
+
+function hasAnyLock(lockMask: Uint8Array | null | undefined): boolean {
+	if (!lockMask) return false;
+	for (let i = 0; i < lockMask.length; i++) {
+		if (lockMask[i] !== 0) return true;
+	}
+	return false;
+}
 
 export function useBackgroundRemoval() {
 	const processingRef = useRef(false);
 	const cancelledRef = useRef(false);
+	const runIdRef = useRef(0);
 	const [isProcessing, setIsProcessing] = useState(false);
 	const [progress, setProgress] = useState<ProcessingProgress>(DEFAULT_PROGRESS);
+	const [cachedModes, setCachedModes] = useState<Record<RemovalMode, boolean>>(INITIAL_CACHE_MAP);
 
-	// Track download speed
 	const downloadStartRef = useRef(0);
 	const lastBytesRef = useRef(0);
 	const lastSpeedTimeRef = useRef(0);
 	const speedRef = useRef(0);
-	const stageRef = useRef<string>('');
 
-	// Force every update through — no throttle. React batches these anyway.
-	const updateProgress = useCallback((newProgress: ProcessingProgress) => {
-		setProgress(newProgress);
+	const updateProgress = useCallback((next: ProcessingProgress) => {
+		setProgress(next);
 	}, []);
 
-	const isModelCached = useCallback((): boolean => {
-		return false;
+	const refreshCacheStatus = useCallback(async () => {
+		try {
+			const entries = await modelCache.listMeta();
+			setCachedModes({
+				instant: true,
+				isnet_quint8: isModelCachedInMeta(entries, 'isnet_quint8'),
+				isnet_fp16: isModelCachedInMeta(entries, 'isnet_fp16'),
+				isnet: isModelCachedInMeta(entries, 'isnet'),
+			});
+		} catch {
+			// Leave cache status conservative when IndexedDB is unavailable.
+		}
 	}, []);
 
-	const preloadModel = useCallback(async (): Promise<boolean> => {
-		return true;
-	}, []);
+	useEffect(() => {
+		void refreshCacheStatus();
+	}, [refreshCacheStatus]);
+
+	const isModelCached = useCallback(
+		(mode: RemovalMode): boolean => {
+			if (mode === 'instant') return true;
+			return cachedModes[mode];
+		},
+		[cachedModes],
+	);
+
+	const preloadModel = useCallback(
+		async (mode: RemovalMode): Promise<boolean> => {
+			if (mode === 'instant') return true;
+			await refreshCacheStatus();
+			return cachedModes[mode];
+		},
+		[cachedModes, refreshCacheStatus],
+	);
+
+	const runAiInference = useCallback(
+		async (
+			sourceForAI: string | File | Blob,
+			device: DeviceType,
+			model: ModelType,
+		): Promise<Blob> => {
+			downloadStartRef.current = performance.now();
+			lastBytesRef.current = 0;
+			lastSpeedTimeRef.current = performance.now();
+			speedRef.current = 0;
+
+			updateProgress({
+				stage: 'downloading',
+				progress: 0,
+				message: `Loading ${MODEL_INFO[model].name} (${MODEL_INFO[model].size})...`,
+			});
+
+			const config: Partial<Config> = {
+				device,
+				model,
+				output: { format: 'image/png', quality: 1 },
+				progress: (progressKey: string, current: number, total: number) => {
+					const pct = total > 0 ? Math.round((current / total) * 100) : 0;
+					const now = performance.now();
+
+					if (progressKey.includes('fetch') || progressKey.includes('download')) {
+						const elapsed = now - downloadStartRef.current;
+						if (
+							now - lastSpeedTimeRef.current > 200 &&
+							current > lastBytesRef.current
+						) {
+							const dt = (now - lastSpeedTimeRef.current) / 1000;
+							const instantSpeed = (current - lastBytesRef.current) / dt;
+							speedRef.current =
+								speedRef.current === 0
+									? instantSpeed
+									: speedRef.current * 0.7 + instantSpeed * 0.3;
+							lastBytesRef.current = current;
+							lastSpeedTimeRef.current = now;
+						}
+						const speedStr =
+							speedRef.current > 0 ? ` - ${formatSpeed(speedRef.current)}` : '';
+						updateProgress({
+							stage: 'downloading',
+							progress: pct,
+							message: `Downloading: ${formatBytes(current)} / ${formatBytes(total)}${speedStr}`,
+							bytesLoaded: current,
+							bytesTotal: total,
+							speed: speedRef.current,
+							elapsed,
+						});
+					} else {
+						const message =
+							pct < 15
+								? `Loading model into ${device === 'gpu' ? 'GPU' : 'CPU'}...`
+								: pct < 40
+									? 'Running segmentation network...'
+									: pct < 70
+										? 'Computing foreground mask...'
+										: pct < 95
+											? 'Generating alpha matte...'
+											: 'Finalizing mask output...';
+						updateProgress({
+							stage: 'processing',
+							progress: pct,
+							message,
+							elapsed: now - downloadStartRef.current,
+						});
+					}
+				},
+			};
+
+			// Lazy-import @imgly only for AI modes — zero network or bundle hit in Instant mode.
+			installFetchInterceptor();
+			try {
+				const { removeBackground } = await import('@imgly/background-removal');
+				try {
+					return await removeBackground(sourceForAI, config);
+				} catch (firstErr) {
+					const msg = firstErr instanceof Error ? firstErr.message : '';
+					if (msg.includes('but got') && msg.includes('with size')) {
+						await clearModelCache();
+						void refreshCacheStatus();
+						return await removeBackground(sourceForAI, config);
+					}
+					throw firstErr;
+				}
+			} finally {
+				uninstallFetchInterceptor();
+			}
+		},
+		[refreshCacheStatus, updateProgress],
+	);
 
 	const processImage = useCallback(
 		async (
 			imageSource: string | File | Blob,
 			device: DeviceType,
-			model: ModelType,
+			mode: RemovalMode,
 			originalImageDataUrl?: string,
-		): Promise<string | null> => {
+			options?: ProcessImageOptions,
+		): Promise<RemovalResult | null> => {
 			if (processingRef.current) return null;
 			processingRef.current = true;
 			cancelledRef.current = false;
+			const myRunId = ++runIdRef.current;
+			const t0 = performance.now();
+			const classicCfg = options?.classic ?? DEFAULT_CLASSIC_CONFIG;
+			const refinementCfg = options?.refinement ?? DEFAULT_REFINEMENT_CONFIG;
+			const lockMask = options?.lockMask ?? null;
 			setIsProcessing(true);
 
 			try {
-				// --- STAGE 1: PRE-PROCESSING (Rust/WASM) ---
-				updateProgress({
-					stage: 'preprocessing',
-					progress: 0,
-					message: 'Preparing image for AI...',
-				});
+				const origDataUrl =
+					originalImageDataUrl || (typeof imageSource === 'string' ? imageSource : null);
+				const originalRgba = origDataUrl
+					? await dataUrlToImageData(origDataUrl)
+					: await blobToImageData(imageSource as Blob);
 
-				let sourceForAI: string | File | Blob = imageSource;
-				try {
-					const sourceDataUrl =
-						typeof imageSource === 'string'
-							? imageSource
-							: await blobToDataUrl(imageSource as Blob);
+				if (cancelledRef.current || myRunId !== runIdRef.current) return null;
 
+				// ── Tier 0: Instant Classic (0 MB download, local WASM) ─────────
+				if (mode === 'instant') {
 					updateProgress({
-						stage: 'preprocessing',
-						progress: 20,
-						message: 'Denoising & enhancing contrast...',
+						stage: 'processing',
+						progress: 35,
+						message: 'Running Instant Classic cutout (0 MB)...',
 					});
 
-					const rawData = await dataUrlToImageData(sourceDataUrl);
+					const baseMask = await classicRemoveBg(originalRgba, classicCfg);
+					if (cancelledRef.current || myRunId !== runIdRef.current) return null;
 
+					const refined = shouldRefineClassicOutput(refinementCfg, hasAnyLock(lockMask))
+						? await postProcessV2(
+								baseMask,
+								originalRgba,
+								lockMask,
+								toPostV2Options(refinementCfg, true),
+							)
+						: baseMask;
+
+					const blob = await imageDataToBlob(refined.data, refined.width, refined.height);
+					const dataUrl = await blobToDataUrl(blob);
+					const durationMs = performance.now() - t0;
 					updateProgress({
-						stage: 'preprocessing',
-						progress: 50,
-						message: 'Running bilateral filter + CLAHE...',
-					});
-
-					const enhanced = await preProcess(rawData);
-
-					updateProgress({
-						stage: 'preprocessing',
-						progress: 80,
-						message: 'Converting enhanced image...',
-					});
-
-					sourceForAI = await imageDataToBlob(
-						enhanced.data,
-						enhanced.width,
-						enhanced.height,
-					);
-
-					updateProgress({
-						stage: 'preprocessing',
+						stage: 'complete',
 						progress: 100,
-						message: 'Enhancement complete',
+						message: `Done in ${Math.round(durationMs)}ms (0 MB downloaded)`,
+						elapsed: durationMs,
 					});
-				} catch (err) {
-					console.warn('[pipeline] Pre-processing failed, using original:', err);
+					return { dataUrl, baseMask, originalRgba, mode, durationMs };
 				}
 
-				// --- STAGE 2: MODEL DOWNLOAD + AI INFERENCE ---
-				if (cancelledRef.current) throw new Error('Cancelled');
-
-				// Reset download tracking
-				downloadStartRef.current = performance.now();
-				lastBytesRef.current = 0;
-				lastSpeedTimeRef.current = performance.now();
-				speedRef.current = 0;
-				stageRef.current = '';
-
-				updateProgress({
-					stage: 'downloading',
-					progress: 0,
-					message: `Loading ${MODEL_INFO[model].name} model...`,
-				});
-
-				const config: Partial<Config> = {
-					device,
-					model,
-					output: { format: 'image/png', quality: 1 },
-					progress: (progressKey: string, current: number, total: number) => {
-						const pct = total > 0 ? Math.round((current / total) * 100) : 0;
-						const now = performance.now();
-
-						if (progressKey.includes('fetch') || progressKey.includes('download')) {
-							// Track actual bytes and speed
-							const elapsed = now - downloadStartRef.current;
-							const bytesLoaded = current;
-							const bytesTotal = total;
-
-							// Calculate speed (smoothed, update every 200ms)
-							if (
-								now - lastSpeedTimeRef.current > 200 &&
-								bytesLoaded > lastBytesRef.current
-							) {
-								const dt = (now - lastSpeedTimeRef.current) / 1000;
-								const db = bytesLoaded - lastBytesRef.current;
-								const instantSpeed = db / dt;
-								// Exponential smoothing
-								speedRef.current =
-									speedRef.current === 0
-										? instantSpeed
-										: speedRef.current * 0.7 + instantSpeed * 0.3;
-								lastBytesRef.current = bytesLoaded;
-								lastSpeedTimeRef.current = now;
-							}
-
-							const speed = speedRef.current;
-							const loaded = formatBytes(bytesLoaded);
-							const totalStr = formatBytes(bytesTotal);
-							const speedStr = speed > 0 ? ` - ${formatSpeed(speed)}` : '';
-
-							updateProgress({
-								stage: 'downloading',
-								progress: pct,
-								message: `Downloading: ${loaded} / ${totalStr}${speedStr}`,
-								bytesLoaded,
-								bytesTotal,
-								speed,
-								elapsed,
-							});
-
-							stageRef.current = 'downloading';
-						} else {
-							// AI inference — show actual sub-step
-							let message = `Removing background: ${pct}%`;
-							if (pct < 15) {
-								message = `Loading model into ${device === 'gpu' ? 'GPU' : 'CPU'}...`;
-							} else if (pct < 40) {
-								message = `Running segmentation network...`;
-							} else if (pct < 70) {
-								message = `Computing foreground mask...`;
-							} else if (pct < 95) {
-								message = `Generating alpha matte...`;
-							} else {
-								message = `Finalizing mask output...`;
-							}
-
-							const elapsed = now - downloadStartRef.current;
-							updateProgress({
-								stage: 'processing',
-								progress: pct,
-								message,
-								elapsed,
-							});
-
-							stageRef.current = 'processing';
-						}
-					},
-				};
-
-				// Install global fetch interceptor to cache model downloads in IndexedDB.
-				// The @imgly/background-removal library calls native fetch() directly —
-				// there is no customFetch hook. This is the only way to intercept.
-				installFetchInterceptor();
-				let aiResult: Blob;
-				const { removeBackground } = await import('@imgly/background-removal');
-				try {
+				// ── AI Modes: Optional pre-process (OFF by default) ─────────────
+				let sourceForAI: string | File | Blob = imageSource;
+				if (refinementCfg.enablePreProcess) {
+					updateProgress({
+						stage: 'preprocessing',
+						progress: 35,
+						message: 'Applying optional pre-enhancement...',
+					});
 					try {
-						aiResult = await removeBackground(sourceForAI, config);
-					} catch (firstErr) {
-						// If the library reports a size mismatch, the cache likely has a
-						// truncated/corrupt entry from a previous interrupted download.
-						// Clear it and retry once.
-						const msg = firstErr instanceof Error ? firstErr.message : '';
-						if (msg.includes('but got') && msg.includes('with size')) {
-							console.warn(
-								'[pipeline] Size mismatch detected — clearing corrupt cache and retrying...',
-								msg,
-							);
-							await clearModelCache();
-							aiResult = await removeBackground(sourceForAI, config);
-						} else {
-							throw firstErr;
-						}
+						const enhanced = await preProcess(originalRgba);
+						sourceForAI = await imageDataToBlob(
+							enhanced.data,
+							enhanced.width,
+							enhanced.height,
+						);
+					} catch (err) {
+						console.warn('[pipeline] Pre-processing failed, using original:', err);
 					}
-				} finally {
-					uninstallFetchInterceptor();
 				}
 
-				if (cancelledRef.current) throw new Error('Cancelled');
+				if (cancelledRef.current || myRunId !== runIdRef.current) return null;
 
-				// --- STAGE 3: POST-PROCESSING (Rust/WASM) ---
+				const aiBlob = await runAiInference(sourceForAI, device, mode);
+				void refreshCacheStatus();
+				if (cancelledRef.current || myRunId !== runIdRef.current) return null;
+
+				// ── Stage 3: Upsample mask to native resolution + post_process_v2 ─
 				updateProgress({
 					stage: 'postprocessing',
-					progress: 0,
-					message: 'Refining edges with guided filter...',
+					progress: 20,
+					message: 'Matching mask to native resolution...',
 				});
 
-				let finalBlob = aiResult;
-				try {
-					const maskData = await blobToImageData(aiResult);
+				const rawMask = await blobToImageData(aiBlob);
+				const baseMask =
+					rawMask.width === originalRgba.width && rawMask.height === originalRgba.height
+						? rawMask
+						: upsampleMaskToSize(rawMask, originalRgba.width, originalRgba.height);
 
-					updateProgress({
-						stage: 'postprocessing',
-						progress: 15,
-						message: 'Building trimap (BFS distance transform)...',
-					});
+				updateProgress({
+					stage: 'postprocessing',
+					progress: 55,
+					message: 'Refining edges & decontaminating foreground...',
+				});
 
-					const origDataUrl =
-						originalImageDataUrl ||
-						(typeof imageSource === 'string' ? imageSource : null);
+				const refined = await postProcessV2(
+					baseMask,
+					originalRgba,
+					lockMask,
+					toPostV2Options(refinementCfg, false),
+				);
+				if (cancelledRef.current || myRunId !== runIdRef.current) return null;
 
-					if (origDataUrl) {
-						const originalData = await dataUrlToImageData(origDataUrl);
-
-						updateProgress({
-							stage: 'postprocessing',
-							progress: 30,
-							message: 'Running fast guided filter...',
-						});
-
-						if (
-							originalData.width === maskData.width &&
-							originalData.height === maskData.height
-						) {
-							const refined = await postProcess(maskData, originalData);
-
-							updateProgress({
-								stage: 'postprocessing',
-								progress: 85,
-								message: 'Compositing final output...',
-							});
-
-							finalBlob = await imageDataToBlob(
-								refined.data,
-								refined.width,
-								refined.height,
-							);
-						} else {
-							updateProgress({
-								stage: 'postprocessing',
-								progress: 40,
-								message: 'Resizing to match dimensions...',
-							});
-
-							const resized = await resizeImageData(
-								origDataUrl,
-								maskData.width,
-								maskData.height,
-							);
-
-							updateProgress({
-								stage: 'postprocessing',
-								progress: 50,
-								message: 'Running shared matting + edge refinement...',
-							});
-
-							const refined = await postProcess(maskData, resized);
-
-							updateProgress({
-								stage: 'postprocessing',
-								progress: 85,
-								message: 'Compositing final output...',
-							});
-
-							finalBlob = await imageDataToBlob(
-								refined.data,
-								refined.width,
-								refined.height,
-							);
-						}
-					}
-
-					updateProgress({
-						stage: 'postprocessing',
-						progress: 100,
-						message: 'Refinement complete',
-					});
-				} catch (err) {
-					console.warn('[pipeline] Post-processing failed, using AI output:', err);
-				}
-
-				// --- STAGE 4: CONVERT TO DATA URL ---
+				const finalBlob = await imageDataToBlob(
+					refined.data,
+					refined.width,
+					refined.height,
+				);
 				const dataUrl = await blobToDataUrl(finalBlob);
-				updateProgress({ stage: 'complete', progress: 100, message: 'Done!' });
-				return dataUrl;
+				const durationMs = performance.now() - t0;
+				updateProgress({
+					stage: 'complete',
+					progress: 100,
+					message: 'Done!',
+					elapsed: durationMs,
+				});
+				return { dataUrl, baseMask, originalRgba, mode, durationMs };
 			} catch (error) {
-				if (cancelledRef.current) {
+				if (cancelledRef.current || myRunId !== runIdRef.current) {
 					updateProgress({ stage: 'complete', progress: 0, message: 'Cancelled' });
 					return null;
 				}
 				const msg = error instanceof Error ? error.message : 'Processing failed';
-				if (msg === 'Cancelled') {
-					updateProgress({ stage: 'complete', progress: 0, message: 'Cancelled' });
-					return null;
-				}
-				console.error('Background removal failed:', error);
 				updateProgress({ stage: 'error', progress: 0, message: msg });
 				return null;
 			} finally {
-				processingRef.current = false;
-				setIsProcessing(false);
+				if (myRunId === runIdRef.current) {
+					processingRef.current = false;
+					setIsProcessing(false);
+				}
 			}
 		},
-		[updateProgress],
+		[refreshCacheStatus, runAiInference, updateProgress],
+	);
+
+	/** Non-destructively re-run `post_process_v2` from stored `baseMask` + `originalRgba`. */
+	const refineFromBase = useCallback(
+		async (
+			baseMask: RgbaBuffer,
+			originalRgba: RgbaBuffer,
+			lockMask: Uint8Array | null,
+			mode: RemovalMode,
+			refinement: RefinementConfig,
+			forcePostV2 = false,
+		): Promise<string> => {
+			const isInstant = mode === 'instant';
+			const shouldRun =
+				!isInstant ||
+				forcePostV2 ||
+				shouldRefineClassicOutput(refinement, hasAnyLock(lockMask));
+			const refined = shouldRun
+				? await postProcessV2(
+						baseMask,
+						originalRgba,
+						lockMask,
+						toPostV2Options(refinement, isInstant),
+					)
+				: baseMask;
+			const blob = await imageDataToBlob(refined.data, refined.width, refined.height);
+			return blobToDataUrl(blob);
+		},
+		[],
+	);
+
+	/** Re-run Tier-0 `classic_remove_bg` directly from `originalRgba` + optional `post_process_v2`. */
+	const recomputeClassic = useCallback(
+		async (
+			originalRgba: RgbaBuffer,
+			classic: ClassicCutoutConfig,
+			lockMask: Uint8Array | null,
+			refinement: RefinementConfig,
+		): Promise<{ dataUrl: string; baseMask: RgbaBuffer }> => {
+			const baseMask = await classicRemoveBg(originalRgba, classic);
+			const refined = shouldRefineClassicOutput(refinement, hasAnyLock(lockMask))
+				? await postProcessV2(
+						baseMask,
+						originalRgba,
+						lockMask,
+						toPostV2Options(refinement, true),
+					)
+				: baseMask;
+			const blob = await imageDataToBlob(refined.data, refined.width, refined.height);
+			return { dataUrl: await blobToDataUrl(blob), baseMask };
+		},
+		[],
+	);
+
+	const runMagicWand = useCallback(
+		async (
+			originalRgba: RgbaBuffer,
+			seedX: number,
+			seedY: number,
+			wand: WandConfig,
+		): Promise<RgbaBuffer> => {
+			return magicWandCutout(originalRgba, {
+				seedX,
+				seedY,
+				tolerance: wand.tolerance,
+				softness: wand.softness,
+				contiguous: wand.contiguous,
+			});
+		},
+		[],
 	);
 
 	const cancel = useCallback(() => {
 		cancelledRef.current = true;
+		runIdRef.current++;
 		processingRef.current = false;
 		setIsProcessing(false);
 		setProgress({ stage: 'complete', progress: 0, message: 'Cancelled' });
@@ -362,35 +458,15 @@ export function useBackgroundRemoval() {
 
 	return {
 		processImage,
+		refineFromBase,
+		recomputeClassic,
+		runMagicWand,
 		preloadModel,
 		isModelCached,
+		cachedModes,
+		refreshCacheStatus,
 		progress,
 		isProcessing,
 		cancel,
-	};
-}
-
-// blobToDataUrl is imported from @/lib/imageUtils
-
-async function resizeImageData(
-	dataUrl: string,
-	targetW: number,
-	targetH: number,
-): Promise<{ data: Uint8Array; width: number; height: number }> {
-	const img = await loadImage(dataUrl);
-
-	const canvas = document.createElement('canvas');
-	canvas.width = targetW;
-	canvas.height = targetH;
-	const ctx = canvas.getContext('2d');
-	if (!ctx) {
-		throw new Error('Failed to get 2D canvas context');
-	}
-	ctx.drawImage(img, 0, 0, targetW, targetH);
-	const imgData = ctx.getImageData(0, 0, targetW, targetH);
-	return {
-		data: new Uint8Array(imgData.data.buffer),
-		width: targetW,
-		height: targetH,
 	};
 }

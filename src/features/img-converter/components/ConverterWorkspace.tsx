@@ -1,5 +1,6 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import {
 	FeedbackBanner,
@@ -42,29 +43,60 @@ import { readPersistedValue, writePersistedValue } from '@/lib/storageUtils';
 
 type PageMode = 'convert' | 'trace';
 
+const DocScannerModal = dynamic(
+	() => import('@/features/img-converter/components/scanner').then((mod) => mod.DocScannerModal),
+	{ ssr: false },
+);
+
 export function ConverterWorkspace() {
 	const [mode, setMode] = useState<PageMode>('convert');
 	const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 	const [isExportSheetOpen, setIsExportSheetOpen] = useState(false);
 	const [exportTab, setExportTab] = useState<ExportSheetTab>('pdf');
+	const [isScannerOpen, setIsScannerOpen] = useState(false);
+	const [scannerMounted, setScannerMounted] = useState(false);
 
 	const conv = useConversion();
 	const tracer = useTracer();
 	const { setShortcutFormatOverride } = conv;
 
-	// Hydrate persisted mode; ?mode=pdf sets a session-only override (never overwrites localStorage)
+	// Hydrate persisted mode; ?mode=pdf / ?mode=scan set session-only overrides
 	useEffect(() => {
 		const params = new URLSearchParams(window.location.search);
-		if (params.get('mode') === 'pdf') {
+		const urlMode = params.get('mode');
+		if (urlMode === 'pdf' || urlMode === 'scan') {
 			// eslint-disable-next-line react-hooks/set-state-in-effect
 			setMode('convert');
 			writePersistedValue(CONVERTER_PAGE_MODE_STORAGE_KEY, 'convert');
 			setShortcutFormatOverride('pdf');
+			if (urlMode === 'scan') {
+				setScannerMounted(true);
+				setIsScannerOpen(true);
+			}
 			return;
 		}
 		const saved = readPersistedValue<string>(CONVERTER_PAGE_MODE_STORAGE_KEY, 'convert');
 		if (saved === 'convert' || saved === 'trace') setMode(saved);
 	}, [setShortcutFormatOverride]);
+
+	const handleOpenScanner = useCallback((e: React.MouseEvent<HTMLButtonElement>) => {
+		e.stopPropagation();
+		setScannerMounted(true);
+		setIsScannerOpen(true);
+	}, []);
+
+	const handleScanComplete = useCallback(
+		(files: File[], openPdfAfter: boolean) => {
+			if (files.length === 0) return;
+			conv.addFiles(files);
+			if (openPdfAfter) {
+				setShortcutFormatOverride('pdf');
+				setExportTab('pdf');
+				setIsExportSheetOpen(true);
+			}
+		},
+		[conv, setShortcutFormatOverride],
+	);
 
 	const handleModeChange = useCallback((nextMode: PageMode) => {
 		setMode(nextMode);
@@ -314,7 +346,38 @@ export function ConverterWorkspace() {
 					}
 					formats={mode === 'convert' ? CONVERT_FORMATS : TRACE_FORMATS}
 				/>
-				{/* Slot: Sprint 4 Document Capture / Scanner trigger (docs/plan/02-document-capture-scanner.md) */}
+
+				{mode === 'convert' && (
+					<div className="mt-3 flex justify-center">
+						<button
+							type="button"
+							onClick={handleOpenScanner}
+							disabled={conv.isProcessing}
+							className="border-border bg-elevated hover:border-accent/45 hover:bg-surface-hover text-foreground inline-flex min-h-11 items-center gap-2 rounded-xl border px-4 py-2 text-sm font-medium transition-colors disabled:opacity-50"
+						>
+							<svg
+								className="text-accent-text h-4 w-4 shrink-0"
+								fill="none"
+								viewBox="0 0 24 24"
+								stroke="currentColor"
+								strokeWidth={1.9}
+								aria-hidden="true"
+							>
+								<path
+									strokeLinecap="round"
+									strokeLinejoin="round"
+									d="M6.827 6.175A2.31 2.31 0 015.186 7.23c-.38.054-.757.112-1.134.175C2.999 7.58 2.25 8.507 2.25 9.574V18a2.25 2.25 0 002.25 2.25h15A2.25 2.25 0 0021.75 18V9.574c0-1.067-.75-1.994-1.802-2.169a47.865 47.865 0 00-1.134-.175 2.31 2.31 0 01-1.64-1.055l-.822-1.316a2.192 2.192 0 00-1.736-1.039 48.774 48.774 0 00-5.232 0 2.192 2.192 0 00-1.736 1.039l-.821 1.316z"
+								/>
+								<path
+									strokeLinecap="round"
+									strokeLinejoin="round"
+									d="M16.5 12.75a4.5 4.5 0 11-9 0 4.5 4.5 0 019 0z"
+								/>
+							</svg>
+							<span>Scan Document</span>
+						</button>
+					</div>
+				)}
 
 				{hasItems && (
 					<div className="mt-5 flex flex-col gap-4 lg:grid lg:grid-cols-[1fr_320px] lg:gap-6">
@@ -457,6 +520,14 @@ export function ConverterWorkspace() {
 				}
 				onConvertSeparatePdfs={conv.convertAll}
 			/>
+
+			{scannerMounted && (
+				<DocScannerModal
+					open={isScannerOpen}
+					onOpenChange={setIsScannerOpen}
+					onComplete={handleScanComplete}
+				/>
+			)}
 		</div>
 	);
 }

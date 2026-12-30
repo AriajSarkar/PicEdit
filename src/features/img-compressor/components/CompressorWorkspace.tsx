@@ -6,12 +6,14 @@ import { CompressorHeader } from '@/features/img-compressor/components/Compresso
 import { FileUploader } from '@/components/FileUploader';
 import { CompressionControls } from '@/features/img-compressor/components/CompressionControls';
 import { CompressionResults } from '@/features/img-compressor/components/CompressionResults';
+import {
+	CompressorDesktopActionBar,
+	CompressorMobileStickyBar,
+} from '@/features/img-compressor/components/CompressorActionBars';
 import { SummaryStatsBar } from '@/components/StatsBar';
-import { RetryButton } from '@/components/RetryButton';
-import { CancelButton } from '@/components/CancelButton';
-import { ShareButton } from '@/components/ShareButton';
 import { FeedbackBanner, StepGuide, ToolPageHero } from '@/components';
 import { useCompression } from '@/features/img-compressor/hooks/useCompression';
+import { PNG_EFFORT_LABELS } from '@/features/img-compressor/lib/compressorMeta';
 import type { CompressorConfig } from '@/features/img-compressor/types';
 
 const STEPS = [
@@ -42,6 +44,13 @@ function formatSettingsSummary(config: CompressorConfig): string {
 	const parts = [FORMAT_LABELS[config.format]];
 	if (config.format === 'png') {
 		parts.push(config.maxColors > 0 ? `${config.maxColors} colors` : 'Lossless');
+		parts.push(PNG_EFFORT_LABELS[config.pngEffort]);
+	} else if (config.targetSize > 0) {
+		const targetLabel =
+			config.targetSize >= 1024 * 1024
+				? `${(config.targetSize / (1024 * 1024)).toFixed(config.targetSize % (1024 * 1024) === 0 ? 0 : 1)} MB`
+				: `${Math.round(config.targetSize / 1024)} KB`;
+		parts.push(`≤${targetLabel}`);
 	} else {
 		parts.push(`${Math.round(config.quality * 100)}%`);
 	}
@@ -49,6 +58,25 @@ function formatSettingsSummary(config: CompressorConfig): string {
 		parts.push(`${config.maxDimension}px`);
 	}
 	return parts.join(' · ');
+}
+
+const SLIDERS_ICON_PATH =
+	'M10.5 6h9.75M10.5 6a1.5 1.5 0 11-3 0m3 0a1.5 1.5 0 10-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m-9.75 0h9.75';
+
+function SlidersIcon({ className }: { className: string }) {
+	return (
+		<svg
+			className={className}
+			fill="none"
+			viewBox="0 0 24 24"
+			stroke="currentColor"
+			strokeWidth={2}
+			aria-hidden="true"
+			focusable={false}
+		>
+			<path strokeLinecap="round" strokeLinejoin="round" d={SLIDERS_ICON_PATH} />
+		</svg>
+	);
 }
 
 export function CompressorWorkspace() {
@@ -87,7 +115,6 @@ export function CompressorWorkspace() {
 	const formatLabel = FORMAT_LABELS[config.format];
 	const settingsSummary = useMemo(() => formatSettingsSummary(config), [config]);
 
-	// Single-pass memoized counts — avoids 3 separate .filter() on every render
 	const { doneCount, pendingCount, retryableCount } = useMemo(() => {
 		let done = 0,
 			pending = 0,
@@ -106,7 +133,6 @@ export function CompressorWorkspace() {
 		return { doneCount: done, pendingCount: pending, retryableCount: retryable };
 	}, [items]);
 
-	// Memoize columns array to prevent SummaryStatsBar memo bypass
 	const summaryColumns = useMemo(
 		() => [
 			{ label: 'Original', value: stats.formattedOriginal },
@@ -114,12 +140,12 @@ export function CompressorWorkspace() {
 			{
 				label: stats.increased ? 'Increased' : 'Saved',
 				value: `${stats.increased ? '+' : ''}${stats.formattedSaved}`,
-				color: stats.increased ? 'text-amber-400' : 'text-green-400',
+				color: stats.increased ? 'text-warning' : 'text-success',
 				suffix:
 					stats.savedPercent !== 0
 						? `(${stats.increased ? '+' : ''}${Math.abs(stats.savedPercent).toFixed(1)}%)`
 						: undefined,
-				suffixColor: stats.increased ? 'text-amber-400/70' : 'text-green-400/70',
+				suffixColor: stats.increased ? 'text-warning/80' : 'text-success/80',
 			},
 		],
 		[stats],
@@ -135,17 +161,14 @@ export function CompressorWorkspace() {
 			<CompressorHeader />
 
 			<main className="mx-auto max-w-6xl px-3 py-6 pb-24 sm:px-4 sm:py-8 lg:pb-8">
-				{/* Hero */}
 				<ToolPageHero
 					title="Image Compressor"
-					subtitle="Compress images up to 90% smaller using production-grade algorithms. Everything runs locally — your images never leave your device."
-					metaLine="Rust WASM · Perceptual Optimization · Batch Processing"
+					subtitle="Compress images locally using native Rust WASM PNG encoding, perceptual optimization, and metadata stripping — zero uploads."
+					metaLine="Rust WASM · Native PNG v2 · 5-Scale MS-SSIM · Zero Upload"
 				/>
 
-				{/* 3-Tap Steps */}
 				{!hasItems && <StepGuide steps={STEPS} className="mb-8" />}
 
-				{/* Main Layout */}
 				<FileUploader
 					onFilesSelect={addFiles}
 					disabled={isProcessing}
@@ -159,106 +182,21 @@ export function CompressorWorkspace() {
 					<div className="mt-5 flex flex-col gap-4 lg:grid lg:grid-cols-[1fr_320px] lg:gap-6">
 						{/* Results & Stats */}
 						<div className="min-w-0 space-y-4 lg:space-y-5">
-							{/* Action bar */}
-							<div className="flex items-start justify-between gap-2">
-								<div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-									{pendingCount > 0 && (
-										<button
-											type="button"
-											onClick={compressAll}
-											disabled={isProcessing}
-											className="btn-primary hidden min-h-11 px-4 py-2 text-sm sm:min-h-0 lg:inline-flex lg:items-center lg:gap-2"
-										>
-											{isProcessing ? (
-												<span className="flex items-center gap-2">
-													<svg
-														className="h-4 w-4 animate-spin"
-														fill="none"
-														viewBox="0 0 24 24"
-														aria-hidden="true"
-														focusable={false}
-													>
-														<circle
-															className="opacity-25"
-															cx="12"
-															cy="12"
-															r="10"
-															stroke="currentColor"
-															strokeWidth="4"
-														/>
-														<path
-															className="opacity-75"
-															fill="currentColor"
-															d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"
-														/>
-													</svg>
-													Compressing...
-												</span>
-											) : (
-												`Compress to ${formatLabel} (${pendingCount})`
-											)}
-										</button>
-									)}
-									{pendingCount > 0 && (
-										<span className="text-muted text-xs lg:hidden">
-											{pendingCount} queued &middot; {formatLabel}
-										</span>
-									)}
-									{isProcessing && (
-										<span className="hidden lg:inline-flex">
-											<CancelButton
-												onClick={cancelAll}
-												variant="all"
-												count={processingIds.length}
-												size="md"
-											/>
-										</span>
-									)}
-									{!isProcessing && retryableCount > 0 && (
-										<RetryButton
-											onClick={retryAll}
-											variant="all"
-											count={retryableCount}
-											size="md"
-										/>
-									)}
-									{doneCount > 0 && (
-										<>
-											<button
-												type="button"
-												onClick={downloadAll}
-												className={`${canShare || pendingCount > 0 ? 'btn-secondary' : 'btn-primary'} hidden min-h-11 px-4 py-2 text-sm sm:min-h-0 lg:inline-flex`}
-											>
-												Download All ({doneCount})
-											</button>
-											<span className="hidden lg:inline-flex">
-												<ShareButton
-													onClick={shareAll}
-													label={
-														doneCount === 1
-															? 'Share'
-															: `Share All (${doneCount})`
-													}
-													variant={
-														canShare && pendingCount === 0
-															? 'primary'
-															: 'secondary'
-													}
-													size="md"
-												/>
-											</span>
-										</>
-									)}
-								</div>
-								<button
-									type="button"
-									onClick={clearAll}
-									disabled={isProcessing}
-									className="text-muted min-h-11 shrink-0 px-2 py-2 text-sm transition-colors hover:text-red-400 disabled:opacity-50 sm:min-h-0"
-								>
-									Clear All
-								</button>
-							</div>
+							<CompressorDesktopActionBar
+								formatLabel={formatLabel}
+								isProcessing={isProcessing}
+								processingCount={processingIds.length}
+								pendingCount={pendingCount}
+								doneCount={doneCount}
+								retryableCount={retryableCount}
+								canShare={canShare}
+								onCompressAll={compressAll}
+								onCancelAll={cancelAll}
+								onRetryAll={retryAll}
+								onDownloadAll={downloadAll}
+								onShareAll={shareAll}
+								onClearAll={clearAll}
+							/>
 
 							<FeedbackBanner
 								feedback={shareFeedback}
@@ -277,7 +215,6 @@ export function CompressorWorkspace() {
 								getEstimate={getEstimate}
 							/>
 
-							{/* Estimated savings (shown when there are pending items) */}
 							{pendingCount > 0 && (
 								<motion.div
 									initial={{ opacity: 0, y: 5 }}
@@ -292,7 +229,7 @@ export function CompressorWorkspace() {
 											{estimatedStats.formattedEstimated} output
 										</span>
 										{estimatedStats.estimatedSavedPercent > 0 && (
-											<span className="font-mono font-medium text-green-400">
+											<span className="text-success font-mono font-medium">
 												~{estimatedStats.estimatedSavedPercent.toFixed(0)}%
 												savings
 											</span>
@@ -319,7 +256,6 @@ export function CompressorWorkspace() {
 							className="order-first min-w-0 lg:order-last"
 						>
 							<div className="glass-panel p-4 sm:p-5 lg:sticky lg:top-20">
-								{/* Mobile collapsible header */}
 								<button
 									type="button"
 									aria-label="Toggle compression settings"
@@ -329,21 +265,7 @@ export function CompressorWorkspace() {
 									className="flex min-h-11 w-full items-center justify-between gap-2 text-left lg:hidden"
 								>
 									<div className="flex min-w-0 items-center gap-2">
-										<svg
-											className="text-accent-text h-4 w-4 shrink-0"
-											fill="none"
-											viewBox="0 0 24 24"
-											stroke="currentColor"
-											strokeWidth={2}
-											aria-hidden="true"
-											focusable={false}
-										>
-											<path
-												strokeLinecap="round"
-												strokeLinejoin="round"
-												d="M10.5 6h9.75M10.5 6a1.5 1.5 0 11-3 0m3 0a1.5 1.5 0 10-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m-9.75 0h9.75"
-											/>
-										</svg>
+										<SlidersIcon className="text-accent-text h-4 w-4 shrink-0" />
 										<div className="min-w-0">
 											<div className="flex items-center gap-2">
 												<span className="text-foreground text-sm font-medium">
@@ -355,20 +277,6 @@ export function CompressorWorkspace() {
 											</div>
 											{isHydrated && (
 												<span className="text-muted mt-0.5 inline-flex items-center gap-1 text-[11px]">
-													<svg
-														className="h-3 w-3 shrink-0"
-														fill="none"
-														viewBox="0 0 24 24"
-														stroke="currentColor"
-														strokeWidth={2}
-														aria-hidden="true"
-													>
-														<path
-															strokeLinecap="round"
-															strokeLinejoin="round"
-															d="M5 13l4 4L19 7"
-														/>
-													</svg>
 													Saved locally
 												</span>
 											)}
@@ -392,42 +300,13 @@ export function CompressorWorkspace() {
 									</svg>
 								</button>
 
-								{/* Desktop header */}
 								<div className="mb-4 hidden items-center justify-between gap-2 lg:flex">
 									<h2 className="text-foreground flex items-center gap-2 text-sm font-medium">
-										<svg
-											className="text-accent-text h-4 w-4"
-											fill="none"
-											viewBox="0 0 24 24"
-											stroke="currentColor"
-											strokeWidth={2}
-											aria-hidden="true"
-											focusable={false}
-										>
-											<path
-												strokeLinecap="round"
-												strokeLinejoin="round"
-												d="M10.5 6h9.75M10.5 6a1.5 1.5 0 11-3 0m3 0a1.5 1.5 0 10-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 01-3 0m3 0a1.5 1.5 0 00-3 0m-9.75 0h9.75"
-											/>
-										</svg>
+										<SlidersIcon className="text-accent-text h-4 w-4" />
 										Compression Settings
 									</h2>
 									{isHydrated && (
-										<span className="text-muted inline-flex items-center gap-1 text-[11px]">
-											<svg
-												className="h-3 w-3 shrink-0"
-												fill="none"
-												viewBox="0 0 24 24"
-												stroke="currentColor"
-												strokeWidth={2}
-												aria-hidden="true"
-											>
-												<path
-													strokeLinecap="round"
-													strokeLinejoin="round"
-													d="M5 13l4 4L19 7"
-												/>
-											</svg>
+										<span className="text-muted text-[11px]">
 											Saved locally
 										</span>
 									)}
@@ -454,57 +333,21 @@ export function CompressorWorkspace() {
 				)}
 			</main>
 
-			{/* Sticky mobile bottom thumb-zone bar */}
 			{hasItems && (
-				<div className="glass fixed inset-x-0 bottom-0 z-30 border-t border-white/8 px-3 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] lg:hidden">
-					<div className="mx-auto flex max-w-lg items-center gap-2">
-						{isProcessing ? (
-							<CancelButton
-								onClick={cancelAll}
-								variant="all"
-								count={processingIds.length}
-								size="md"
-							/>
-						) : pendingCount > 0 ? (
-							<button
-								type="button"
-								onClick={compressAll}
-								disabled={isProcessing}
-								className="btn-primary min-h-11 flex-1 rounded-xl px-4 py-2.5 text-sm font-medium"
-							>
-								Compress to {formatLabel} ({pendingCount})
-							</button>
-						) : doneCount > 0 ? (
-							<>
-								<div className="flex-1">
-									<ShareButton
-										onClick={shareAll}
-										label={doneCount === 1 ? 'Share' : `Share (${doneCount})`}
-										variant={canShare ? 'primary' : 'secondary'}
-										fullWidth
-										size="md"
-									/>
-								</div>
-								<button
-									type="button"
-									onClick={downloadAll}
-									className={`${canShare ? 'btn-secondary' : 'btn-primary'} min-h-11 flex-1 rounded-xl px-4 py-2.5 text-sm font-medium`}
-								>
-									{doneCount === 1 ? 'Download' : `Download (${doneCount})`}
-								</button>
-							</>
-						) : (
-							retryableCount > 0 && (
-								<RetryButton
-									onClick={retryAll}
-									variant="all"
-									count={retryableCount}
-									size="md"
-								/>
-							)
-						)}
-					</div>
-				</div>
+				<CompressorMobileStickyBar
+					formatLabel={formatLabel}
+					isProcessing={isProcessing}
+					processingCount={processingIds.length}
+					pendingCount={pendingCount}
+					doneCount={doneCount}
+					retryableCount={retryableCount}
+					canShare={canShare}
+					onCompressAll={compressAll}
+					onCancelAll={cancelAll}
+					onRetryAll={retryAll}
+					onDownloadAll={downloadAll}
+					onShareAll={shareAll}
+				/>
 			)}
 		</div>
 	);

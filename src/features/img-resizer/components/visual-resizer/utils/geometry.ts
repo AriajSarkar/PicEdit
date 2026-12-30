@@ -1,10 +1,8 @@
-import { PADDING } from './types';
-import type { Rect } from './types';
+import type { CropRect } from '@/features/img-resizer/types';
+import { clampCropRect } from '@/features/img-resizer/lib/dimensions';
+import { PADDING, type HandleId, type Rect } from './types';
 
-/**
- * Compute the base scale so the image fits inside the canvas with padding,
- * then multiply by user zoom.
- */
+/** Compute base scale so image fits inside canvas with padding, multiplied by zoom. */
 export function fitScale(cw: number, ch: number, iw: number, ih: number, zoom: number): number {
 	const maxW = cw - PADDING * 2;
 	const maxH = ch - PADDING * 2;
@@ -12,14 +10,108 @@ export function fitScale(cw: number, ch: number, iw: number, ih: number, zoom: n
 	return Math.min(maxW / iw, maxH / ih) * zoom;
 }
 
-/** Compute the centered image rectangle (before pan offset). */
+/** Compute centered image rectangle (before pan offset). */
 export function imgRect(cw: number, ch: number, iw: number, ih: number, s: number): Rect {
 	const w = iw * s;
 	const h = ih * s;
 	return { x: (cw - w) / 2, y: (ch - h) / 2, w, h };
 }
 
-/** Compute the target-size box rectangle centered on the image. */
+/** Convert a source-pixel crop rect into canvas display coordinates. */
+export function cropToCanvasRect(ir: Rect, crop: CropRect, scale: number): Rect {
+	return {
+		x: ir.x + crop.x * scale,
+		y: ir.y + crop.y * scale,
+		w: crop.w * scale,
+		h: crop.h * scale,
+	};
+}
+
+/** Move a source-pixel crop rectangle by canvas delta, clamped inside `(origW, origH)`. */
+export function moveCropRect(
+	start: CropRect,
+	dxCanvas: number,
+	dyCanvas: number,
+	scale: number,
+	origW: number,
+	origH: number,
+): CropRect {
+	if (scale <= 0) return start;
+	return clampCropRect(
+		{
+			x: start.x + dxCanvas / scale,
+			y: start.y + dyCanvas / scale,
+			w: start.w,
+			h: start.h,
+		},
+		origW,
+		origH,
+	);
+}
+
+/**
+ * Resize a source-pixel crop rectangle by handle drag while preserving `aspect`
+ * (`targetW / targetH`) and staying strictly inside `(origW, origH)`.
+ */
+export function resizeCropRect(
+	start: CropRect,
+	handle: HandleId,
+	dxCanvas: number,
+	dyCanvas: number,
+	scale: number,
+	origW: number,
+	origH: number,
+	aspect: number,
+): CropRect {
+	if (scale <= 0 || aspect <= 0) return start;
+	const minH = Math.min(origH, Math.max(16, Math.round(origH * 0.08)));
+	const minW = Math.min(origW, Math.max(16, Math.round(minH * aspect)));
+
+	const dx = dxCanvas / scale;
+	const dy = dyCanvas / scale;
+	const cx = start.x + start.w / 2;
+	const cy = start.y + start.h / 2;
+
+	let w = start.w;
+	let h = start.h;
+
+	if (handle === 'e' || handle === 'ne' || handle === 'se') w += dx;
+	if (handle === 'w' || handle === 'nw' || handle === 'sw') w -= dx;
+	if (handle === 's' || handle === 'se' || handle === 'sw') h += dy;
+	if (handle === 'n' || handle === 'ne' || handle === 'nw') h -= dy;
+
+	const useWidth = handle === 'e' || handle === 'w' || Math.abs(dx) >= Math.abs(dy);
+	if (useWidth) {
+		w = clamp(w, minW, origW);
+		h = w / aspect;
+		if (h > origH) {
+			h = origH;
+			w = h * aspect;
+		}
+	} else {
+		h = clamp(h, minH, origH);
+		w = h * aspect;
+		if (w > origW) {
+			w = origW;
+			h = w / aspect;
+		}
+	}
+
+	const nextW = Math.max(1, Math.min(origW, Math.round(w)));
+	const nextH = Math.max(1, Math.min(origH, Math.round(h)));
+
+	// Anchor opposite corner/edge for predictable drag feel
+	let nextX = cx - nextW / 2;
+	let nextY = cy - nextH / 2;
+	if (handle.includes('w')) nextX = start.x + start.w - nextW;
+	else if (handle.includes('e')) nextX = start.x;
+	if (handle.includes('n')) nextY = start.y + start.h - nextH;
+	else if (handle.includes('s')) nextY = start.y;
+
+	return clampCropRect({ x: nextX, y: nextY, w: nextW, h: nextH }, origW, origH);
+}
+
+/** Legacy centered box helper for non-crop resize preview. */
 export function boxRect(
 	ix: number,
 	iy: number,

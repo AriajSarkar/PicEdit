@@ -1,136 +1,92 @@
 /**
- * Main resizeImage entry point — orchestrates the full resize pipeline.
- *
- * Attempts WASM Lanczos3 first, falls back to Canvas API.
+ * Main-thread fallback entry points — delegate directly to `resizeCore.ts`
+ * so main-thread and worker pipelines share one implementation.
  */
 
-import type { ResizerConfig, ResizeResult } from '@/features/img-resizer/types';
-import { blobToDataUrl } from '@/lib/imageUtils';
-import { calculateOutputDimensions, getCoverTargetDimensions } from './dimensions';
-import { resolveOutputMime } from './canvasHelpers';
-import {
-	tryLoadWasm,
-	resizeWithWasm,
-	resizeWithCanvas,
-	resizeCoverWithCanvas,
-} from './resizeImplementations';
+import type {
+	CarouselSliceOutput,
+	CropRect,
+	FocalPoint,
+	PackOutputItem,
+	ResizerConfig,
+	ResizeResult,
+} from '@/features/img-resizer/types';
+import { tryLoadWasmModule } from './resizeImplementations';
+import { runCoreResize } from './resizeCore';
+import { runCoreCarousel, runCorePack, runCoreSaliency } from './resizeBatchOps';
 
-/**
- * Resize a single image file.
- * Attempts WASM Lanczos3 first, falls back to Canvas API.
- */
 export async function resizeImage(
 	file: File,
 	config: ResizerConfig,
 	onProgress?: (stage: string, percent: number) => void,
-	crop?: { x: number; y: number; w: number; h: number },
+	crop?: CropRect,
+	focalPoint?: FocalPoint,
 ): Promise<ResizeResult> {
-	onProgress?.('Loading image', 10);
+	const wasm = await tryLoadWasmModule();
+	const out = await runCoreResize(wasm, file, config, {
+		crop,
+		focalPoint,
+		onProgress,
+	});
+	return {
+		blob: out.blob,
+		dataUrl: URL.createObjectURL(out.blob),
+		width: out.width,
+		height: out.height,
+		originalSize: out.originalSize,
+		newSize: out.newSize,
+		format: out.format,
+		...(out.targetCompliance !== undefined ? { targetCompliance: out.targetCompliance } : {}),
+	};
+}
 
-	let bitmap: ImageBitmap | null = null;
-	let fullBitmap: ImageBitmap | null = null;
-	try {
-		// Load image — works for all browser-supported formats
-		if (crop && crop.w > 0 && crop.h > 0) {
-			// Crop: decode full image, then extract crop region
-			fullBitmap = await createImageBitmap(file);
-			const cx = Math.max(0, Math.min(crop.x, fullBitmap.width));
-			const cy = Math.max(0, Math.min(crop.y, fullBitmap.height));
-			const cw = Math.min(crop.w, fullBitmap.width - cx);
-			const ch = Math.min(crop.h, fullBitmap.height - cy);
-			if (cw > 0 && ch > 0) {
-				bitmap = await createImageBitmap(fullBitmap, cx, cy, cw, ch);
-			} else {
-				// Clamped crop region is empty — fall back to uncropped image
-				bitmap = fullBitmap;
-				fullBitmap = null;
-			}
-			if (fullBitmap) {
-				fullBitmap.close();
-				fullBitmap = null;
-			}
-		} else {
-			bitmap = await createImageBitmap(file);
-		}
+export async function runMainThreadPack(
+	file: File,
+	config: ResizerConfig,
+	focalPoint?: FocalPoint,
+	onProgress?: (stage: string, percent: number) => void,
+): Promise<PackOutputItem[]> {
+	const wasm = await tryLoadWasmModule();
+	const entries = await runCorePack(wasm, file, config, focalPoint, onProgress);
+	return entries.map((e) => ({
+		presetId: e.presetId,
+		label: e.label,
+		platform: e.platform,
+		width: e.width,
+		height: e.height,
+		format: e.format,
+		blob: e.blob,
+		url: URL.createObjectURL(e.blob),
+		newSize: e.newSize,
+		...(e.targetCompliance !== undefined ? { targetCompliance: e.targetCompliance } : {}),
+	}));
+}
 
-		if (!bitmap) {
-			throw new Error('Failed to decode image');
-		}
+export async function runMainThreadCarousel(
+	file: File,
+	config: ResizerConfig,
+	focalPoint?: FocalPoint,
+	onProgress?: (stage: string, percent: number) => void,
+): Promise<CarouselSliceOutput[]> {
+	const wasm = await tryLoadWasmModule();
+	const slices = await runCoreCarousel(wasm, file, config, focalPoint, onProgress);
+	return slices.map((s) => ({
+		index: s.index,
+		total: s.total,
+		width: s.width,
+		height: s.height,
+		format: s.format,
+		blob: s.blob,
+		url: URL.createObjectURL(s.blob),
+		newSize: s.newSize,
+	}));
+}
 
-		const origWidth = bitmap.width;
-		const origHeight = bitmap.height;
-
-		onProgress?.('Calculating dimensions', 20);
-
-		// Calculate target dimensions
-		const { width: outW, height: outH } = calculateOutputDimensions(
-			origWidth,
-			origHeight,
-			config,
-		);
-		const mimeType = resolveOutputMime(config, file.type);
-		const quality = mimeType === 'image/png' ? undefined : config.quality;
-
-		// Try loading WASM (first call initializes, subsequent calls are instant)
-		const hasWasm = await tryLoadWasm();
-
-		let result: { blob: Blob; width: number; height: number };
-
-		// Cover mode needs separate handling
-		if (config.fit === 'cover' && config.method !== 'percentage') {
-			const { targetW, targetH } = getCoverTargetDimensions(config, outW, outH);
-			// Cover requires scale-and-crop behavior, so always use the dedicated cover path.
-			result = await resizeCoverWithCanvas(
-				bitmap,
-				targetW,
-				targetH,
-				mimeType,
-				quality,
-				onProgress,
-			);
-		} else {
-			// Standard resize (contain / stretch / percentage / dimensions)
-			if (hasWasm) {
-				try {
-					result = await resizeWithWasm(
-						bitmap,
-						outW,
-						outH,
-						mimeType,
-						quality,
-						onProgress,
-					);
-				} catch (wasmErr) {
-					console.warn('[resizer] WASM resize failed, falling back to Canvas:', wasmErr);
-					result = await resizeWithCanvas(
-						bitmap,
-						outW,
-						outH,
-						mimeType,
-						quality,
-						onProgress,
-					);
-				}
-			} else {
-				result = await resizeWithCanvas(bitmap, outW, outH, mimeType, quality, onProgress);
-			}
-		}
-
-		onProgress?.('Finalizing', 90);
-		const dataUrl = await blobToDataUrl(result.blob);
-		onProgress?.('Done', 100);
-
-		return {
-			blob: result.blob,
-			dataUrl,
-			width: result.width,
-			height: result.height,
-			originalSize: file.size,
-			newSize: result.blob.size,
-			format: mimeType.replace('image/', ''),
-		};
-	} finally {
-		bitmap?.close();
-		fullBitmap?.close();
-	}
+export async function runMainThreadSaliency(
+	file: File,
+	targetW?: number,
+	targetH?: number,
+): Promise<{ heatmap: Uint8Array; suggestedCrop?: CropRect | undefined }> {
+	const wasm = await tryLoadWasmModule();
+	return runCoreSaliency(wasm, file, targetW, targetH);
 }

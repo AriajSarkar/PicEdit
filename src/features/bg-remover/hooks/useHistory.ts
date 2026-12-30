@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useCallback, useEffect, useRef } from 'react';
-import { type HistoryItem } from '@/types';
+import { type HistoryItem } from '@/features/bg-remover/types';
 import {
 	getAllFromStore,
 	putInStore,

@@ -1,9 +1,14 @@
 'use client';
 
 import { memo, useRef, useState, useEffect, useMemo, useCallback } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
-import { fitScale, imgRect, boxRect } from './utils/geometry';
+import { motion } from 'motion/react';
+import type { FocalPoint } from '@/features/img-resizer/types';
+import { computeCropRectFromFocus, isCropFrameMode } from '@/features/img-resizer/lib/dimensions';
+import { computeSaliencyInWorker } from '@/features/img-resizer/lib/resizeWorkerBridge';
+import { fitScale, imgRect, cropToCanvasRect, clamp } from './utils/geometry';
 import { Toolbar } from './parts/Toolbar';
+import { OverlayControlsBar } from './parts/OverlayControlsBar';
+import { VisualCanvasLayers } from './parts/VisualCanvasLayers';
 import { EdgeLabel } from './parts/EdgeLabel';
 import { ZoomBar } from './parts/ZoomBar';
 import { ImageStrip } from './parts/ImageStrip';
@@ -16,33 +21,45 @@ import {
 	CANVAS_HEIGHT,
 	DEFAULT_ZOOM,
 	CURSOR,
+	type GuideMode,
 	type InnerProps,
 	type ViewState,
 } from './utils/types';
 
 export const VisualResizerInner = memo(function VisualResizerInner({
+	imageId,
+	file,
 	imageSrc,
 	originalWidth,
 	originalHeight,
 	config,
 	effectiveW,
 	effectiveH,
+	initialCrop,
+	initialFocal,
+	safeZone,
 	onResize,
+	onFocalChange,
 	disabled,
 	items,
 	selectedIndex,
 	onSelectIndex,
 	viewStateCache,
-	imageId,
 }: InnerProps) {
 	const containerRef = useRef<HTMLDivElement>(null);
-
-	// ── Restore persisted view state on mount ──────────────────────────
 	const cached = viewStateCache?.get(imageId);
-
 	const [cSize, setCSize] = useState({ w: 600, h: CANVAS_HEIGHT });
+	const [guideMode, setGuideMode] = useState<GuideMode>(
+		safeZone !== 'none' ? 'safe-zone' : 'thirds',
+	);
+	const [pinMode, setPinMode] = useState(false);
+	const [focalPoint, setFocalPoint] = useState<FocalPoint | null>(initialFocal ?? null);
+	const [showHeatmap, setShowHeatmap] = useState(false);
+	const [heatmap, setHeatmap] = useState<Uint8Array | null>(null);
+	const [heatmapLoading, setHeatmapLoading] = useState(false);
 
-	// ── Zoom & Pan ───────────────────────────────────────────────────
+	const cropModeActive = isCropFrameMode(config);
+
 	const {
 		zoom,
 		panX,
@@ -54,26 +71,22 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 		handleWheel,
 		handleDoubleClick,
 		resetView: resetZoomPan,
-		resetTo: resetZoomPanTo,
 	} = useZoomPan({
 		containerRef,
 		cSize,
 		originalWidth,
 		originalHeight,
-		disabled: disabled ?? false,
+		disabled,
 		initialZoom: cached?.zoom ?? DEFAULT_ZOOM,
 		initialPanX: cached?.panX ?? 0,
 		initialPanY: cached?.panY ?? 0,
 	});
-
-	// ── Derived geometry ─────────────────────────────────────────────
 
 	const scale = useMemo(
 		() => fitScale(cSize.w, cSize.h, originalWidth, originalHeight, zoom),
 		[cSize.w, cSize.h, originalWidth, originalHeight, zoom],
 	);
 
-	// ── Resize Interaction ───────────────────────────────────────────
 	const {
 		isDragging,
 		interactionMode,
@@ -81,93 +94,49 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 		hoveredHandle,
 		liveW,
 		liveH,
-		frameOffX,
-		frameOffY,
+		liveCrop,
 		handlePointerDown,
 		framePointerDown,
 		canvasPointerDown,
-		handleKeyDown,
+		handleKeyDown: interactionKeyDown,
 		setHoveredHandle,
-		resetInteraction,
+		setCropDirectly,
 	} = useResizeInteraction({
 		config,
+		cropModeActive,
 		effectiveW,
 		effectiveH,
 		originalWidth,
 		originalHeight,
-		disabled: disabled ?? false,
+		initialCrop,
+		disabled,
 		scale,
 		spaceHeld,
 		onResize,
 		setPanX,
 		setPanY,
-		initialFrameOffX: cached?.frameOffX ?? 0,
-		initialFrameOffY: cached?.frameOffY ?? 0,
 	});
-
-	// ── Save view state back to cache (debounced) & on unmount ─────
 
 	const viewStateRef = useRef<ViewState>({
 		zoom: cached?.zoom ?? DEFAULT_ZOOM,
 		panX: cached?.panX ?? 0,
 		panY: cached?.panY ?? 0,
-		frameOffX: cached?.frameOffX ?? 0,
-		frameOffY: cached?.frameOffY ?? 0,
+		frameOffX: 0,
+		frameOffY: 0,
 	});
-
-	const cacheTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
-	const prevPersistImageRef = useRef(imageId);
-
-	// ── Adjust state during render when imageId changes ──────────────
-	const [prevImageId, setPrevImageId] = useState(imageId);
-	if (prevImageId !== imageId) {
-		setPrevImageId(imageId);
-
-		const next = viewStateCache?.get(imageId);
-
-		resetZoomPanTo(next?.zoom ?? DEFAULT_ZOOM, next?.panX ?? 0, next?.panY ?? 0);
-		resetInteraction(next?.frameOffX ?? 0, next?.frameOffY ?? 0);
-	}
-
-	// ── Sync refs when imageId changes ───────────────────────────────
 	useEffect(() => {
-		viewStateRef.current = { zoom, panX, panY, frameOffX, frameOffY };
-	}, [imageId]); // eslint-disable-line react-hooks/exhaustive-deps
-
-	useEffect(() => {
-		if (prevPersistImageRef.current !== imageId) {
-			prevPersistImageRef.current = imageId;
-			viewStateRef.current = { zoom, panX, panY, frameOffX, frameOffY };
-			return;
-		}
-		viewStateRef.current = { zoom, panX, panY, frameOffX, frameOffY };
-		clearTimeout(cacheTimer.current);
-		cacheTimer.current = setTimeout(() => {
-			viewStateCache?.set(imageId, viewStateRef.current);
-		}, 300);
-	}, [zoom, panX, panY, frameOffX, frameOffY, viewStateCache, imageId]);
-
-	// Save on unmount
-	useEffect(() => {
-		return () => {
-			clearTimeout(cacheTimer.current);
-			viewStateCache?.set(imageId, viewStateRef.current);
-		};
-	}, [imageId, viewStateCache]);
-
-	// ── Observe container size ────────────────────────────────────────
+		viewStateRef.current = { zoom, panX, panY, frameOffX: 0, frameOffY: 0 };
+		viewStateCache?.set(imageId, viewStateRef.current);
+	}, [zoom, panX, panY, imageId, viewStateCache]);
 
 	useEffect(() => {
 		const el = containerRef.current;
 		if (!el) return;
 		const ro = new ResizeObserver(([entry]) => {
 			if (!entry) return;
-			const { width, height } = entry.contentRect;
-			setCSize((prev) => {
-				const nw = Math.round(width);
-				const nh = Math.round(height);
-				return prev.w === nw && prev.h === nh ? prev : { w: nw, h: nh };
-			});
+			const nw = Math.round(entry.contentRect.width);
+			const nh = Math.round(entry.contentRect.height);
+			setCSize((prev) => (prev.w === nw && prev.h === nh ? prev : { w: nw, h: nh }));
 		});
 		ro.observe(el);
 		const r = el.getBoundingClientRect();
@@ -175,63 +144,215 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 		return () => ro.disconnect();
 	}, []);
 
-	// ── Derived rects ────────────────────────────────────────────────
-
 	const ir = useMemo(() => {
 		const base = imgRect(cSize.w, cSize.h, originalWidth, originalHeight, scale);
 		return { x: base.x + panX, y: base.y + panY, w: base.w, h: base.h };
 	}, [cSize.w, cSize.h, originalWidth, originalHeight, scale, panX, panY]);
 
-	const br = useMemo(
-		() => boxRect(ir.x, ir.y, ir.w, ir.h, liveW, liveH, scale, frameOffX, frameOffY),
-		[ir.x, ir.y, ir.w, ir.h, liveW, liveH, scale, frameOffX, frameOffY],
+	const br = useMemo(() => {
+		if (cropModeActive) return cropToCanvasRect(ir, liveCrop, scale);
+		return ir;
+	}, [cropModeActive, ir, liveCrop, scale]);
+
+	const cycleGuides = useCallback(() => {
+		setGuideMode((prev) => {
+			if (prev === 'off') return 'thirds';
+			if (prev === 'thirds') return safeZone !== 'none' ? 'safe-zone' : 'off';
+			return 'off';
+		});
+	}, [safeZone]);
+
+	const toggleHeatmap = useCallback(async () => {
+		if (showHeatmap) {
+			setShowHeatmap(false);
+			return;
+		}
+		if (heatmap) {
+			setShowHeatmap(true);
+			return;
+		}
+		setHeatmapLoading(true);
+		try {
+			const res = await computeSaliencyInWorker(file, effectiveW, effectiveH);
+			setHeatmap(res.heatmap);
+			setShowHeatmap(true);
+			if (res.suggestedCrop && cropModeActive && !initialCrop && !focalPoint) {
+				setCropDirectly(res.suggestedCrop);
+				onResize(effectiveW, effectiveH, res.suggestedCrop);
+			}
+		} finally {
+			setHeatmapLoading(false);
+		}
+	}, [
+		showHeatmap,
+		heatmap,
+		file,
+		effectiveW,
+		effectiveH,
+		cropModeActive,
+		initialCrop,
+		focalPoint,
+		setCropDirectly,
+		onResize,
+	]);
+
+	const handlePinClick = useCallback(
+		(e: React.PointerEvent<HTMLDivElement>) => {
+			if (!pinMode || disabled) {
+				canvasPointerDown(e);
+				return;
+			}
+			const rect = containerRef.current?.getBoundingClientRect();
+			if (!rect || ir.w <= 0 || ir.h <= 0) return;
+			const fx = clamp((e.clientX - rect.left - ir.x) / ir.w, 0, 1);
+			const fy = clamp((e.clientY - rect.top - ir.y) / ir.h, 0, 1);
+			const nextFocal = { x: fx, y: fy };
+			setFocalPoint(nextFocal);
+			setPinMode(false);
+			onFocalChange?.(nextFocal);
+			if (cropModeActive) {
+				const crop = computeCropRectFromFocus(
+					originalWidth,
+					originalHeight,
+					effectiveW,
+					effectiveH,
+					nextFocal,
+				);
+				setCropDirectly(crop);
+				onResize(effectiveW, effectiveH, crop, nextFocal);
+			}
+		},
+		[
+			pinMode,
+			disabled,
+			canvasPointerDown,
+			ir,
+			onFocalChange,
+			cropModeActive,
+			originalWidth,
+			originalHeight,
+			effectiveW,
+			effectiveH,
+			setCropDirectly,
+			onResize,
+		],
 	);
 
-	// ── Reset view (includes frame offset) ───────────────────────────
+	const handleClearFocal = useCallback(() => {
+		setFocalPoint(null);
+		onFocalChange?.(null);
+		if (cropModeActive) {
+			const centered = computeCropRectFromFocus(
+				originalWidth,
+				originalHeight,
+				effectiveW,
+				effectiveH,
+			);
+			setCropDirectly(centered);
+			onResize(effectiveW, effectiveH, undefined, undefined);
+		}
+	}, [
+		onFocalChange,
+		cropModeActive,
+		originalWidth,
+		originalHeight,
+		effectiveW,
+		effectiveH,
+		setCropDirectly,
+		onResize,
+	]);
+
+	const handleKeyDown = useCallback(
+		(e: React.KeyboardEvent) => {
+			if (e.key === 'g' || e.key === 'G') {
+				e.preventDefault();
+				cycleGuides();
+				return;
+			}
+			if (e.key === 'p' || e.key === 'P') {
+				e.preventDefault();
+				setPinMode((prev) => !prev);
+				return;
+			}
+			if (e.key === 'h' || e.key === 'H') {
+				e.preventDefault();
+				void toggleHeatmap();
+				return;
+			}
+			interactionKeyDown(e);
+		},
+		[cycleGuides, toggleHeatmap, interactionKeyDown],
+	);
 
 	const resetView = useCallback(() => {
 		resetZoomPan();
-		resetInteraction(0, 0);
-	}, [resetZoomPan, resetInteraction]);
+		if (cropModeActive) {
+			const centered = computeCropRectFromFocus(
+				originalWidth,
+				originalHeight,
+				effectiveW,
+				effectiveH,
+				focalPoint ?? undefined,
+			);
+			setCropDirectly(centered);
+			onResize(effectiveW, effectiveH, centered);
+		}
+	}, [
+		resetZoomPan,
+		cropModeActive,
+		originalWidth,
+		originalHeight,
+		effectiveW,
+		effectiveH,
+		focalPoint,
+		setCropDirectly,
+		onResize,
+	]);
 
-	// ── Display info ─────────────────────────────────────────────────
-
-	const pctW = originalWidth > 0 ? ((liveW / originalWidth) * 100).toFixed(0) : '\u2014';
-	const pctH = originalHeight > 0 ? ((liveH / originalHeight) * 100).toFixed(0) : '\u2014';
-	const isUpscale = liveW > originalWidth || liveH > originalHeight;
-	const showStrip = items.length > 1;
+	const pctW = originalWidth > 0 ? ((liveW / originalWidth) * 100).toFixed(0) : '—';
+	const pctH = originalHeight > 0 ? ((liveH / originalHeight) * 100).toFixed(0) : '—';
+	const isUpscale = cropModeActive
+		? liveW > liveCrop.w || liveH > liveCrop.h
+		: liveW > originalWidth || liveH > originalHeight;
 
 	let canvasCursor = 'default';
-	if (spaceHeld) canvasCursor = isDragging ? 'grabbing' : 'grab';
+	if (pinMode) canvasCursor = 'crosshair';
+	else if (spaceHeld) canvasCursor = isDragging ? 'grabbing' : 'grab';
 	else if (isDragging && activeHandle) canvasCursor = CURSOR[activeHandle];
 	else if (isDragging && interactionMode === 'move-frame') canvasCursor = 'move';
-
-	// ── Render ───────────────────────────────────────────────────────
 
 	return (
 		<motion.div
 			initial={{ opacity: 0, y: 16 }}
 			animate={{ opacity: 1, y: 0 }}
-			transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+			transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
 			className="border-border bg-surface overflow-hidden rounded-2xl border"
-			style={{
-				boxShadow: '0 4px 24px rgba(0,0,0,0.25), 0 0 0 1px rgba(255,255,255,0.02) inset',
-			}}
 		>
-			{/* Toolbar */}
 			<Toolbar
 				config={config}
 				liveW={liveW}
 				liveH={liveH}
 				originalWidth={originalWidth}
 				originalHeight={originalHeight}
+				cropRect={cropModeActive ? liveCrop : undefined}
 				pctW={pctW}
 				isUpscale={isUpscale}
 				itemCount={items.length}
 				selectedIndex={selectedIndex}
 			/>
 
-			{/* Canvas */}
+			<OverlayControlsBar
+				guideMode={guideMode}
+				onCycleGuides={cycleGuides}
+				pinMode={pinMode}
+				onTogglePinMode={() => setPinMode((prev) => !prev)}
+				focalPoint={focalPoint}
+				onClearFocal={handleClearFocal}
+				showHeatmap={showHeatmap}
+				heatmapLoading={heatmapLoading}
+				onToggleHeatmap={() => void toggleHeatmap()}
+			/>
+
 			{/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
 			<div
 				ref={containerRef}
@@ -248,67 +369,23 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 				// oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex
 				tabIndex={0}
 				onKeyDown={handleKeyDown}
-				onPointerDown={canvasPointerDown}
+				onPointerDown={handlePinClick}
 				onWheel={handleWheel}
 				onDoubleClick={handleDoubleClick}
 			>
-				{/* Dimmed full image */}
-				<img
-					src={imageSrc}
-					alt=""
-					className="pointer-events-none absolute max-w-none"
-					style={{
-						left: ir.x,
-						top: ir.y,
-						width: ir.w,
-						height: ir.h,
-						opacity: 0.18,
-						filter: 'grayscale(0.4)',
-					}}
-					draggable={false}
+				<VisualCanvasLayers
+					imageSrc={imageSrc}
+					ir={ir}
+					br={br}
+					cropModeActive={cropModeActive}
+					guideMode={guideMode}
+					safeZone={safeZone}
+					focalPoint={focalPoint}
+					showHeatmap={showHeatmap}
+					heatmap={heatmap}
 				/>
 
-				{/* Bright image clipped to target box */}
-				<div
-					className="absolute overflow-hidden"
-					style={{
-						left: br.x,
-						top: br.y,
-						width: br.w,
-						height: br.h,
-						boxShadow: '0 2px 24px rgba(0,0,0,0.4)',
-					}}
-				>
-					<img
-						src={imageSrc}
-						alt=""
-						className="pointer-events-none max-w-none"
-						style={{
-							position: 'absolute',
-							left: ir.x - br.x,
-							top: ir.y - br.y,
-							width: ir.w,
-							height: ir.h,
-						}}
-						draggable={false}
-					/>
-				</div>
-
-				{/* Box border */}
-				<div
-					className="pointer-events-none absolute"
-					style={{
-						left: br.x,
-						top: br.y,
-						width: br.w,
-						height: br.h,
-						border: '1.5px solid var(--accent)',
-						boxShadow: '0 0 0 1px rgba(0,0,0,0.6), inset 0 0 0 1px rgba(0,0,0,0.1)',
-					}}
-				/>
-
-				{/* Frame drag area (inside box, behind handles) */}
-				{!disabled && !spaceHeld && (
+				{cropModeActive && !disabled && !spaceHeld && !pinMode && (
 					<div
 						className="absolute z-10"
 						style={{
@@ -323,118 +400,45 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 					/>
 				)}
 
-				{/* Rule-of-thirds grid */}
-				{br.w > 60 && br.h > 60 && (
-					<div
-						className="pointer-events-none absolute"
-						style={{
-							left: br.x,
-							top: br.y,
-							width: br.w,
-							height: br.h,
-						}}
-					>
-						<div
-							className="absolute top-0 bottom-0 border-l"
-							style={{
-								left: '33.33%',
-								borderColor: 'rgba(255,255,255,0.08)',
-							}}
-						/>
-						<div
-							className="absolute top-0 bottom-0 border-l"
-							style={{
-								left: '66.66%',
-								borderColor: 'rgba(255,255,255,0.08)',
-							}}
-						/>
-						<div
-							className="absolute right-0 left-0 border-t"
-							style={{
-								top: '33.33%',
-								borderColor: 'rgba(255,255,255,0.08)',
-							}}
-						/>
-						<div
-							className="absolute right-0 left-0 border-t"
-							style={{
-								top: '66.66%',
-								borderColor: 'rgba(255,255,255,0.08)',
-							}}
-						/>
-					</div>
-				)}
-
-				{/* Guide lines during resize drag */}
-				<AnimatePresence>
-					{isDragging && interactionMode === 'resize' && (
-						<motion.div
-							initial={{ opacity: 0 }}
-							animate={{ opacity: 1 }}
-							exit={{ opacity: 0 }}
-							transition={{ duration: 0.1 }}
-							className="pointer-events-none absolute inset-0"
-						>
-							{[br.y, br.y + br.h].map((top, i) => (
-								<div
-									key={`h-${i}`}
-									className="absolute border-t border-dashed"
-									style={{
-										left: 0,
-										right: 0,
-										top,
-										borderColor: 'rgba(224,122,95,0.18)',
-									}}
-								/>
-							))}
-							{[br.x, br.x + br.w].map((left, i) => (
-								<div
-									key={`v-${i}`}
-									className="absolute border-l border-dashed"
-									style={{
-										top: 0,
-										bottom: 0,
-										left,
-										borderColor: 'rgba(224,122,95,0.18)',
-									}}
-								/>
-							))}
-						</motion.div>
-					)}
-				</AnimatePresence>
-
-				{/* Dimension labels */}
-				<EdgeLabel value={`${liveW}px`} axis="x" x={br.x + br.w / 2} y={br.y - 20} />
-				<EdgeLabel value={`${liveH}px`} axis="y" x={br.x + br.w + 8} y={br.y + br.h / 2} />
-
-				{/* Corner & edge handles */}
-				<OverlayHandles
-					br={br}
-					disabled={disabled ?? false}
-					isDragging={isDragging}
-					hoveredHandle={hoveredHandle}
-					activeHandle={activeHandle}
-					onPointerDown={handlePointerDown}
-					onHoverHandle={setHoveredHandle}
+				<EdgeLabel
+					value={cropModeActive ? `${liveCrop.w}px src` : `${liveW}px`}
+					axis="x"
+					x={br.x + br.w / 2}
+					y={br.y - 20}
+				/>
+				<EdgeLabel
+					value={cropModeActive ? `${liveCrop.h}px src` : `${liveH}px`}
+					axis="y"
+					x={br.x + br.w + 8}
+					y={br.y + br.h / 2}
 				/>
 
-				{/* Floating HUD */}
+				{!pinMode && (
+					<OverlayHandles
+						br={br}
+						disabled={disabled}
+						isDragging={isDragging}
+						hoveredHandle={hoveredHandle}
+						activeHandle={activeHandle}
+						onPointerDown={handlePointerDown}
+						onHoverHandle={setHoveredHandle}
+					/>
+				)}
+
 				<FloatingHUD
 					isDragging={isDragging}
 					interactionMode={interactionMode}
-					liveW={liveW}
-					liveH={liveH}
+					liveW={cropModeActive ? liveCrop.w : liveW}
+					liveH={cropModeActive ? liveCrop.h : liveH}
 					pctW={pctW}
 					pctH={pctH}
 					isUpscale={isUpscale}
 				/>
 			</div>
 
-			{/* Zoom bar */}
 			<ZoomBar zoom={zoom} onZoom={setZoom} onReset={resetView} />
 
-			{/* Image strip */}
-			{showStrip && (
+			{items.length > 1 && (
 				<ImageStrip
 					items={items}
 					selectedIndex={selectedIndex}

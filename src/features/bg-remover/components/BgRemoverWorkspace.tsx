@@ -3,42 +3,45 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { AnimatePresence } from 'motion/react';
 
-// Components
 import { Header } from '@/features/bg-remover/components/Header';
+import { ModePicker } from '@/features/bg-remover/components/ModePicker';
 import { ImageUploader } from '@/features/bg-remover/components/ImageUploader';
 import { CompareSlider } from '@/features/bg-remover/components/CompareSlider';
 import { ProcessingOverlay } from '@/features/bg-remover/components/ProcessingOverlay';
 import { ImageInfoBar } from '@/features/bg-remover/components/ImageInfoBar';
+import { EdgeRefinementPanel } from '@/features/bg-remover/components/EdgeRefinementPanel';
 import { EditorToolbar } from '@/features/bg-remover/components/EditorToolbar';
 import { HistoryPanel } from '@/features/bg-remover/components/HistoryPanel';
 import { RetryButton } from '@/components/RetryButton';
 import { CancelButton } from '@/components/CancelButton';
 import { FeedbackBanner } from '@/components';
 
-// Hooks
 import { useBackgroundRemoval } from '@/features/bg-remover/hooks/useBackgroundRemoval';
+import { useBgRefinement } from '@/features/bg-remover/hooks/useBgRefinement';
 import { useImageEditor } from '@/features/bg-remover/hooks/useImageEditor';
 import { useHistory } from '@/features/bg-remover/hooks/useHistory';
 import { useSession } from '@/features/bg-remover/hooks/useSession';
 import { usePersistedConfig } from '@/hooks/usePersistedConfig';
 import { useCanShareFiles } from '@/hooks/useCanShareFiles';
 
-// Types & Utils
-import {
-	type DeviceType,
-	type ModelType,
-	type HistoryItem,
-	type EditorState,
-	DEFAULT_EDITOR_STATE,
-	DEFAULT_IMAGE_INFO,
-	type ImageInfo,
-} from '@/types';
 import {
 	BG_REMOVER_EXPORT_STORAGE_KEY,
+	BG_REMOVER_PROCESSING_STORAGE_KEY,
 	DEFAULT_BG_EXPORT_PREFS,
+	DEFAULT_BG_PROCESSING_PREFS,
+	DEFAULT_EDITOR_STATE,
+	DEFAULT_IMAGE_INFO,
 	sanitizeBgExportPrefs,
 	type BgExportPrefs,
+	type BgProcessingPrefs,
+	type DeviceType,
+	type EditorState,
+	type HistoryItem,
+	type ImageInfo,
+	type RemovalMode,
+	type RgbaBuffer,
 } from '@/features/bg-remover/types';
+import { isRemovalMode, sanitizeBgProcessingPrefs } from '@/features/bg-remover/lib/bgRemoverUtils';
 import {
 	fileToDataUrl,
 	loadImage,
@@ -57,9 +60,8 @@ const DESKTOP_SHARE_HINT =
 	'Direct sharing works on mobile (Android/iOS) over HTTPS — use Download here on PC.';
 
 export function BgRemoverWorkspace() {
-	// State
 	const [device, setDevice] = useState<DeviceType>('gpu');
-	const [model, setModel] = useState<ModelType>('isnet_quint8');
+	const [model, setModel] = useState<RemovalMode>('instant');
 	const [originalImage, setOriginalImage] = useState<string | null>(null);
 	const [processedImage, setProcessedImage] = useState<string | null>(null);
 	const [finalImage, setFinalImage] = useState<string | null>(null);
@@ -72,7 +74,6 @@ export function BgRemoverWorkspace() {
 
 	useEffect(() => () => clearTimeout(feedbackTimerRef.current), []);
 
-	// Hooks
 	const canShare = useCanShareFiles();
 	const {
 		config: exportPrefs,
@@ -84,7 +85,35 @@ export function BgRemoverWorkspace() {
 		DEFAULT_BG_EXPORT_PREFS,
 		sanitizeBgExportPrefs,
 	);
-	const { processImage, progress, isProcessing, cancel } = useBackgroundRemoval();
+	const {
+		config: processingPrefs,
+		setConfig: setProcessingPrefs,
+		resetConfig: resetProcessingPrefs,
+	} = usePersistedConfig<BgProcessingPrefs>(
+		BG_REMOVER_PROCESSING_STORAGE_KEY,
+		DEFAULT_BG_PROCESSING_PREFS,
+		sanitizeBgProcessingPrefs,
+	);
+
+	const {
+		processImage,
+		refineFromBase,
+		recomputeClassic,
+		runMagicWand,
+		cachedModes,
+		progress,
+		isProcessing,
+		cancel,
+	} = useBackgroundRemoval();
+	const refinement = useBgRefinement({
+		model,
+		processingPrefs,
+		setProcessingPrefs,
+		refineFromBase,
+		recomputeClassic,
+		runMagicWand,
+		onRefinedImage: setProcessedImage,
+	});
 	const { state, updateState, initializeFromImage, setScale, resetState, currentScale } =
 		useImageEditor();
 	const {
@@ -96,65 +125,54 @@ export function BgRemoverWorkspace() {
 	} = useHistory();
 	const { session, saveSession, isLoaded: sessionLoaded } = useSession();
 
-	// Derived
 	const hasImage = Boolean(originalImage && processedImage);
-	const estimatedSize = useMemo(() => {
-		if (!finalImage) return 0;
-		return estimateDataUrlSize(finalImage);
-	}, [finalImage]);
+	const estimatedSize = useMemo(
+		() => (finalImage ? estimateDataUrlSize(finalImage) : 0),
+		[finalImage],
+	);
 
-	// Restore session - DON'T auto-open, just sync settings
 	const sessionRestoredRef = useRef(false);
 	useEffect(() => {
 		if (!sessionLoaded || sessionRestoredRef.current) return;
 		sessionRestoredRef.current = true;
-		// Only restore device/model preferences, not the image
 		if (session.device) setDevice(session.device);
-		if (session.model) setModel(session.model);
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [sessionLoaded]);
+		if (isRemovalMode(session.model)) setModel(session.model);
+	}, [sessionLoaded, session.device, session.model]);
 
-	// Sync persisted export/background prefs into editor once hydrated (without clobbering active edits)
 	const exportPrefsRestoredRef = useRef(false);
 	useEffect(() => {
 		if (!exportPrefsHydrated || exportPrefsRestoredRef.current) return;
 		exportPrefsRestoredRef.current = true;
-		if (!originalImage) {
-			updateState(exportPrefs);
-		}
+		if (!originalImage) updateState(exportPrefs);
 	}, [exportPrefsHydrated, exportPrefs, originalImage, updateState]);
 
-	// Wrapper persists export/background pref changes to localStorage
 	const handleUpdateState = useCallback(
 		(updates: Partial<EditorState>) => {
 			updateState(updates);
 			const prefPatch: Partial<BgExportPrefs> = {};
-			let hasPrefUpdate = false;
-			if (updates.outputFormat !== undefined) {
-				prefPatch.outputFormat = updates.outputFormat;
-				hasPrefUpdate = true;
-			}
-			if (updates.outputQuality !== undefined) {
+			if (updates.outputFormat !== undefined) prefPatch.outputFormat = updates.outputFormat;
+			if (updates.outputQuality !== undefined)
 				prefPatch.outputQuality = updates.outputQuality;
-				hasPrefUpdate = true;
-			}
 			if (updates.backgroundType !== undefined && updates.backgroundType !== 'image') {
 				prefPatch.backgroundType = updates.backgroundType;
-				hasPrefUpdate = true;
 			}
 			if (updates.backgroundColor !== undefined) {
 				prefPatch.backgroundColor = updates.backgroundColor;
-				hasPrefUpdate = true;
 			}
-			if (updates.backgroundBlur !== undefined) {
+			if (updates.backgroundBlur !== undefined)
 				prefPatch.backgroundBlur = updates.backgroundBlur;
-				hasPrefUpdate = true;
-			}
-			if (hasPrefUpdate) {
+			if (Object.keys(prefPatch).length > 0)
 				setExportPrefs((prev) => ({ ...prev, ...prefPatch }));
-			}
 		},
-		[updateState, setExportPrefs],
+		[setExportPrefs, updateState],
+	);
+
+	const handleBackgroundImageSelect = useCallback(
+		async (file: File) => {
+			const dataUrl = await fileToDataUrl(file);
+			updateState({ backgroundType: 'image', backgroundImage: dataUrl });
+		},
+		[updateState],
 	);
 
 	const showShareFeedback = useCallback((result: ShareResult) => {
@@ -163,21 +181,23 @@ export function BgRemoverWorkspace() {
 			setShareFeedback(null);
 			return;
 		}
-		if (result.status === 'shared') {
-			setShareFeedback({ type: 'success', text: 'Opened share sheet.' });
-		} else if (result.status === 'blocked') {
-			setShareFeedback({
-				type: 'info',
-				text: result.message || 'Tap Share again to open the share sheet.',
-			});
-		} else if (result.status === 'unsupported') {
-			setShareFeedback({ type: 'info', text: DESKTOP_SHARE_HINT });
-		} else {
-			setShareFeedback({
-				type: 'error',
-				text: result.message || 'Could not share image.',
-			});
-		}
+		const text =
+			result.status === 'shared'
+				? 'Opened share sheet.'
+				: result.status === 'blocked'
+					? result.message || 'Tap Share again to open the share sheet.'
+					: result.status === 'unsupported'
+						? DESKTOP_SHARE_HINT
+						: result.message || 'Could not share image.';
+		setShareFeedback({
+			type:
+				result.status === 'shared'
+					? 'success'
+					: result.status === 'error'
+						? 'error'
+						: 'info',
+			text,
+		});
 		feedbackTimerRef.current = setTimeout(() => setShareFeedback(null), 4000);
 	}, []);
 
@@ -186,7 +206,6 @@ export function BgRemoverWorkspace() {
 		setShareFeedback(null);
 	}, []);
 
-	// Apply edits when state changes (cancelled flag prevents stale results)
 	useEffect(() => {
 		if (!processedImage || !originalImage || !state.width || !state.height) return;
 		let cancelled = false;
@@ -198,43 +217,70 @@ export function BgRemoverWorkspace() {
 		};
 	}, [processedImage, originalImage, state]);
 
-	// Handle device/model change
+	const commitRemovalResult = useCallback(
+		async (
+			sourceDataUrl: string,
+			result: { dataUrl: string; baseMask: RgbaBuffer; originalRgba: RgbaBuffer },
+			info: ImageInfo,
+			editorState: EditorState,
+			recordHistory: boolean,
+		) => {
+			refinement.attachBuffers(result.baseMask, result.originalRgba);
+			setProcessedImage(result.dataUrl);
+			setFinalImage(result.dataUrl);
+			await saveSession({
+				originalImage: sourceDataUrl,
+				processedImage: result.dataUrl,
+				finalImage: result.dataUrl,
+				device,
+				model,
+				imageInfo: info,
+				editorState,
+			});
+			if (recordHistory) {
+				await addToHistory({
+					id: generateId(),
+					originalImage: sourceDataUrl,
+					processedImage: result.dataUrl,
+					model,
+					device,
+					timestamp: Date.now(),
+					editorState,
+					imageInfo: info,
+				});
+			}
+		},
+		[addToHistory, device, model, refinement, saveSession],
+	);
+
 	const prevDeviceRef = useRef<DeviceType | null>(null);
-	const prevModelRef = useRef<ModelType | null>(null);
+	const prevModelRef = useRef<RemovalMode | null>(null);
 	useEffect(() => {
 		if (!originalImage || !sessionLoaded || isProcessing) return;
-
 		if (prevDeviceRef.current === null || prevModelRef.current === null) {
 			prevDeviceRef.current = device;
 			prevModelRef.current = model;
 			return;
 		}
-
 		if (prevDeviceRef.current !== device || prevModelRef.current !== model) {
 			prevDeviceRef.current = device;
 			prevModelRef.current = model;
-
-			processImage(originalImage, device, model, originalImage).then(async (result) => {
-				if (result) {
-					setProcessedImage(result);
-					const applied = await applyEdits(result, originalImage, state);
-					setFinalImage(applied);
-					saveSession({ device, model, processedImage: result, finalImage: applied });
-				}
+			void processImage(originalImage, device, model, originalImage, {
+				classic: processingPrefs.classic,
+				refinement: processingPrefs.refinement,
+			}).then(async (result) => {
+				if (result)
+					await commitRemovalResult(originalImage, result, imageInfo, state, false);
 			});
 		}
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, [device, model, originalImage, sessionLoaded, isProcessing]);
 
-	// Handlers
 	const handleImageSelect = useCallback(
 		async (file: File) => {
 			const dataUrl = await fileToDataUrl(file);
 			const img = await loadImage(dataUrl);
-			const info = getImageInfo(file);
-			info.width = img.width;
-			info.height = img.height;
-
+			const info = { ...getImageInfo(file), width: img.width, height: img.height };
 			const nextEditorState: EditorState = {
 				...DEFAULT_EDITOR_STATE,
 				...exportPrefs,
@@ -245,45 +291,35 @@ export function BgRemoverWorkspace() {
 				cropWidth: img.width,
 				cropHeight: img.height,
 			};
-
 			setOriginalImage(dataUrl);
 			setImageInfo(info);
+			refinement.setActiveTool('none');
 			initializeFromImage(img.width, img.height, exportPrefs);
+			prevDeviceRef.current = device;
+			prevModelRef.current = model;
 
-			const result = await processImage(dataUrl, device, model, dataUrl);
-			if (result) {
-				setProcessedImage(result);
-				setFinalImage(result);
-
-				saveSession({
-					originalImage: dataUrl,
-					processedImage: result,
-					finalImage: result,
-					device,
-					model,
-					imageInfo: info,
-					editorState: nextEditorState,
-				});
-
-				addToHistory({
-					id: generateId(),
-					originalImage: dataUrl,
-					processedImage: result,
-					model,
-					device,
-					timestamp: Date.now(),
-					editorState: nextEditorState,
-					imageInfo: info,
-				});
-			}
+			const result = await processImage(dataUrl, device, model, dataUrl, {
+				classic: processingPrefs.classic,
+				refinement: processingPrefs.refinement,
+			});
+			if (result) await commitRemovalResult(dataUrl, result, info, nextEditorState, true);
 		},
-		[device, model, processImage, initializeFromImage, exportPrefs, saveSession, addToHistory],
+		[
+			commitRemovalResult,
+			device,
+			exportPrefs,
+			initializeFromImage,
+			model,
+			processImage,
+			processingPrefs,
+			refinement,
+		],
 	);
 
 	const handleDownload = useCallback(() => {
 		if (!finalImage) return;
 		downloadImage(finalImage, state.outputFormat, imageInfo.fileName);
-	}, [finalImage, state.outputFormat, imageInfo.fileName]);
+	}, [finalImage, imageInfo.fileName, state.outputFormat]);
 
 	const handleShare = useCallback(async () => {
 		if (!finalImage) return;
@@ -298,27 +334,25 @@ export function BgRemoverWorkspace() {
 		} catch {
 			showShareFeedback({ status: 'error', message: 'Could not prepare image for sharing.' });
 		}
-	}, [finalImage, state.outputFormat, imageInfo.fileName, showShareFeedback]);
+	}, [finalImage, imageInfo.fileName, showShareFeedback, state.outputFormat]);
 
 	const handleResetDefaults = useCallback(() => {
 		resetExportPrefs();
+		resetProcessingPrefs();
 		resetState();
-	}, [resetExportPrefs, resetState]);
+	}, [resetExportPrefs, resetProcessingPrefs, resetState]);
 
 	const handleHistorySelect = useCallback(
 		(item: HistoryItem) => {
+			refinement.clearBuffers();
 			setOriginalImage(item.originalImage);
 			setProcessedImage(item.processedImage);
 			setFinalImage(item.processedImage);
 			setDevice(item.device);
-			setModel(item.model);
+			setModel(isRemovalMode(item.model) ? item.model : 'instant');
 			setImageInfo(item.imageInfo);
-
-			Object.entries(item.editorState).forEach(([key, value]) => {
-				updateState({ [key]: value });
-			});
-
-			saveSession({
+			updateState(item.editorState);
+			void saveSession({
 				originalImage: item.originalImage,
 				processedImage: item.processedImage,
 				finalImage: item.processedImage,
@@ -328,51 +362,63 @@ export function BgRemoverWorkspace() {
 				editorState: item.editorState,
 			});
 		},
-		[updateState, saveSession],
+		[refinement, saveSession, updateState],
 	);
 
 	const handleNewImage = useCallback(() => {
+		refinement.clearBuffers();
 		setOriginalImage(null);
 		setProcessedImage(null);
 		setFinalImage(null);
 		setImageInfo(DEFAULT_IMAGE_INFO);
-	}, []);
+	}, [refinement]);
 
-	// Retry: re-process same image with current device/model/settings
 	const handleRetry = useCallback(async () => {
 		if (!originalImage || isProcessing) return;
-		const result = await processImage(originalImage, device, model, originalImage);
-		if (result) {
-			setProcessedImage(result);
-			const applied = await applyEdits(result, originalImage, state);
-			setFinalImage(applied);
-			saveSession({
-				originalImage,
-				processedImage: result,
-				finalImage: applied,
-				device,
-				model,
-				imageInfo,
-				editorState: state,
-			});
-		}
-	}, [originalImage, device, model, processImage, state, saveSession, imageInfo, isProcessing]);
+		const result = await processImage(originalImage, device, model, originalImage, {
+			classic: processingPrefs.classic,
+			refinement: processingPrefs.refinement,
+		});
+		if (result) await commitRemovalResult(originalImage, result, imageInfo, state, false);
+	}, [
+		commitRemovalResult,
+		device,
+		imageInfo,
+		isProcessing,
+		model,
+		originalImage,
+		processImage,
+		processingPrefs,
+		state,
+	]);
 
 	return (
 		<div className="bg-background text-foreground min-h-screen">
-			<Header device={device} setDevice={setDevice} model={model} setModel={setModel} />
+			<Header
+				device={device}
+				setDevice={setDevice}
+				model={model}
+				setModel={setModel}
+				cachedModes={cachedModes}
+			/>
 
 			<main className="mx-auto max-w-7xl px-4 py-6">
 				{!hasImage ? (
-					// Upload View
-					<div className="mx-auto max-w-2xl">
+					<div className="mx-auto max-w-2xl space-y-4">
+						<ModePicker
+							mode={model}
+							onModeChange={setModel}
+							device={device}
+							onDeviceChange={setDevice}
+							cachedModes={cachedModes}
+							disabled={isProcessing}
+						/>
 						<ImageUploader
 							onImageSelect={handleImageSelect}
 							disabled={isProcessing}
 							isProcessing={isProcessing}
 							progress={progress}
 						/>
-
 						{historyLoaded && (
 							<HistoryPanel
 								history={history}
@@ -383,11 +429,9 @@ export function BgRemoverWorkspace() {
 						)}
 					</div>
 				) : (
-					// Editor View
 					<div className="space-y-4">
 						<FeedbackBanner feedback={shareFeedback} onDismiss={clearShareFeedback} />
 						<div className="grid gap-6 lg:grid-cols-[1fr_340px]">
-							{/* Preview */}
 							<div className="bg-surface border-border relative overflow-hidden rounded-2xl border">
 								<AnimatePresence>
 									{isProcessing && (
@@ -398,6 +442,16 @@ export function BgRemoverWorkspace() {
 								<CompareSlider
 									originalImage={originalImage!}
 									processedImage={finalImage || processedImage!}
+									backdrop={processingPrefs.previewBackdrop}
+									onBackdropChange={(previewBackdrop) =>
+										setProcessingPrefs((prev) => ({ ...prev, previewBackdrop }))
+									}
+									activeTool={refinement.activeTool}
+									brushSize={refinement.brushSize}
+									onBrushStart={refinement.startStroke}
+									onBrushPoint={refinement.handleBrushPoint}
+									onBrushEnd={refinement.handleBrushEnd}
+									onWandClick={refinement.handleWandClick}
 								/>
 
 								<ImageInfoBar
@@ -407,9 +461,8 @@ export function BgRemoverWorkspace() {
 									onNewImage={handleNewImage}
 								/>
 
-								{/* Retry / Cancel bar */}
-								{!isProcessing && hasImage && (
-									<div className="bg-elevated border-border flex items-center gap-2 border-t px-4 py-2">
+								{!isProcessing ? (
+									<div className="bg-elevated border-border flex flex-wrap items-center gap-2 border-t px-4 py-2">
 										<RetryButton
 											onClick={handleRetry}
 											label="Re-process"
@@ -417,11 +470,10 @@ export function BgRemoverWorkspace() {
 											size="md"
 										/>
 										<span className="text-muted ml-auto text-xs">
-											Retry with current settings
+											Re-run with current mode & settings
 										</span>
 									</div>
-								)}
-								{isProcessing && (
+								) : (
 									<div className="bg-elevated border-border flex items-center gap-2 border-t px-4 py-2">
 										<CancelButton onClick={cancel} label="Cancel" size="md" />
 										<span className="text-muted ml-auto text-xs">
@@ -431,20 +483,42 @@ export function BgRemoverWorkspace() {
 								)}
 							</div>
 
-							{/* Toolbar */}
-							<EditorToolbar
-								state={state}
-								updateState={handleUpdateState}
-								setScale={setScale}
-								currentScale={currentScale}
-								estimatedSize={estimatedSize}
-								onDownload={handleDownload}
-								onShare={handleShare}
-								canShare={canShare}
-								onReset={handleResetDefaults}
-								isHydrated={exportPrefsHydrated}
-								isProcessing={isProcessing}
-							/>
+							<div className="space-y-4">
+								<EdgeRefinementPanel
+									mode={model}
+									hasRawBuffers={refinement.hasRawBuffers}
+									isRefining={refinement.isRefining}
+									disabled={isProcessing}
+									classic={processingPrefs.classic}
+									onClassicChange={refinement.handleClassicChange}
+									refinement={processingPrefs.refinement}
+									onRefinementChange={refinement.handleRefinementChange}
+									wand={processingPrefs.wand}
+									onWandChange={refinement.handleWandChange}
+									activeTool={refinement.activeTool}
+									onToolChange={refinement.setActiveTool}
+									brushSize={refinement.brushSize}
+									onBrushSizeChange={refinement.setBrushSize}
+									canUndoLocks={refinement.canUndoLocks}
+									hasLocks={refinement.hasLocks}
+									onUndoLocks={refinement.handleUndoLocks}
+									onResetLocks={refinement.handleResetLocks}
+								/>
+								<EditorToolbar
+									state={state}
+									updateState={handleUpdateState}
+									onBackgroundImageSelect={handleBackgroundImageSelect}
+									setScale={setScale}
+									currentScale={currentScale}
+									estimatedSize={estimatedSize}
+									onDownload={handleDownload}
+									onShare={handleShare}
+									canShare={canShare}
+									onReset={handleResetDefaults}
+									isHydrated={exportPrefsHydrated}
+									isProcessing={isProcessing}
+								/>
+							</div>
 						</div>
 					</div>
 				)}

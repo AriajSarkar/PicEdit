@@ -9,13 +9,14 @@ export const Toolbar = memo(function Toolbar({
 	liveH,
 	originalWidth,
 	originalHeight,
+	cropRect,
 	pctW,
 	isUpscale,
 	itemCount,
 	selectedIndex,
 }: ToolbarProps) {
 	return (
-		<div className="border-border bg-elevated/60 flex items-center justify-between border-b px-4 py-2">
+		<div className="border-border bg-elevated/60 flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2">
 			<div className="flex items-center gap-2.5">
 				<div className="bg-accent/10 flex h-6 w-6 items-center justify-center rounded-md">
 					<svg
@@ -40,11 +41,13 @@ export const Toolbar = memo(function Toolbar({
 				)}
 			</div>
 
-			<div className="flex items-center gap-2">
+			<div className="flex flex-wrap items-center gap-2">
 				<div className="bg-background/60 border-border hidden items-center gap-1 rounded-md border px-2 py-0.5 sm:flex">
-					<span className="text-muted text-[10px]">Orig</span>
+					<span className="text-muted text-[10px]">{cropRect ? 'Crop' : 'Orig'}</span>
 					<span className="text-secondary font-mono text-[10px]">
-						{originalWidth}×{originalHeight}
+						{cropRect
+							? `${cropRect.w}×${cropRect.h}`
+							: `${originalWidth}×${originalHeight}`}
 					</span>
 				</div>
 

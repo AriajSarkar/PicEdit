@@ -24,9 +24,9 @@
 | **0 — Hygiene & Plan** | `done` | `7cb6380` | `git worktree prune` done; `feat/v2-overhaul` created from `5c087eb`; `temp/` ignored |
 | **1 — Agents, Tooling, Strict TS, Restructure & WASM CI** | `done` | `7cb6380` | `oxlint` 0/0, `oxfmt` 144/144, `tsc` main+worker 0 errors, `/` + `/PicEdit` builds green, PolyForm NC 1.0.0 + `NOTICE`, WASM release CI, Cargo `[workspace.lints]` + `cargo-llvm-cov` |
 | **2 — UI/UX, Converter v2, Parity, OG/PWA Assets** | `done` | `a25ff0e` | Dusk Terracotta AA split, single CTA, ExportSheet, mixed-format batch, all-tool parity, `og-image.png`, `robots.txt`, `sitemap.xml`, `oxlint` 0/0, `oxfmt` 160/160, `tsc` 0/0, `/` + `/PicEdit` builds green |
-| **3 — Production Hardening + Core WASM Engines** | `done` | (this commit) | All 6 Rust crates (`pre-refinement`, `post-refinement`, `compressor`, `resizer`, `converter`, `scanner`) opted into `[workspace.lints]`, `clippy --all-targets --all-features -- -D warnings` 0/0, `cargo test --workspace` 108/108 pass, release WASM built locally (`27–892 KB`), SW/WorkerPool/ZIP/BOM/SVG/ErrorBoundary/Diagnostics + `bun test` 32/32 pass (`83.95%` lines), `oxlint` 0/0, `oxfmt` 183/183, `tsc` 0/0, `build:next` green |
-| **4 — Wire Scanner, BG Remover v2, Compressor v2, Resizer v2** | `in_progress` | — | Docs 02, 06, 05, 07 |
-| **5 — Final Verification, Assets, Docs & Audit** | `pending` | — | Playwright smoke + screenshots + full build/lint/test/clippy |
+| **3 — Production Hardening + Core WASM Engines** | `done` | `dfb711a` | All 6 Rust crates (`pre-refinement`, `post-refinement`, `compressor`, `resizer`, `converter`, `scanner`) opted into `[workspace.lints]`, `clippy --all-targets --all-features -- -D warnings` 0/0, `cargo test --workspace` 108/108 pass, release WASM built locally (`27–892 KB`), SW/WorkerPool/ZIP/BOM/SVG/ErrorBoundary/Diagnostics + `bun test` 32/32 pass (`83.95%` lines), `oxlint` 0/0, `oxfmt` 183/183, `tsc` 0/0, `build:next` green |
+| **4 — Wire Scanner, BG Remover v2, Compressor v2, Resizer v2** | `done` | (this commit) | Doc Scanner UI + 1€ tracker, BG Remover Tier-0 Instant + Germer/locks/halo-check/exact sizes, Compressor v2 native PNG + classifier + MS-SSIM + Target-KB + zero dataUrl copy, Resizer v2 linear-light/cover-WASM/crop fix/2026+ID presets/Pack/Carousel/Safe-Zones/Smart Fill; `oxlint` 0/0 (229), `oxfmt` 232/232, `tsc` 0/0, `bun test` 70/70 (all in `tests/`), `/` + `/PicEdit` builds green |
+| **5 — Final Verification, Assets, Docs & Audit** | `in_progress` | — | Wire DiagnosticsDrawer shortcut, PWA screenshots (`narrow`/`wide`), README/AGENTS/test-folder policy update, full verification & local smoke, handoff without pushing |
 
 ## Local Toolchain (Verified)
 
@@ -38,4 +38,4 @@
 
 ## Next Action on Resume
 
-Sprint 4 in progress: launch 4 disjoint parallel feature workers (`s4-scanner-ui`, `s4-bg-v2`, `s4-comp-v2`, `s4-resizer-v2`) after creating shared `src/lib/targetSizeEncode.ts` → verify `oxlint`, `oxfmt --check`, `typecheck`, `bun test --coverage`, `build:next` (root + `/PicEdit`), privacy grep → commit Sprint 4 locally → advance to Sprint 5 (Playwright smoke + programmatic PWA screenshots + README/AGENTS polish + final audit).
+Sprint 5 in progress: wire `DiagnosticsDrawer` (`Ctrl+Shift+D`) + subtle footer trigger if clean, check/generate programmatic `narrow` (`412×915`) + `wide` (`1280×720`) PWA screenshots in `public/screenshots/` + add `"screenshots"` to `public/manifest.json`, update `README.md` + `AGENTS.md` (6 crates incl. `scanner`, `tests/` folder policy, accurate tooling/commands), run full verification gate + privacy audit, confirm protected items untouched, report local test instructions (do NOT push!).

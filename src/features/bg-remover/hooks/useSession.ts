@@ -4,11 +4,11 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import { getFromStore, putInStore, deleteFromStore } from '@/features/bg-remover/lib/sessionDb';
 import {
 	type DeviceType,
-	type ModelType,
+	type RemovalMode,
 	type ImageInfo,
 	DEFAULT_IMAGE_INFO,
 	type EditorState,
-} from '@/types';
+} from '@/features/bg-remover/types';
 
 const STORE_NAME = 'settings';
 const CURRENT_SESSION_KEY = 'currentSession';
@@ -19,7 +19,7 @@ export interface SessionData {
 	processedImage: string | null;
 	finalImage: string | null;
 	device: DeviceType;
-	model: ModelType;
+	model: RemovalMode;
 	imageInfo: ImageInfo;
 	editorState: Partial<EditorState>;
 	timestamp: number;
@@ -31,7 +31,7 @@ const DEFAULT_SESSION: SessionData = {
 	processedImage: null,
 	finalImage: null,
 	device: 'gpu',
-	model: 'isnet_quint8',
+	model: 'instant',
 	imageInfo: DEFAULT_IMAGE_INFO,
 	editorState: {},
 	timestamp: 0,

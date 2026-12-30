@@ -1,12 +1,15 @@
-import type { ResizerConfig, ResizeItem } from '@/features/img-resizer/types';
-import type { PerImageDims } from '@/features/img-resizer/hooks/useResize';
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Handle & Interaction Types
-// ═══════════════════════════════════════════════════════════════════════════
+import type {
+	CropRect,
+	FocalPoint,
+	PerImageDims,
+	ResizerConfig,
+	ResizeItem,
+	SafeZoneType,
+} from '@/features/img-resizer/types';
 
 export type HandleId = 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'e' | 'w';
 export type InteractionMode = 'idle' | 'resize' | 'move-frame' | 'pan-image';
+export type GuideMode = 'safe-zone' | 'thirds' | 'off';
 
 export interface DragState {
 	mode: InteractionMode;
@@ -15,8 +18,7 @@ export interface DragState {
 	startY: number;
 	startW: number;
 	startH: number;
-	startOffX: number;
-	startOffY: number;
+	startCrop: CropRect;
 	startPanX: number;
 	startPanY: number;
 }
@@ -28,7 +30,7 @@ export interface Rect {
 	h: number;
 }
 
-/** Per-image visual editor view state (zoom, pan, frame offset). */
+/** Per-image visual editor view state (zoom, pan). */
 export interface ViewState {
 	zoom: number;
 	panX: number;
@@ -37,39 +39,39 @@ export interface ViewState {
 	frameOffY: number;
 }
 
-/** Mutable map storing per-image view state across re-mounts. */
 export type ViewStateCache = Map<string, ViewState>;
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Component Props
-// ═══════════════════════════════════════════════════════════════════════════
 
 export interface VisualResizerProps {
 	items: ResizeItem[];
 	selectedIndex: number;
 	onSelectIndex: (idx: number) => void;
 	config: ResizerConfig;
-	onResize: (w: number, h: number, cropX: number, cropY: number) => void;
+	onResize: (w: number, h: number, crop?: CropRect, focalPoint?: FocalPoint) => void;
+	onFocalChange?: (focal: FocalPoint | null) => void;
 	disabled?: boolean;
 	perImageDims?: PerImageDims;
 	viewStateCache?: ViewStateCache;
 }
 
 export interface InnerProps {
+	imageId: string;
+	file: File;
 	imageSrc: string;
 	originalWidth: number;
 	originalHeight: number;
 	config: ResizerConfig;
 	effectiveW: number;
 	effectiveH: number;
-	onResize: (w: number, h: number, cropX: number, cropY: number) => void;
+	initialCrop?: CropRect | undefined;
+	initialFocal?: FocalPoint | undefined;
+	safeZone: SafeZoneType;
+	onResize: (w: number, h: number, crop?: CropRect, focalPoint?: FocalPoint) => void;
+	onFocalChange?: ((focal: FocalPoint | null) => void) | undefined;
 	disabled: boolean;
 	items: ResizeItem[];
 	selectedIndex: number;
 	onSelectIndex: (i: number) => void;
-	viewStateCache?: ViewStateCache;
-	/** Unique id of the current image — used as cache key. */
-	imageId: string;
+	viewStateCache?: ViewStateCache | undefined;
 }
 
 export interface ToolbarProps {
@@ -78,6 +80,7 @@ export interface ToolbarProps {
 	liveH: number;
 	originalWidth: number;
 	originalHeight: number;
+	cropRect?: CropRect | undefined;
 	pctW: string;
 	isUpscale: boolean;
 	itemCount: number;
@@ -104,20 +107,12 @@ export interface ImageStripProps {
 	disabled: boolean;
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Constants
-// ═══════════════════════════════════════════════════════════════════════════
-
 export const CORNERS: HandleId[] = ['nw', 'ne', 'sw', 'se'];
 
-/** L-shaped bracket arm lengths */
 export const BRACKET_ARM = 16;
 export const BRACKET_THICK = 2.5;
-
-/** Edge handle dimensions */
 export const EDGE_SIZE_W = 24;
 export const EDGE_SIZE_H = 4;
-
 export const HIT_EXPAND = 10;
 export const CANVAS_HEIGHT = 460;
 export const PADDING = 32;

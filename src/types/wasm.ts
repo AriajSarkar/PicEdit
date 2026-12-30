@@ -38,10 +38,82 @@ export interface PostRefinementWasmModule extends BaseWasmModule {
 		edge_threshold: number,
 		feather_radius: number,
 	) => Uint8Array;
+	post_process_v2: (
+		mask_rgba: Uint8Array,
+		original_rgba: Uint8Array,
+		lock_mask: Uint8Array,
+		width: number,
+		height: number,
+		guide_radius: number,
+		guide_eps: number,
+		feather_radius: number,
+		choke_px: number,
+		decontam_strength: number,
+		hard_edge_logo: boolean,
+		edge_threshold: number,
+		use_shared_matting: boolean,
+	) => Uint8Array;
+	decontaminate_foreground: (
+		rgba: Uint8Array,
+		width: number,
+		height: number,
+		strength: number,
+	) => Uint8Array;
+	classic_remove_bg: (
+		rgba: Uint8Array,
+		width: number,
+		height: number,
+		tolerance: number,
+		softness: number,
+		remove_holes: boolean,
+		despill_strength: number,
+	) => Uint8Array;
+	magic_wand_cutout: (
+		rgba: Uint8Array,
+		width: number,
+		height: number,
+		seed_x: number,
+		seed_y: number,
+		tolerance: number,
+		softness: number,
+		contiguous: boolean,
+	) => Uint8Array;
 }
 
 export interface CompressorWasmModule extends BaseWasmModule {
+	analyze_image: (rgba: Uint8Array, width: number, height: number) => string;
+	calculate_ms_ssim: (
+		img_a: Uint8Array,
+		img_b: Uint8Array,
+		width: number,
+		height: number,
+	) => number;
 	calculate_ssim: (img_a: Uint8Array, img_b: Uint8Array, width: number, height: number) => number;
+	calculate_ssim_heatmap: (
+		img_a: Uint8Array,
+		img_b: Uint8Array,
+		width: number,
+		height: number,
+		block_size: number,
+	) => Float32Array;
+	classify_image: (rgba: Uint8Array, width: number, height: number) => string;
+	compress_png: (
+		rgba: Uint8Array,
+		width: number,
+		height: number,
+		strength: number,
+		max_colors: number,
+	) => Uint8Array;
+	compress_png_advanced: (
+		rgba: Uint8Array,
+		width: number,
+		height: number,
+		max_colors: number,
+		denoise_strength: number,
+		alpha_zero: boolean,
+		dither_strength: number,
+		effort: number,
+	) => Uint8Array;
 	optimize_for_compression: (
 		rgba: Uint8Array,
 		width: number,
@@ -55,9 +127,25 @@ export interface CompressorWasmModule extends BaseWasmModule {
 		max_colors: number,
 	) => Uint8Array;
 	select_png_filters: (rgba: Uint8Array, width: number, height: number) => Uint8Array;
+	sniff_image_format: (bytes: Uint8Array) => string;
+	strip_image_metadata: (bytes: Uint8Array, keep_color_profile: boolean) => Uint8Array;
 }
 
 export interface ResizerWasmModule extends BaseWasmModule {
+	compute_saliency_heatmap: (rgba: Uint8Array, src_w: number, src_h: number) => Uint8Array;
+	resize_crop_rgba: (
+		rgba: Uint8Array,
+		orig_w: number,
+		orig_h: number,
+		src_x: number,
+		src_y: number,
+		src_w: number,
+		src_h: number,
+		dst_w: number,
+		dst_h: number,
+		filter: number,
+		auto_sharpen: boolean,
+	) => Uint8Array;
 	resize_rgba: (
 		rgba: Uint8Array,
 		src_w: number,
@@ -65,6 +153,59 @@ export interface ResizerWasmModule extends BaseWasmModule {
 		dst_w: number,
 		dst_h: number,
 		filter: number,
+	) => Uint8Array;
+	resize_with_filter: (
+		rgba: Uint8Array,
+		src_w: number,
+		src_h: number,
+		dst_w: number,
+		dst_h: number,
+		filter: number,
+		auto_sharpen: boolean,
+	) => Uint8Array;
+	suggest_smart_crop: (
+		rgba: Uint8Array,
+		src_w: number,
+		src_h: number,
+		target_w: number,
+		target_h: number,
+	) => Uint32Array;
+}
+
+export interface ScannerWasmModule extends BaseWasmModule {
+	analyze_scan_quality: (
+		rgba: Uint8Array,
+		width: number,
+		height: number,
+		corners_norm: Float32Array,
+	) => Float32Array;
+	detect_document_quad: (
+		rgba: Uint8Array,
+		width: number,
+		height: number,
+		thorough: boolean,
+	) => Float32Array;
+	enhance_scan: (
+		rgba: Uint8Array,
+		width: number,
+		height: number,
+		preset: number,
+		strength: number,
+	) => Uint8Array;
+	estimate_warp_size: (
+		corners_px: Float32Array,
+		src_w: number,
+		src_h: number,
+		focal_px: number,
+		max_edge: number,
+	) => Uint32Array;
+	warp_perspective: (
+		rgba: Uint8Array,
+		src_w: number,
+		src_h: number,
+		corners_px: Float32Array,
+		dst_w: number,
+		dst_h: number,
 	) => Uint8Array;
 }
 

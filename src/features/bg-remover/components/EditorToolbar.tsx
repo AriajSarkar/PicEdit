@@ -1,13 +1,19 @@
 'use client';
 
 import { memo, useRef, useEffect, useCallback, useId } from 'react';
-import { type EditorState, type BackgroundType, type OutputFormat } from '@/types';
+import {
+	PASSPORT_BG_PRESETS,
+	type BackgroundType,
+	type EditorState,
+	type OutputFormat,
+} from '@/features/bg-remover/types';
 import { formatBytes } from '@/lib/imageUtils';
 import { ShareButton } from '@/components/ShareButton';
 
 interface EditorToolbarProps {
 	state: EditorState;
 	updateState: (updates: Partial<EditorState>) => void;
+	onBackgroundImageSelect: (file: File) => void;
 	setScale: (scale: number) => void;
 	currentScale: number;
 	estimatedSize: number;
@@ -23,6 +29,7 @@ interface EditorToolbarProps {
 const bgOptions: { type: BackgroundType; label: string }[] = [
 	{ type: 'transparent', label: 'None' },
 	{ type: 'solid', label: 'Color' },
+	{ type: 'image', label: 'Image' },
 	{ type: 'blur', label: 'Blur' },
 ];
 
@@ -37,6 +44,7 @@ const SCALE_PRESETS = [0.25, 0.5, 0.75, 1] as const;
 export const EditorToolbar = memo(function EditorToolbar({
 	state,
 	updateState,
+	onBackgroundImageSelect,
 	setScale,
 	currentScale,
 	estimatedSize,
@@ -51,6 +59,7 @@ export const EditorToolbar = memo(function EditorToolbar({
 	const blurSliderId = useId();
 	const scaleSliderId = useId();
 	const qualitySliderId = useId();
+	const bgFileInputRef = useRef<HTMLInputElement>(null);
 
 	// RAF-throttled range handler for blur & scale & quality sliders
 	const rafRef = useRef(0);
@@ -126,14 +135,79 @@ export const EditorToolbar = memo(function EditorToolbar({
 					</div>
 
 					{state.backgroundType === 'solid' && (
-						<input
-							id={colorInputId}
-							type="color"
-							aria-label="Background color"
-							value={state.backgroundColor}
-							onChange={(e) => updateState({ backgroundColor: e.target.value })}
-							className="h-11 w-11 cursor-pointer rounded-lg border-0 bg-transparent sm:h-8 sm:w-8"
-						/>
+						<div className="flex flex-wrap items-center gap-1.5">
+							<input
+								id={colorInputId}
+								type="color"
+								aria-label="Background color"
+								value={state.backgroundColor}
+								onChange={(e) => updateState({ backgroundColor: e.target.value })}
+								className="h-11 w-11 cursor-pointer rounded-lg border-0 bg-transparent sm:h-8 sm:w-8"
+							/>
+							{PASSPORT_BG_PRESETS.map((preset) => (
+								<button
+									type="button"
+									key={preset.color}
+									onClick={() => updateState({ backgroundColor: preset.color })}
+									aria-label={`Set background to ${preset.label}`}
+									aria-pressed={
+										state.backgroundColor.toUpperCase() === preset.color
+									}
+									title={preset.label}
+									className={`h-7 w-7 rounded-md border transition-transform ${
+										state.backgroundColor.toUpperCase() === preset.color
+											? 'border-accent scale-105 ring-2 ring-white/30'
+											: 'border-border-light hover:scale-105'
+									}`}
+									style={{ backgroundColor: preset.color }}
+								/>
+							))}
+						</div>
+					)}
+
+					{state.backgroundType === 'image' && (
+						<div className="flex flex-wrap items-center gap-2">
+							<input
+								ref={bgFileInputRef}
+								type="file"
+								accept="image/*"
+								className="hidden"
+								onChange={(e) => {
+									const file = e.target.files?.[0];
+									if (file) onBackgroundImageSelect(file);
+									e.target.value = '';
+								}}
+							/>
+							<button
+								type="button"
+								onClick={() => bgFileInputRef.current?.click()}
+								className="bg-elevated border-border hover:border-border-light text-foreground min-h-10 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors sm:min-h-8"
+							>
+								{state.backgroundImage ? 'Change image' : 'Upload image'}
+							</button>
+							{state.backgroundImage && (
+								<>
+									<img
+										src={state.backgroundImage}
+										alt="Custom background preview"
+										className="border-border h-9 w-9 rounded-md border object-cover"
+									/>
+									<button
+										type="button"
+										aria-label="Clear custom background image"
+										onClick={() =>
+											updateState({
+												backgroundImage: null,
+												backgroundType: 'transparent',
+											})
+										}
+										className="text-muted hover:text-foreground text-xs underline"
+									>
+										Remove
+									</button>
+								</>
+							)}
+						</div>
 					)}
 
 					{state.backgroundType === 'blur' && (

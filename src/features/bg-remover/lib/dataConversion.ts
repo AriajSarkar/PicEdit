@@ -69,6 +69,61 @@ export async function imageDataToBlob(
 }
 
 /**
+ * Upsample (or resize) an RGBA mask buffer to `(targetW, targetH)` using high-quality
+ * bilinear/bicubic canvas interpolation so AI alpha mattes match native image resolution.
+ */
+export function upsampleMaskToSize(
+	mask: { data: Uint8Array; width: number; height: number },
+	targetW: number,
+	targetH: number,
+): { data: Uint8Array; width: number; height: number } {
+	if (mask.width === targetW && mask.height === targetH) {
+		return mask;
+	}
+
+	const srcCanvas = document.createElement('canvas');
+	srcCanvas.width = mask.width;
+	srcCanvas.height = mask.height;
+	const dstCanvas = document.createElement('canvas');
+	dstCanvas.width = targetW;
+	dstCanvas.height = targetH;
+
+	try {
+		const srcCtx = srcCanvas.getContext('2d');
+		const dstCtx = dstCanvas.getContext('2d');
+		if (!srcCtx || !dstCtx) {
+			throw new Error('Canvas 2D context unavailable');
+		}
+		const srcImageData = new ImageData(
+			new Uint8ClampedArray(
+				mask.data.buffer as ArrayBuffer,
+				mask.data.byteOffset,
+				mask.data.byteLength,
+			),
+			mask.width,
+			mask.height,
+		);
+		srcCtx.putImageData(srcImageData, 0, 0);
+
+		dstCtx.imageSmoothingEnabled = true;
+		dstCtx.imageSmoothingQuality = 'high';
+		dstCtx.drawImage(srcCanvas, 0, 0, targetW, targetH);
+
+		const out = dstCtx.getImageData(0, 0, targetW, targetH);
+		return {
+			data: new Uint8Array(out.data.buffer),
+			width: targetW,
+			height: targetH,
+		};
+	} finally {
+		srcCanvas.width = 0;
+		srcCanvas.height = 0;
+		dstCanvas.width = 0;
+		dstCanvas.height = 0;
+	}
+}
+
+/**
  * Extract RGBA pixel data from an HTMLImageElement via Canvas.
  */
 function imageElementToRgba(img: HTMLImageElement): {

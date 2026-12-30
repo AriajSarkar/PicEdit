@@ -1,14 +1,18 @@
 /**
  * Compression Worker Bridge — thin wrapper around WorkerPoolBridge.
  *
- * Spawns a pool of Web Workers (2–4) for parallel image compression.
- * Falls back to main-thread compression if workers are unavailable.
+ * Reconstructs Blob + revocable Object URL on the main thread from the transferred
+ * ArrayBuffer (eliminates base64 dataUrl double-RAM copy inside workers).
  */
 
-import type { CompressorConfig } from '@/features/img-compressor/types';
+import type {
+	CompressorConfig,
+	ContentClass,
+	TargetBudgetInfo,
+} from '@/features/img-compressor/types';
 import type { CompressedResult } from '@/features/img-compressor/lib/compressionUtils';
 import { WorkerPoolBridge } from '@/lib/workerPoolBridge';
-import { workerTimeout } from '@/lib/imageUtils';
+import { getMimeType, workerTimeout } from '@/lib/imageUtils';
 
 // ── Bridge instance ─────────────────────────────────────────────────────────
 
@@ -18,22 +22,27 @@ const bridge = new WorkerPoolBridge<CompressedResult>({
 	wasmJsPath: '/wasm/compressor/compressor.js',
 	wasmBgPath: '/wasm/compressor/compressor_bg.wasm',
 	messageType: 'compress',
-	// No static timeout — computed per-request based on file size
 	transformResult: (r) => {
-		// Reconstruct Blob from transferred ArrayBuffer
-		const blob = new Blob([r.arrayBuf as ArrayBuffer], {
-			type: `image/${r.format}`,
-		});
+		const format = r.format as string;
+		const mimeType = getMimeType(format);
+		const blob = new Blob([r.arrayBuf as ArrayBuffer], { type: mimeType });
+		const objectUrl = URL.createObjectURL(blob);
 		return {
 			blob,
-			dataUrl: r.dataUrl as string,
+			dataUrl: objectUrl,
 			width: r.width as number,
 			height: r.height as number,
 			originalSize: r.originalSize as number,
 			compressedSize: r.compressedSize as number,
 			compressionRatio: r.compressionRatio as number,
-			format: r.format as string,
+			format,
 			ssim: r.ssim as number | undefined,
+			msSsim: r.msSsim as number | undefined,
+			contentClass: r.contentClass as ContentClass | undefined,
+			targetBudget: r.targetBudget as TargetBudgetInfo | undefined,
+			keptOriginal: r.keptOriginal as boolean | undefined,
+			metadataStripped: r.metadataStripped as boolean | undefined,
+			usedNativePng: r.usedNativePng as boolean | undefined,
 		};
 	},
 });
@@ -60,7 +69,6 @@ export async function compressImageInWorker(
 	const timeout = workerTimeout({ fileSize: file.size });
 	const result = await bridge.execute({ file, config }, onProgress, timeout);
 	if (result === null) {
-		// Workers unavailable — fall back to main-thread compression
 		console.warn('[compressor] No workers available, falling back to main thread');
 		const { compressImage } = await import('./compressionUtils');
 		return compressImage(file, config, onProgress);

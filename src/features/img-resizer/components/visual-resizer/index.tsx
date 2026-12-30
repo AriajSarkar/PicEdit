@@ -1,12 +1,12 @@
 'use client';
 
 import { memo } from 'react';
+import { calculateOutputDimensions, findPreset } from '@/features/img-resizer/lib/resizeUtils';
 import { VisualResizerInner } from './VisualResizerInner';
 import type { VisualResizerProps } from './utils/types';
 
 /**
- * Main VisualResizer — thin wrapper that resolves per-image dims
- * and delegates to Inner (keyed by item.id for clean state reset).
+ * Thin wrapper resolving per-image output dims, crop rect, focal pin, and safe-zone guide.
  */
 export const VisualResizer = memo(function VisualResizer({
 	items,
@@ -14,6 +14,7 @@ export const VisualResizer = memo(function VisualResizer({
 	onSelectIndex,
 	config,
 	onResize,
+	onFocalChange,
 	disabled = false,
 	perImageDims,
 	viewStateCache,
@@ -21,29 +22,36 @@ export const VisualResizer = memo(function VisualResizer({
 	const item = items[selectedIndex];
 	if (!item) return null;
 
-	const dims = perImageDims?.get(item.id);
-	const effectiveW = dims ? dims.width : config.width;
-	const effectiveH = dims ? dims.height : config.height;
+	const override = perImageDims?.get(item.id);
+	const computed = calculateOutputDimensions(item.originalWidth, item.originalHeight, config);
+	const effectiveW = override && override.width > 0 ? override.width : computed.width;
+	const effectiveH = override && override.height > 0 ? override.height : computed.height;
+	const preset = config.method === 'preset' ? findPreset(config.presetId) : undefined;
+	const safeZone = preset?.safeZone ?? 'none';
 
 	return (
 		<VisualResizerInner
-			key={item.id}
+			key={`${item.id}-${config.method}-${config.presetId}-${config.fit}`}
 			imageId={item.id}
+			file={item.file}
 			imageSrc={item.preview}
 			originalWidth={item.originalWidth}
 			originalHeight={item.originalHeight}
 			config={config}
 			effectiveW={effectiveW}
 			effectiveH={effectiveH}
+			initialCrop={override?.crop}
+			initialFocal={override?.focalPoint}
+			safeZone={safeZone}
 			onResize={onResize}
+			onFocalChange={onFocalChange}
 			disabled={disabled}
 			items={items}
 			selectedIndex={selectedIndex}
 			onSelectIndex={onSelectIndex}
-			{...(viewStateCache !== undefined ? { viewStateCache } : {})}
+			viewStateCache={viewStateCache}
 		/>
 	);
 });
 
-// Re-export types consumers may need
 export type { VisualResizerProps } from './utils/types';

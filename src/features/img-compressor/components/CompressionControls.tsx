@@ -1,9 +1,10 @@
 'use client';
 
 import { memo, useRef, useEffect, useCallback, useId } from 'react';
-import type { CompressorConfig } from '@/features/img-compressor/types';
+import type { CompressorConfig, MetadataPolicy } from '@/features/img-compressor/types';
 import { ToggleSwitch } from '@/components/ToggleSwitch';
 import { SegmentedButtons, type SegmentedOption } from '@/components/SegmentedButtons';
+import { PngOptionsSection } from './PngOptionsSection';
 
 interface CompressionControlsProps {
 	config: CompressorConfig;
@@ -18,6 +19,37 @@ const FORMAT_OPTIONS: SegmentedOption<'jpeg' | 'png' | 'webp'>[] = [
 	{ value: 'webp', label: 'WebP' },
 ];
 
+const METADATA_OPTIONS: SegmentedOption<MetadataPolicy>[] = [
+	{ value: 'strip-all', label: 'Strip all (private)' },
+	{ value: 'keep-color-profile', label: 'Keep color profile' },
+];
+
+const TARGET_SIZE_PRESETS = [
+	{ value: 0, label: 'Auto' },
+	{ value: 50 * 1024, label: '50 KB' },
+	{ value: 100 * 1024, label: '100 KB' },
+	{ value: 200 * 1024, label: '200 KB' },
+	{ value: 500 * 1024, label: '500 KB' },
+	{ value: 1024 * 1024, label: '1 MB' },
+	{ value: 2 * 1024 * 1024, label: '2 MB' },
+] as const;
+
+const MIN_SIZE_OPTIONS = [
+	{ value: 0, label: 'No minimum' },
+	{ value: 20 * 1024, label: '20 KB' },
+	{ value: 40 * 1024, label: '40 KB' },
+	{ value: 50 * 1024, label: '50 KB' },
+	{ value: 100 * 1024, label: '100 KB' },
+	{ value: 200 * 1024, label: '200 KB' },
+] as const;
+
+function formatTargetLabel(bytes: number): string {
+	if (bytes <= 0) return 'Auto';
+	if (bytes >= 1024 * 1024)
+		return `${(bytes / (1024 * 1024)).toFixed(bytes % (1024 * 1024) === 0 ? 0 : 1)} MB`;
+	return `${Math.round(bytes / 1024)} KB`;
+}
+
 export const CompressionControls = memo(function CompressionControls({
 	config,
 	onChange,
@@ -27,8 +59,7 @@ export const CompressionControls = memo(function CompressionControls({
 	const qualityId = useId();
 	const maxDimensionId = useId();
 	const optimizeStrengthId = useId();
-	const maxColorsId = useId();
-	const targetSizeId = useId();
+	const targetMinId = useId();
 
 	// Ref-based stable callback — avoids re-creating update() on every config/onChange change
 	const configRef = useRef(config);
@@ -41,10 +72,16 @@ export const CompressionControls = memo(function CompressionControls({
 	}, [onChange]);
 
 	const update = useCallback((patch: Partial<CompressorConfig>) => {
-		onChangeRef.current({ ...configRef.current, ...patch });
+		const next = { ...configRef.current, ...patch };
+		if (next.targetSize > 0 && next.targetMinSize > next.targetSize) {
+			next.targetMinSize = next.targetSize;
+		}
+		if (next.targetSize === 0 && patch.targetSize === 0) {
+			next.targetMinSize = 0;
+		}
+		onChangeRef.current(next);
 	}, []);
 
-	// RAF-throttled range handler — prevents 200+ setState calls during slider drag
 	const rafRef = useRef(0);
 	const makeRangeHandler = useCallback(
 		(key: keyof CompressorConfig, divisor = 1) =>
@@ -60,8 +97,11 @@ export const CompressionControls = memo(function CompressionControls({
 		[update],
 	);
 
-	// Cleanup RAF on unmount
 	useEffect(() => () => cancelAnimationFrame(rafRef.current), []);
+
+	const validMinOptions = MIN_SIZE_OPTIONS.filter(
+		(opt) => opt.value === 0 || opt.value < config.targetSize,
+	);
 
 	return (
 		<div className="space-y-5">
@@ -76,17 +116,26 @@ export const CompressionControls = memo(function CompressionControls({
 					onChange={(fmt) => update({ format: fmt })}
 					disabled={disabled}
 				/>
+				{config.format !== 'png' && (
+					<p className="text-muted mt-1.5 text-[11px] leading-relaxed">
+						JPEG/WebP encode uses the browser encoder with Rust pre-opt &amp; metadata
+						stripping. Native mozjpeg / jpegli / libwebp / libjxl WASM codecs are
+						planned as optional lazy modules.
+					</p>
+				)}
 			</div>
 
-			{/* Quality slider (not for PNG) */}
+			{/* Quality slider (lossy formats when Target-KB is Auto) */}
 			{config.format !== 'png' && (
-				<div>
+				<div className={config.targetSize > 0 ? 'opacity-65' : ''}>
 					<div className="mb-2 flex items-center justify-between">
 						<label htmlFor={qualityId} className="text-foreground text-sm font-medium">
 							Quality
 						</label>
 						<span className="text-accent-text font-mono text-sm">
-							{Math.round(config.quality * 100)}%
+							{config.targetSize > 0
+								? 'Target-KB'
+								: `${Math.round(config.quality * 100)}%`}
 						</span>
 					</div>
 					<input
@@ -96,14 +145,88 @@ export const CompressionControls = memo(function CompressionControls({
 						max={100}
 						value={Math.round(config.quality * 100)}
 						onChange={makeRangeHandler('quality', 100)}
-						disabled={disabled}
+						disabled={disabled || config.targetSize > 0}
 						className="accent-accent w-full"
 					/>
 					<div className="text-muted mt-1 flex justify-between text-xs">
-						<span>Smaller file</span>
-						<span>Higher quality</span>
+						<span>
+							{config.targetSize > 0
+								? 'Controlled by Target File Size'
+								: 'Smaller file'}
+						</span>
+						{config.targetSize === 0 && <span>Higher quality</span>}
 					</div>
 				</div>
+			)}
+
+			{/* Target-KB budget presets (lossy formats) */}
+			{config.format !== 'png' && (
+				<div className="space-y-2.5">
+					<div className="flex items-center justify-between">
+						<span className="text-foreground text-sm font-medium">
+							Target File Size
+						</span>
+						<span className="text-muted font-mono text-xs">
+							{formatTargetLabel(config.targetSize)}
+						</span>
+					</div>
+					<div
+						className="flex flex-wrap gap-1.5"
+						role="group"
+						aria-label="Target file size presets"
+					>
+						{TARGET_SIZE_PRESETS.map((preset) => {
+							const active = config.targetSize === preset.value;
+							return (
+								<button
+									key={preset.value}
+									type="button"
+									onClick={() => update({ targetSize: preset.value })}
+									disabled={disabled}
+									aria-pressed={active}
+									className={`min-h-9 rounded-lg border px-2.5 py-1.5 font-mono text-xs font-medium transition-colors disabled:opacity-50 ${
+										active
+											? 'bg-accent border-accent text-white'
+											: 'bg-elevated border-border text-muted hover:text-foreground'
+									}`}
+								>
+									{preset.label}
+								</button>
+							);
+						})}
+					</div>
+
+					{config.targetSize > 0 && validMinOptions.length > 1 && (
+						<div className="flex items-center justify-between gap-2">
+							<label htmlFor={targetMinId} className="text-muted text-xs">
+								Optional minimum
+							</label>
+							<select
+								id={targetMinId}
+								value={config.targetMinSize}
+								onChange={(e) => update({ targetMinSize: Number(e.target.value) })}
+								disabled={disabled}
+								className="bg-elevated border-border text-foreground min-h-9 rounded-lg border px-2 py-1 font-mono text-xs"
+							>
+								{validMinOptions.map((opt) => (
+									<option key={opt.value} value={opt.value}>
+										{opt.label}
+									</option>
+								))}
+							</select>
+						</div>
+					)}
+				</div>
+			)}
+
+			{/* PNG v2 controls */}
+			{config.format === 'png' && (
+				<PngOptionsSection
+					config={config}
+					onUpdate={update}
+					onRangeChange={makeRangeHandler}
+					disabled={disabled}
+				/>
 			)}
 
 			{/* Max Dimension */}
@@ -132,118 +255,66 @@ export const CompressionControls = memo(function CompressionControls({
 				</select>
 			</div>
 
-			{/* WASM optimization toggle */}
-			<ToggleSwitch
-				checked={config.enableWasmOptimize}
-				onChange={(v) => update({ enableWasmOptimize: v })}
-				label="WASM Optimization"
-				description="Perceptual pre-processing via Rust"
-				disabled={disabled}
-			/>
-
-			{/* Optimization strength */}
-			{config.enableWasmOptimize && (
-				<div>
-					<div className="mb-2 flex items-center justify-between">
-						<label
-							htmlFor={optimizeStrengthId}
-							className="text-foreground text-sm font-medium"
-						>
-							Optimization Strength
-						</label>
-						<span className="text-accent-text font-mono text-sm">
-							{Math.round(config.optimizeStrength * 100)}%
-						</span>
-					</div>
-					<input
-						id={optimizeStrengthId}
-						type="range"
-						min={0}
-						max={100}
-						value={Math.round(config.optimizeStrength * 100)}
-						onChange={makeRangeHandler('optimizeStrength', 100)}
-						disabled={disabled}
-						className="accent-accent w-full"
-					/>
-				</div>
-			)}
-
-			{/* PNG quantization */}
-			{config.format === 'png' && (
-				<div>
-					<div className="mb-2 flex items-center justify-between">
-						<label
-							htmlFor={maxColorsId}
-							className="text-foreground text-sm font-medium"
-						>
-							Color Quantization
-						</label>
-						<span className="text-muted font-mono text-sm">
-							{config.maxColors > 0 ? `${config.maxColors} colors` : 'Off'}
-						</span>
-					</div>
-					<select
-						id={maxColorsId}
-						value={config.maxColors}
-						onChange={(e) => update({ maxColors: Number(e.target.value) })}
-						disabled={disabled}
-						className="bg-elevated border-border text-foreground min-h-11 w-full rounded-lg border p-3 text-sm sm:min-h-0 sm:p-2"
-					>
-						<option value={0}>Disabled (lossless)</option>
-						<option value={256}>256 colors</option>
-						<option value={128}>128 colors</option>
-						<option value={64}>64 colors</option>
-						<option value={32}>32 colors</option>
-					</select>
-				</div>
-			)}
-
-			{/* Target file size */}
-			{config.format !== 'png' && (
-				<div>
-					<div className="mb-2 flex items-center justify-between">
-						<label
-							htmlFor={targetSizeId}
-							className="text-foreground text-sm font-medium"
-						>
-							Target File Size
-						</label>
-						<span className="text-muted font-mono text-sm">
-							{config.targetSize > 0
-								? config.targetSize >= 1024 * 1024
-									? `${(config.targetSize / (1024 * 1024)).toFixed(1)} MB`
-									: `${Math.round(config.targetSize / 1024)} KB`
-								: 'Auto'}
-						</span>
-					</div>
-					<select
-						id={targetSizeId}
-						value={config.targetSize}
-						onChange={(e) => update({ targetSize: Number(e.target.value) })}
-						disabled={disabled}
-						className="bg-elevated border-border text-foreground min-h-11 w-full rounded-lg border p-3 text-sm sm:min-h-0 sm:p-2"
-					>
-						<option value={0}>Auto (use quality slider)</option>
-						<option value={50 * 1024}>50 KB</option>
-						<option value={100 * 1024}>100 KB</option>
-						<option value={200 * 1024}>200 KB</option>
-						<option value={500 * 1024}>500 KB</option>
-						<option value={1024 * 1024}>1 MB</option>
-						<option value={2 * 1024 * 1024}>2 MB</option>
-					</select>
-				</div>
-			)}
-
-			{/* SSIM verification */}
-			{config.enableWasmOptimize && (
-				<ToggleSwitch
-					checked={config.verifySsim}
-					onChange={(v) => update({ verifySsim: v })}
-					label="Quality Verification"
-					description="Calculate SSIM after compression"
+			{/* Metadata stripping policy */}
+			<div>
+				<span className="text-foreground mb-2 block text-sm font-medium">Metadata</span>
+				<SegmentedButtons
+					options={METADATA_OPTIONS}
+					value={config.metadataPolicy}
+					onChange={(policy) => update({ metadataPolicy: policy })}
 					disabled={disabled}
 				/>
+				<p className="text-muted mt-1.5 text-[11px]">
+					EXIF orientation is always applied before stripping GPS/camera tags.
+				</p>
+			</div>
+
+			{/* Lossy WASM pre-optimization toggle */}
+			{config.format !== 'png' && (
+				<>
+					<ToggleSwitch
+						checked={config.enableWasmOptimize}
+						onChange={(v) => update({ enableWasmOptimize: v })}
+						label="WASM Optimization"
+						description="Tile-gated bilateral pre-processing via Rust"
+						disabled={disabled}
+					/>
+					{config.enableWasmOptimize && (
+						<div>
+							<div className="mb-2 flex items-center justify-between">
+								<label
+									htmlFor={optimizeStrengthId}
+									className="text-foreground text-sm font-medium"
+								>
+									Optimization Strength
+								</label>
+								<span className="text-accent-text font-mono text-sm">
+									{Math.round(config.optimizeStrength * 100)}%
+								</span>
+							</div>
+							<input
+								id={optimizeStrengthId}
+								type="range"
+								min={0}
+								max={100}
+								value={Math.round(config.optimizeStrength * 100)}
+								onChange={makeRangeHandler('optimizeStrength', 100)}
+								disabled={disabled}
+								className="accent-accent w-full"
+							/>
+						</div>
+					)}
+				</>
 			)}
+
+			{/* 5-scale MS-SSIM verification */}
+			<ToggleSwitch
+				checked={config.verifySsim}
+				onChange={(v) => update({ verifySsim: v })}
+				label="Quality Verification"
+				description="Measure 5-scale MS-SSIM after compression"
+				disabled={disabled}
+			/>
 
 			{/* Reset defaults */}
 			{onReset && (

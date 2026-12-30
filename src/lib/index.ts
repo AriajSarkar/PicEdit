@@ -15,3 +15,5 @@ export * from './workerPoolBridge';
 export * from './svgSanitizer';
 export * from './diagnostics';
 export * from './capabilities';
+export * from './targetSizeEncode';
+export * from './filenameTemplate';
