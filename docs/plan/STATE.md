@@ -23,9 +23,9 @@
 | --- | --- | --- | --- |
 | **0 — Hygiene & Plan** | `done` | `7cb6380` | `git worktree prune` done; `feat/v2-overhaul` created from `5c087eb`; `temp/` ignored |
 | **1 — Agents, Tooling, Strict TS, Restructure & WASM CI** | `done` | `7cb6380` | `oxlint` 0/0, `oxfmt` 144/144, `tsc` main+worker 0 errors, `/` + `/PicEdit` builds green, PolyForm NC 1.0.0 + `NOTICE`, WASM release CI, Cargo `[workspace.lints]` + `cargo-llvm-cov` |
-| **2 — UI/UX, Converter v2, Parity, OG/PWA Assets** | `done` | (this commit) | Dusk Terracotta AA split, single CTA, ExportSheet, mixed-format batch, all-tool parity, `og-image.png`, `robots.txt`, `sitemap.xml`, `oxlint` 0/0, `oxfmt` 160/160, `tsc` 0/0, `/` + `/PicEdit` builds green |
-| **3 — Production Hardening + Core WASM Engines** | `in_progress` | — | Docs 04, 02 (`wasm/scanner`), 05 (`wasm/compressor`), 06 (`wasm/pre-refinement` + `wasm/post-refinement`), 07 (`wasm/resizer`), plus `wasm/converter` clippy/`ico.rs` fix |
-| **4 — Wire Scanner, BG Remover v2, Compressor v2, Resizer v2** | `pending` | — | Docs 02, 06, 05, 07 |
+| **2 — UI/UX, Converter v2, Parity, OG/PWA Assets** | `done` | `a25ff0e` | Dusk Terracotta AA split, single CTA, ExportSheet, mixed-format batch, all-tool parity, `og-image.png`, `robots.txt`, `sitemap.xml`, `oxlint` 0/0, `oxfmt` 160/160, `tsc` 0/0, `/` + `/PicEdit` builds green |
+| **3 — Production Hardening + Core WASM Engines** | `done` | (this commit) | All 6 Rust crates (`pre-refinement`, `post-refinement`, `compressor`, `resizer`, `converter`, `scanner`) opted into `[workspace.lints]`, `clippy --all-targets --all-features -- -D warnings` 0/0, `cargo test --workspace` 108/108 pass, release WASM built locally (`27–892 KB`), SW/WorkerPool/ZIP/BOM/SVG/ErrorBoundary/Diagnostics + `bun test` 32/32 pass (`83.95%` lines), `oxlint` 0/0, `oxfmt` 183/183, `tsc` 0/0, `build:next` green |
+| **4 — Wire Scanner, BG Remover v2, Compressor v2, Resizer v2** | `in_progress` | — | Docs 02, 06, 05, 07 |
 | **5 — Final Verification, Assets, Docs & Audit** | `pending` | — | Playwright smoke + screenshots + full build/lint/test/clippy |
 
 ## Local Toolchain (Verified)
@@ -38,4 +38,4 @@
 
 ## Next Action on Resume
 
-Sprint 3 in progress: launch parallel workers (`s3-prod-hardening`, `s3-wasm-scanner`, `s3-wasm-compressor`, `s3-wasm-bg-refiner`, `s3-wasm-resizer`, `s3-wasm-converter`) → integrate `scanner` into `wasm/Cargo.toml` + `scripts/wasm-hash.mjs` → run `cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace`, `cargo llvm-cov`, `bun test --coverage`, `bun run lint`, `bun run format:check`, `bun run typecheck`, `bun run build:next` (root + `/PicEdit`) → rebuild local `public/wasm/` → commit Sprint 3 → advance to Sprint 4.
+Sprint 4 in progress: launch 4 disjoint parallel feature workers (`s4-scanner-ui`, `s4-bg-v2`, `s4-comp-v2`, `s4-resizer-v2`) after creating shared `src/lib/targetSizeEncode.ts` → verify `oxlint`, `oxfmt --check`, `typecheck`, `bun test --coverage`, `build:next` (root + `/PicEdit`), privacy grep → commit Sprint 4 locally → advance to Sprint 5 (Playwright smoke + programmatic PWA screenshots + README/AGENTS polish + final audit).

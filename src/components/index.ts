@@ -4,7 +4,11 @@
 
 export { CancelButton } from './CancelButton';
 export { ComparisonResults } from './ComparisonResults';
+export { DiagnosticsDrawer } from './DiagnosticsDrawer';
+export type { DiagnosticsDrawerProps } from './DiagnosticsDrawer';
 export { DownloadButton } from './DownloadButton';
+export { ErrorBoundary } from './ErrorBoundary';
+export type { ErrorBoundaryProps } from './ErrorBoundary';
 export { FeedbackBanner } from './FeedbackBanner';
 export type { FeedbackBannerProps, FeedbackMessage } from './FeedbackBanner';
 export { FileUploader } from './FileUploader';

@@ -204,7 +204,18 @@ export function useConversion(): UseConversionReturn {
 				},
 			);
 
-			if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+			if (signal.aborted) {
+				if (result.dataUrl.startsWith('blob:')) {
+					URL.revokeObjectURL(result.dataUrl);
+				}
+				throw new DOMException('Cancelled', 'AbortError');
+			}
+			if (
+				item.result?.dataUrl.startsWith('blob:') &&
+				item.result.dataUrl !== result.dataUrl
+			) {
+				URL.revokeObjectURL(item.result.dataUrl);
+			}
 			return { result, isStale: false };
 		},
 		[],
@@ -245,6 +256,7 @@ export function useConversion(): UseConversionReturn {
 	useEffect(() => {
 		itemsRef.current = items;
 	}, [items]);
+	useEffect(() => () => cleanupAllItemUrls(itemsRef.current), []);
 
 	// ── Add files (wraps addItems with File → ConversionItem mapping) ─
 	const addFiles = useCallback(
@@ -317,6 +329,9 @@ export function useConversion(): UseConversionReturn {
 					const nextOverride: PerFileOverride | undefined =
 						format && format !== globalFormat ? { outputFormat: format } : undefined;
 					if (item.status === 'done' && item.result?.outputFormat !== nextFormat) {
+						if (item.result?.dataUrl.startsWith('blob:')) {
+							URL.revokeObjectURL(item.result.dataUrl);
+						}
 						return {
 							...item,
 							override: nextOverride,
@@ -341,6 +356,9 @@ export function useConversion(): UseConversionReturn {
 			prev.map((item) => {
 				if (!item.override?.outputFormat || item.status === 'processing') return item;
 				if (item.status === 'done' && item.result?.outputFormat !== globalFormat) {
+					if (item.result?.dataUrl.startsWith('blob:')) {
+						URL.revokeObjectURL(item.result.dataUrl);
+					}
 					return {
 						...item,
 						override: undefined,

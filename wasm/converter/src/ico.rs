@@ -51,7 +51,7 @@ pub fn encode_ico_multi(rgba: &[u8], w: usize, h: usize, sizes: &[usize]) -> Vec
     let mut valid_sizes: Vec<usize> = sizes
         .iter()
         .copied()
-        .filter(|&s| s >= 1 && s <= 256)
+        .filter(|&s| (1..=256).contains(&s))
         .collect();
     valid_sizes.sort_unstable();
     valid_sizes.dedup();
@@ -89,12 +89,20 @@ pub fn encode_ico_multi(rgba: &[u8], w: usize, h: usize, sizes: &[usize]) -> Vec
     // ── ICONDIR (6 bytes) ───────────────────────────────────────────
     buf.extend_from_slice(&0u16.to_le_bytes()); // Reserved
     buf.extend_from_slice(&1u16.to_le_bytes()); // Type: ICO
-    buf.extend_from_slice(&(count as u16).to_le_bytes()); // Image count
+    buf.extend_from_slice(
+        &u16::try_from(count)
+            .expect("ICO entry count exceeds u16")
+            .to_le_bytes(),
+    ); // Image count
 
     // ── ICONDIRENTRY (16 bytes each) ────────────────────────────────
     for (i, &(size, _)) in entries.iter().enumerate() {
         // Width/height: 0 encodes as 256 in ICO spec
-        let ico_dim = if size >= 256 { 0u8 } else { size as u8 };
+        let ico_dim = if size >= 256 {
+            0u8
+        } else {
+            u8::try_from(size).expect("ICO size < 256")
+        };
 
         buf.push(ico_dim); // Width
         buf.push(ico_dim); // Height
@@ -102,8 +110,16 @@ pub fn encode_ico_multi(rgba: &[u8], w: usize, h: usize, sizes: &[usize]) -> Vec
         buf.push(0); // Reserved
         buf.extend_from_slice(&1u16.to_le_bytes()); // Color planes
         buf.extend_from_slice(&32u16.to_le_bytes()); // Bits per pixel
-        buf.extend_from_slice(&(entries[i].1.len() as u32).to_le_bytes()); // Data size
-        buf.extend_from_slice(&(offsets[i] as u32).to_le_bytes()); // Data offset
+        buf.extend_from_slice(
+            &u32::try_from(entries[i].1.len())
+                .expect("ICO entry exceeds u32")
+                .to_le_bytes(),
+        ); // Data size
+        buf.extend_from_slice(
+            &u32::try_from(offsets[i])
+                .expect("ICO offset exceeds u32")
+                .to_le_bytes(),
+        ); // Data offset
     }
 
     // ── Image data ──────────────────────────────────────────────────
@@ -122,7 +138,7 @@ pub fn encode_ico_multi(rgba: &[u8], w: usize, h: usize, sizes: &[usize]) -> Vec
 ///   - Includes a 1-bit AND mask after the pixel data
 pub fn encode_ico_bmp_entry(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
     // AND mask: 1-bit per pixel, rows padded to 4-byte boundaries
-    let and_row_stride = ((w + 31) / 32) * 4;
+    let and_row_stride = w.div_ceil(32) * 4;
     let xor_size = w * h * 4; // 32-bit BGRA
     let and_size = and_row_stride * h;
     let total_size = 40 + xor_size + and_size;
@@ -131,12 +147,24 @@ pub fn encode_ico_bmp_entry(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
 
     // ── BITMAPINFOHEADER (40 bytes) ─────────────────────────────────
     buf.extend_from_slice(&40u32.to_le_bytes()); // Header size
-    buf.extend_from_slice(&(w as i32).to_le_bytes()); // Width
-    buf.extend_from_slice(&((h * 2) as i32).to_le_bytes()); // Height × 2 (XOR + AND)
+    buf.extend_from_slice(
+        &i32::try_from(w)
+            .expect("ICO width exceeds i32")
+            .to_le_bytes(),
+    ); // Width
+    buf.extend_from_slice(
+        &i32::try_from(h * 2)
+            .expect("ICO doubled height exceeds i32")
+            .to_le_bytes(),
+    ); // Height × 2 (XOR + AND)
     buf.extend_from_slice(&1u16.to_le_bytes()); // Planes
     buf.extend_from_slice(&32u16.to_le_bytes()); // BPP
     buf.extend_from_slice(&0u32.to_le_bytes()); // Compression: BI_RGB
-    buf.extend_from_slice(&((xor_size + and_size) as u32).to_le_bytes()); // Data size
+    buf.extend_from_slice(
+        &u32::try_from(xor_size + and_size)
+            .expect("ICO data size exceeds u32")
+            .to_le_bytes(),
+    ); // Data size
     buf.extend_from_slice(&0u32.to_le_bytes()); // H resolution
     buf.extend_from_slice(&0u32.to_le_bytes()); // V resolution
     buf.extend_from_slice(&0u32.to_le_bytes()); // Colors
@@ -182,10 +210,8 @@ pub fn encode_ico_bmp_entry(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
         }
 
         // Pad row to 4-byte boundary
-        let written_bytes = (w + 7) / 8;
-        for _ in written_bytes..and_row_stride {
-            buf.push(0);
-        }
+        let written_bytes = w.div_ceil(8);
+        buf.resize(buf.len() + and_row_stride - written_bytes, 0);
     }
 
     buf
@@ -198,7 +224,7 @@ mod tests {
     #[test]
     fn test_ico_header() {
         // 16×16 red pixel icon
-        let rgba = vec![255, 0, 0, 255, 16 * 16];
+        let rgba = [255, 0, 0, 255].repeat(16 * 16);
         let ico = encode_ico_multi(&rgba, 16, 16, &[16]);
 
         // ICONDIR signature
@@ -245,7 +271,7 @@ mod tests {
     #[test]
     fn test_and_mask_transparency() {
         // 8×1 image: first 4 pixels opaque, last 4 transparent
-        let mut rgba = vec![0u8; 8 * 1 * 4];
+        let mut rgba = vec![0u8; 8 * 4];
         for x in 0..4 {
             rgba[x * 4 + 3] = 255; // Opaque
         }

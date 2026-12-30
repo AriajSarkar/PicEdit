@@ -1,9 +1,9 @@
 /**
- * Conversion Worker Bridge — thin wrapper around WorkerPoolBridge.
+ * Conversion Worker Bridge — single shared typed WorkerPoolBridge.
  *
- * Spawns a pool of Web Workers (2–4) for parallel format conversion.
- * Falls back to main-thread Canvas-based conversion if workers are unavailable
- * (BMP/TIFF/ICO require WASM and will throw in fallback mode).
+ * Consolidates format conversion, SVG tracing, TIFF preview decoding, and
+ * multi-page PDF assembly into ONE worker pool (1–4 workers total instead
+ * of 13). Uses revocable Object URLs instead of base64 data URLs.
  */
 
 import type {
@@ -12,14 +12,15 @@ import type {
 	TracerConfig,
 	TraceResult,
 } from '@/features/img-converter/types';
+import { workerTimeout } from '@/lib/imageUtils';
+import { sanitizeSvg } from '@/lib/svgSanitizer';
 import { WorkerPoolBridge } from '@/lib/workerPoolBridge';
-import { blobToDataUrl, workerTimeout } from '@/lib/imageUtils';
 
-// ── Result type from the worker ─────────────────────────────────────────────
+// ── Internal discriminated union for the shared pool ────────────────────────
 
 interface ConvertedBlobResult {
+	kind: 'convert';
 	blob: Blob;
-	/** JPEG preview blob for formats browsers can't display (TIFF, PDF) */
 	previewBlob?: Blob;
 	mimeType: string;
 	originalSize: number;
@@ -30,61 +31,151 @@ interface ConvertedBlobResult {
 	height: number;
 }
 
-// ── Bridge instance ─────────────────────────────────────────────────────────
+interface TraceBridgeResult {
+	kind: 'trace';
+	result: TraceResult;
+}
 
-const basePath = process.env.NEXT_PUBLIC_BASE_PATH || '';
+interface TiffPreviewBridgeResult {
+	kind: 'decode-preview';
+	previewUrl: string;
+	thumbnailUrl: string;
+	width: number;
+	height: number;
+}
 
-const bridge = new WorkerPoolBridge<ConvertedBlobResult>({
+interface MultiPdfBridgeResult {
+	kind: 'build-multi-pdf';
+	blob: Blob;
+	pageCount: number;
+	originalSize: number;
+	convertedSize: number;
+}
+
+type ConverterPoolResult =
+	| ConvertedBlobResult
+	| TraceBridgeResult
+	| TiffPreviewBridgeResult
+	| MultiPdfBridgeResult;
+
+export interface TiffPreviewResult {
+	previewUrl: string;
+	thumbnailUrl: string;
+	width: number;
+	height: number;
+}
+
+// ── Single shared worker pool ───────────────────────────────────────────────
+
+const sharedBridge = new WorkerPoolBridge<ConverterPoolResult>({
 	workerFactory: () =>
 		new Worker(new URL('./conversionWorker.ts', import.meta.url), { type: 'module' }),
 	wasmJsPath: '/wasm/converter/converter.js',
 	wasmBgPath: '/wasm/converter/converter_bg.wasm',
 	messageType: 'convert',
-	transformResult: (r) => ({
-		blob: new Blob([r.buffer as ArrayBuffer], { type: r.mimeType as string }),
-		...(r.previewBuffer
-			? { previewBlob: new Blob([r.previewBuffer as ArrayBuffer], { type: 'image/jpeg' }) }
-			: {}),
-		mimeType: r.mimeType as string,
-		originalSize: r.originalSize as number,
-		convertedSize: r.convertedSize as number,
-		originalFormat: r.originalFormat as string,
-		outputFormat: r.outputFormat as string,
-		width: r.width as number,
-		height: r.height as number,
-	}),
+	scope: 'converter',
+	transformResult: (r, messageType) => {
+		if (messageType === 'trace') {
+			const rawSvg = r.svg as string;
+			const svg = sanitizeSvg(rawSvg) || rawSvg;
+			const blob = new Blob([svg], { type: 'image/svg+xml' });
+			return {
+				kind: 'trace',
+				result: {
+					svg,
+					blob,
+					url: URL.createObjectURL(blob),
+					svgSize: blob.size,
+					originalSize: r.originalSize as number,
+					durationMs: r.durationMs as number,
+				},
+			};
+		}
+
+		if (messageType === 'decode-preview') {
+			const previewBlob = new Blob([r.previewBuffer as ArrayBuffer], { type: 'image/png' });
+			const thumbBlob = new Blob([r.thumbBuffer as ArrayBuffer], { type: 'image/jpeg' });
+			return {
+				kind: 'decode-preview',
+				previewUrl: URL.createObjectURL(previewBlob),
+				thumbnailUrl: URL.createObjectURL(thumbBlob),
+				width: r.width as number,
+				height: r.height as number,
+			};
+		}
+
+		if (messageType === 'build-multi-pdf') {
+			const blob =
+				r.blob instanceof Blob
+					? r.blob
+					: new Blob([r.buffer as ArrayBuffer], { type: 'application/pdf' });
+			return {
+				kind: 'build-multi-pdf',
+				blob,
+				pageCount: r.pageCount as number,
+				originalSize: r.originalSize as number,
+				convertedSize: r.convertedSize as number,
+			};
+		}
+
+		const previewBuffer = r.previewBuffer as ArrayBuffer | null | undefined;
+		return {
+			kind: 'convert',
+			blob: new Blob([r.buffer as ArrayBuffer], { type: r.mimeType as string }),
+			...(previewBuffer
+				? { previewBlob: new Blob([previewBuffer], { type: 'image/jpeg' }) }
+				: {}),
+			mimeType: r.mimeType as string,
+			originalSize: r.originalSize as number,
+			convertedSize: r.convertedSize as number,
+			originalFormat: r.originalFormat as string,
+			outputFormat: r.outputFormat as string,
+			width: r.width as number,
+			height: r.height as number,
+		};
+	},
 });
 
-// ── Public API ──────────────────────────────────────────────────────────────
+let activePoolUsers = 0;
 
-/**
- * Initialize the conversion worker pool.
- * Safe to call multiple times — returns cached promise.
- */
-export function initConversionWorkers(): Promise<boolean> {
-	return bridge.init();
+function retainPool(): Promise<boolean> {
+	activePoolUsers++;
+	return sharedBridge.init();
 }
 
-/**
- * Convert a single image file in a background worker.
- * Falls back to main-thread Canvas conversion if workers are unavailable.
- */
+function releasePool(): void {
+	activePoolUsers = Math.max(0, activePoolUsers - 1);
+	if (activePoolUsers === 0) {
+		sharedBridge.terminate();
+	}
+}
+
+function buildPreviewObjectUrl(blob: Blob, mimeType: string, previewBlob?: Blob): string {
+	if (previewBlob) return URL.createObjectURL(previewBlob);
+	if (mimeType === 'application/pdf') return '';
+	return URL.createObjectURL(blob);
+}
+
+// ── Public API (100% compatible signatures) ─────────────────────────────────
+
+export function initConversionWorkers(): Promise<boolean> {
+	return retainPool();
+}
+
 export async function convertImageInWorker(
 	file: File,
 	config: ConverterConfig,
 	onProgress?: (stage: string, percent: number) => void,
 ): Promise<ConvertedResult> {
 	const timeout = workerTimeout({ fileSize: file.size });
-	const result = await bridge.execute({ file, config }, onProgress, timeout);
+	const result = await sharedBridge.execute({ file, config }, onProgress, timeout, undefined, {
+		messageType: 'convert',
+	});
 
-	if (result === null) {
-		// Workers unavailable — try main-thread Canvas fallback
-		console.warn('[converter] No workers available, falling back to main thread');
+	if (result === null || result.kind !== 'convert') {
 		return convertImageFallback(file, config, onProgress);
 	}
 
-	// Use preview blob for data URL when available (TIFF, PDF — formats browsers can't display)
-	const dataUrl = await blobToDataUrl(result.previewBlob || result.blob);
 	const originalSize = result.originalSize;
 	const convertedSize = result.convertedSize;
 	const compressionRatio =
@@ -92,7 +183,7 @@ export async function convertImageInWorker(
 
 	return {
 		blob: result.blob,
-		dataUrl,
+		dataUrl: buildPreviewObjectUrl(result.blob, result.mimeType, result.previewBlob),
 		originalSize,
 		convertedSize,
 		originalFormat: result.originalFormat,
@@ -104,193 +195,80 @@ export async function convertImageInWorker(
 	};
 }
 
-/**
- * Terminate all workers and reset state. Call on unmount / cleanup.
- */
 export function terminateConversionWorkers(): void {
-	bridge.terminate();
+	releasePool();
 }
 
-// ── SVG Trace Bridge ────────────────────────────────────────────────────────
-
-const traceBridge = new WorkerPoolBridge<TraceResult>({
-	workerFactory: () =>
-		new Worker(new URL('./conversionWorker.ts', import.meta.url), { type: 'module' }),
-	wasmJsPath: '/wasm/converter/converter.js',
-	wasmBgPath: '/wasm/converter/converter_bg.wasm',
-	messageType: 'trace',
-	transformResult: (r) => {
-		const svg = r.svg as string;
-		const blob = new Blob([svg], { type: 'image/svg+xml' });
-		const url = URL.createObjectURL(blob);
-		return {
-			svg,
-			blob,
-			url,
-			svgSize: r.svgSize as number,
-			originalSize: r.originalSize as number,
-			durationMs: r.durationMs as number,
-		};
-	},
-});
-
-/**
- * Initialize the tracer worker pool.
- * Safe to call multiple times — returns cached promise.
- */
 export function initTracerWorkers(): Promise<boolean> {
-	return traceBridge.init();
+	return retainPool();
 }
 
-/**
- * Trace a single image file to SVG in a background worker.
- */
 export async function traceImageInWorker(
 	file: File,
 	config: TracerConfig,
 	onProgress?: (stage: string, percent: number) => void,
 ): Promise<TraceResult> {
 	const timeout = workerTimeout({ fileSize: file.size });
-	const result = await traceBridge.execute({ file, config }, onProgress, timeout);
-	if (result === null) {
+	const result = await sharedBridge.execute({ file, config }, onProgress, timeout, undefined, {
+		messageType: 'trace',
+	});
+	if (result === null || result.kind !== 'trace') {
 		throw new Error('SVG tracer workers unavailable. Please reload the page.');
 	}
-	return result;
+	return result.result;
 }
 
-/**
- * Terminate all tracer workers and reset state. Call on unmount / cleanup.
- */
 export function terminateTracerWorkers(): void {
-	traceBridge.terminate();
+	releasePool();
 }
 
-// ── TIFF Preview Decode Bridge ──────────────────────────────────────────────
-
-interface TiffPreviewResult {
-	previewUrl: string;
-	thumbnailUrl: string;
-	width: number;
-	height: number;
-}
-
-const previewBridge = new WorkerPoolBridge<TiffPreviewResult>({
-	workerFactory: () =>
-		new Worker(new URL('./conversionWorker.ts', import.meta.url), { type: 'module' }),
-	wasmJsPath: '/wasm/converter/converter.js',
-	wasmBgPath: '/wasm/converter/converter_bg.wasm',
-	messageType: 'decode-preview',
-	transformResult: (r) => {
-		const previewBlob = new Blob([r.previewBuffer as ArrayBuffer], { type: 'image/png' });
-		const thumbBlob = new Blob([r.thumbBuffer as ArrayBuffer], { type: 'image/jpeg' });
-		return {
-			previewUrl: URL.createObjectURL(previewBlob),
-			thumbnailUrl: URL.createObjectURL(thumbBlob),
-			width: r.width as number,
-			height: r.height as number,
-		};
-	},
-});
-
-/**
- * Decode a TIFF file to generate preview and thumbnail URLs.
- * Used for files that browsers can't natively display.
- */
 export async function decodeTiffPreview(
 	file: File,
 	maxSize = 88,
 ): Promise<TiffPreviewResult | null> {
-	await previewBridge.init();
-	return previewBridge.execute({ file, maxSize });
+	const result = await sharedBridge.execute(
+		{ file, maxSize },
+		undefined,
+		workerTimeout({ fileSize: file.size }),
+		undefined,
+		{ messageType: 'decode-preview' },
+	);
+	if (result === null || result.kind !== 'decode-preview') return null;
+	return {
+		previewUrl: result.previewUrl,
+		thumbnailUrl: result.thumbnailUrl,
+		width: result.width,
+		height: result.height,
+	};
 }
 
-/**
- * Terminate preview workers.
- */
 export function terminatePreviewWorkers(): void {
-	previewBridge.terminate();
+	if (activePoolUsers === 0) {
+		sharedBridge.terminate();
+	}
 }
 
-/**
- * Build a multi-page PDF from an array of image files.
- * Uses a single worker — the PDF is assembled server-side in the worker.
- *
- * Returns { blob, pageCount, originalSize, convertedSize }.
- */
 export async function buildMultiPagePdfInWorker(
 	files: File[],
 	config: ConverterConfig,
 	onProgress?: (stage: string, percent: number) => void,
 ): Promise<{ blob: Blob; pageCount: number; originalSize: number; convertedSize: number }> {
-	// Ensure workers are initialized
-	await bridge.init();
-
-	// We need direct access to a worker for this custom message type.
-	// Use bridge.execute with a virtual payload and intercept via a
-	// temporary worker message. Instead, let's use a simpler approach:
-	// post directly to the first available worker.
-	return new Promise((resolve, reject) => {
-		const worker = new Worker(new URL('./conversionWorker.ts', import.meta.url), {
-			type: 'module',
-		});
-
-		const id = Date.now();
-		let initDone = false;
-
-		worker.onmessage = (e: MessageEvent) => {
-			const msg = e.data;
-
-			if (msg.type === 'ready') {
-				initDone = true;
-				worker.postMessage({ type: 'build-multi-pdf', id, files, config });
-				return;
-			}
-
-			if (msg.id !== id) return;
-
-			if (msg.type === 'progress') {
-				onProgress?.(msg.stage, msg.percent);
-				return;
-			}
-
-			if (msg.type === 'result') {
-				const r = msg.result;
-				const blob = new Blob([r.buffer as ArrayBuffer], { type: 'application/pdf' });
-				worker.terminate();
-				resolve({
-					blob,
-					pageCount: r.pageCount as number,
-					originalSize: r.originalSize as number,
-					convertedSize: r.convertedSize as number,
-				});
-				return;
-			}
-
-			if (msg.type === 'error') {
-				worker.terminate();
-				reject(new Error(msg.message));
-				return;
-			}
-		};
-
-		worker.onerror = (err) => {
-			worker.terminate();
-			reject(new Error(err.message || 'Worker error'));
-		};
-
-		// Init WASM — use absolute URLs (workers may not resolve relative paths)
-		const origin = typeof window !== 'undefined' ? window.location.origin : '';
-		worker.postMessage({
-			type: 'init',
-			wasmJsUrl: `${origin}${basePath}/wasm/converter/converter.js`,
-			wasmBgUrl: `${origin}${basePath}/wasm/converter/converter_bg.wasm`,
-		});
-
-		// If init was already done synchronously (unlikely), send merge
-		if (initDone) {
-			worker.postMessage({ type: 'build-multi-pdf', id, files, config });
-		}
+	const totalBytes = files.reduce((sum, f) => sum + f.size, 0);
+	const timeout = Math.max(60_000, workerTimeout({ fileSize: totalBytes }));
+	const result = await sharedBridge.execute({ files, config }, onProgress, timeout, undefined, {
+		messageType: 'build-multi-pdf',
 	});
+
+	if (result === null || result.kind !== 'build-multi-pdf') {
+		throw new Error('PDF worker unavailable. Please reload the page.');
+	}
+
+	return {
+		blob: result.blob,
+		pageCount: result.pageCount,
+		originalSize: result.originalSize,
+		convertedSize: result.convertedSize,
+	};
 }
 
 // ── Main-thread Canvas fallback ─────────────────────────────────────────────
@@ -307,7 +285,6 @@ async function convertImageFallback(
 	config: ConverterConfig,
 	onProgress?: (stage: string, percent: number) => void,
 ): Promise<ConvertedResult> {
-	// WASM-only formats cannot fall back to Canvas
 	if (['bmp', 'tiff', 'ico', 'pdf'].includes(config.outputFormat)) {
 		throw new Error(
 			`${config.outputFormat.toUpperCase()} encoding requires WASM. Please reload the page and try again.`,
@@ -315,49 +292,62 @@ async function convertImageFallback(
 	}
 
 	onProgress?.('Decoding', 10);
-	const img = await createImageBitmap(file);
-	const { width, height } = img;
+	let img: ImageBitmap | null = null;
+	let canvas: HTMLCanvasElement | null = null;
+	let blob: Blob;
+	let width = 0;
+	let height = 0;
 
-	const canvas = document.createElement('canvas');
-	canvas.width = width;
-	canvas.height = height;
-	const ctx = canvas.getContext('2d')!;
+	try {
+		img = await createImageBitmap(file);
+		width = img.width;
+		height = img.height;
 
-	// Fill background for formats without alpha
-	if (config.outputFormat === 'jpeg' || !config.preserveTransparency) {
-		ctx.fillStyle = config.backgroundColor;
-		ctx.fillRect(0, 0, width, height);
+		canvas = document.createElement('canvas');
+		canvas.width = width;
+		canvas.height = height;
+		const ctx = canvas.getContext('2d');
+		if (!ctx) throw new Error('Canvas 2D context unavailable');
+
+		if (config.outputFormat === 'jpeg' || !config.preserveTransparency) {
+			ctx.fillStyle = config.backgroundColor;
+			ctx.fillRect(0, 0, width, height);
+		}
+
+		ctx.drawImage(img, 0, 0);
+		img.close();
+		img = null;
+
+		onProgress?.('Encoding', 60);
+
+		const mimeType = CANVAS_MIME[config.outputFormat] || 'image/png';
+		const quality = ['jpeg', 'webp'].includes(config.outputFormat) ? config.quality : undefined;
+
+		blob = await new Promise<Blob>((resolve, reject) => {
+			canvas!.toBlob(
+				(b) => (b && b.size > 0 ? resolve(b) : reject(new Error('Canvas encoding failed'))),
+				mimeType,
+				quality,
+			);
+		});
+	} finally {
+		img?.close();
+		if (canvas) {
+			canvas.width = 0;
+			canvas.height = 0;
+		}
 	}
-
-	ctx.drawImage(img, 0, 0);
-	img.close();
-
-	onProgress?.('Encoding', 60);
-
-	const mimeType = CANVAS_MIME[config.outputFormat] || 'image/png';
-	const quality = ['jpeg', 'webp'].includes(config.outputFormat) ? config.quality : undefined;
-
-	const blob = await new Promise<Blob>((resolve, reject) => {
-		canvas.toBlob(
-			(b) => (b ? resolve(b) : reject(new Error('Canvas encoding failed'))),
-			mimeType,
-			quality,
-		);
-	});
 
 	onProgress?.('Done', 100);
 
-	const dataUrl = await blobToDataUrl(blob);
 	const originalSize = file.size;
 	const convertedSize = blob.size;
-
-	// Detect original format from MIME type
 	const origType = file.type || 'image/unknown';
 	const origFmt = origType.replace('image/', '').replace('x-icon', 'ico');
 
 	return {
 		blob,
-		dataUrl,
+		dataUrl: URL.createObjectURL(blob),
 		originalSize,
 		convertedSize,
 		originalFormat: origFmt,

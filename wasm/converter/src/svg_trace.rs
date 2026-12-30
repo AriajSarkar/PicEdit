@@ -1,5 +1,19 @@
 use vtracer::{ColorImage, ColorMode, Config, Hierarchical};
 
+/// Configuration options for SVG vectorization.
+pub struct TraceOptions<'a> {
+    pub color_mode: &'a str,
+    pub hierarchical: &'a str,
+    pub filter_speckle: usize,
+    pub color_precision: i32,
+    pub layer_difference: i32,
+    pub corner_threshold: i32,
+    pub length_threshold: f64,
+    pub splice_threshold: i32,
+    pub max_iterations: usize,
+    pub path_precision: u32,
+}
+
 /// Trace RGBA pixels to SVG string.
 ///
 /// Takes a flat RGBA pixel buffer and configuration parameters,
@@ -8,16 +22,7 @@ pub fn trace(
     rgba: &[u8],
     width: usize,
     height: usize,
-    color_mode: &str,
-    hierarchical: &str,
-    filter_speckle: usize,
-    color_precision: i32,
-    layer_difference: i32,
-    corner_threshold: i32,
-    length_threshold: f64,
-    splice_threshold: i32,
-    max_iterations: usize,
-    path_precision: u32,
+    options: &TraceOptions<'_>,
 ) -> Result<String, String> {
     let expected = width * height * 4;
     if rgba.len() != expected {
@@ -34,38 +39,37 @@ pub fn trace(
         height,
     };
 
-    let cm = match color_mode {
+    let cm = match options.color_mode {
         "binary" => ColorMode::Binary,
         _ => ColorMode::Color,
     };
 
-    let hi = match hierarchical {
+    let hi = match options.hierarchical {
         "cutout" => Hierarchical::Cutout,
         _ => Hierarchical::Stacked,
     };
 
-    let pp = if path_precision == 0 {
+    let pp = if options.path_precision == 0 {
         None
     } else {
-        Some(path_precision)
+        Some(options.path_precision)
     };
 
     let config = Config {
         color_mode: cm,
         hierarchical: hi,
-        filter_speckle,
-        color_precision,
-        layer_difference,
-        corner_threshold,
-        length_threshold,
-        splice_threshold,
-        max_iterations,
+        filter_speckle: options.filter_speckle,
+        color_precision: options.color_precision,
+        layer_difference: options.layer_difference,
+        corner_threshold: options.corner_threshold,
+        length_threshold: options.length_threshold,
+        splice_threshold: options.splice_threshold,
+        max_iterations: options.max_iterations,
         path_precision: pp,
         ..Config::default()
     };
 
-    let svg_file = vtracer::convert(img, config)
-        .map_err(|e| e)?;
+    let svg_file = vtracer::convert(img, config)?;
 
     Ok(svg_file.to_string())
 }

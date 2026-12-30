@@ -162,6 +162,10 @@ export function useTracer(): UseTracerReturn {
 				throw new DOMException('Cancelled', 'AbortError');
 			}
 
+			if (item.result?.url && item.result.url !== result.url) {
+				URL.revokeObjectURL(item.result.url);
+			}
+
 			return { result };
 		},
 		[],
@@ -203,6 +207,7 @@ export function useTracer(): UseTracerReturn {
 	useEffect(() => {
 		itemsRef.current = items;
 	}, [items]);
+	useEffect(() => () => cleanupAllItemUrls(itemsRef.current), []);
 
 	// ── Add files ─────────────────────────────────────────────────────────
 	const addFiles = useCallback(

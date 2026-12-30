@@ -107,17 +107,31 @@ function ComparisonResultsInner<
 				</div>
 			</div>
 
-			<ScrollContainer needsScroll={needsScroll} maxHeight={containerMaxHeight}>
+			<ScrollContainer
+				needsScroll={needsScroll}
+				maxHeight={containerMaxHeight}
+				itemCount={items.length}
+			>
 				<div className="space-y-2">
-					<AnimatePresence initial={false}>
-						{items.map((item) => (
+					{items.length > 30 ? (
+						items.map((item) => (
 							<ResultRow
 								key={item.id}
 								item={item}
 								props={props as unknown as GlobalCompressionResultsProps}
 							/>
-						))}
-					</AnimatePresence>
+						))
+					) : (
+						<AnimatePresence initial={false}>
+							{items.map((item) => (
+								<ResultRow
+									key={item.id}
+									item={item}
+									props={props as unknown as GlobalCompressionResultsProps}
+								/>
+							))}
+						</AnimatePresence>
+					)}
 				</div>
 			</ScrollContainer>
 

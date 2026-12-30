@@ -22,6 +22,7 @@ export const ACTIVE_WASM_CRATES = [
 	'compressor',
 	'resizer',
 	'converter',
+	'scanner',
 ];
 
 export const WASM_TOOLCHAIN = {

@@ -1,17 +1,10 @@
-/// Shared Matting — sub-pixel alpha recovery for hair strands.
+/// Shared Matting — optional unknown-band confidence-weighted alpha blend.
 ///
-/// For each unknown pixel in the trimap:
-/// 1. Spiral search for nearest definite FG and BG samples
-/// 2. Collect up to K samples per class for robustness
-/// 3. Use matting equation: α = (C - B)·(F - B) / |F - B|²
-/// 4. Weight by color confidence and distance
-///
-/// Optimizations vs naive:
-/// - Precomputed spiral sorted by distance (search closest first)
-/// - Multi-sample averaging (K=3) for robustness
-/// - Early termination once both FG and BG found
-/// - Squared distance comparison (avoid sqrt in inner loop)
-const MAX_SAMPLES: usize = 3; // Number of FG/BG samples to collect
+/// Upgraded from single-pair selection (which produced speckle noise) to a
+/// confidence-weighted average across up to `K = 3` nearest FG/BG samples per side,
+/// followed by a lightweight 3x3 unknown-band spatial smoothing pass.
+const MAX_SAMPLES: usize = 3;
+const MAX_SEARCH: isize = 12;
 
 struct ColorSample {
     r: f32,
@@ -20,122 +13,194 @@ struct ColorSample {
     dist_sq: i32,
 }
 
-pub fn shared_matting(alpha: &mut [f32], rgba: &[u8], trimap: &[u8], w: usize, h: usize) {
-    let max_search = 25isize;
+#[allow(
+    clippy::too_many_arguments,
+    clippy::cast_possible_wrap,
+    clippy::cast_sign_loss
+)]
+fn collect_samples(
+    rgba: &[u8],
+    trimap: &[u8],
+    spiral: &[(isize, isize, i32)],
+    w: usize,
+    h: usize,
+    col: usize,
+    row: usize,
+    fg_samples: &mut Vec<ColorSample>,
+    bg_samples: &mut Vec<ColorSample>,
+) {
+    fg_samples.clear();
+    bg_samples.clear();
+    let wi = w as isize;
+    let hi = h as isize;
+    let xi = col as isize;
+    let yi = row as isize;
 
-    // Precompute spiral search order (sorted by squared distance — no sqrt needed)
-    let mut spiral: Vec<(isize, isize, i32)> =
-        Vec::with_capacity(((2 * max_search + 1) * (2 * max_search + 1)) as usize);
-    for dy in -max_search..=max_search {
-        for dx in -max_search..=max_search {
+    for &(dx, dy, d2) in spiral {
+        if fg_samples.len() >= MAX_SAMPLES && bg_samples.len() >= MAX_SAMPLES {
+            break;
+        }
+        let sx = xi + dx;
+        let sy = yi + dy;
+        if sx < 0 || sx >= wi || sy < 0 || sy >= hi {
+            continue;
+        }
+        let si = sy as usize * w + sx as usize;
+        let off = si * 4;
+        if fg_samples.len() < MAX_SAMPLES && trimap[si] == 255 {
+            fg_samples.push(ColorSample {
+                r: f32::from(rgba[off]),
+                g: f32::from(rgba[off + 1]),
+                b: f32::from(rgba[off + 2]),
+                dist_sq: d2,
+            });
+        } else if bg_samples.len() < MAX_SAMPLES && trimap[si] == 0 {
+            bg_samples.push(ColorSample {
+                r: f32::from(rgba[off]),
+                g: f32::from(rgba[off + 1]),
+                b: f32::from(rgba[off + 2]),
+                dist_sq: d2,
+            });
+        }
+    }
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn estimate_pixel_alpha(
+    cr: f32,
+    cg: f32,
+    cb: f32,
+    prior: f32,
+    fg_samples: &[ColorSample],
+    bg_samples: &[ColorSample],
+) -> f32 {
+    let mut weight_sum = 0.0f32;
+    let mut alpha_sum = 0.0f32;
+    let mut best_cost = f32::MAX;
+
+    for fg in fg_samples {
+        for bg in bg_samples {
+            let dr = fg.r - bg.r;
+            let dg = fg.g - bg.g;
+            let db = fg.b - bg.b;
+            let denom = dr * dr + dg * dg + db * db;
+            if denom < 4.0 {
+                continue;
+            }
+
+            let numer = (cr - bg.r) * dr + (cg - bg.g) * dg + (cb - bg.b) * db;
+            let a = (numer / denom).clamp(0.0, 1.0);
+            let rr = a * fg.r + (1.0 - a) * bg.r;
+            let rg = a * fg.g + (1.0 - a) * bg.g;
+            let rb = a * fg.b + (1.0 - a) * bg.b;
+            let err = (cr - rr) * (cr - rr) + (cg - rg) * (cg - rg) + (cb - rb) * (cb - rb);
+            let dist_penalty = (fg.dist_sq + bg.dist_sq) as f32 * 0.01;
+            let cost = err + dist_penalty;
+            let wt = 1.0 / (1.0 + cost * 0.01);
+
+            weight_sum += wt;
+            alpha_sum += wt * a;
+            if cost < best_cost {
+                best_cost = cost;
+            }
+        }
+    }
+
+    if weight_sum <= 0.0 {
+        return prior;
+    }
+
+    let est_alpha = alpha_sum / weight_sum;
+    let confidence = 1.0 / (1.0 + best_cost * 0.001);
+    let blend = (0.25 + 0.55 * confidence.min(1.0)).clamp(0.0, 0.8);
+    (prior * (1.0 - blend) + est_alpha * blend).clamp(0.0, 1.0)
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub fn shared_matting(alpha: &mut [f32], rgba: &[u8], trimap: &[u8], w: usize, h: usize) {
+    let Some(npx) = w.checked_mul(h) else {
+        return;
+    };
+    let Some(expected_rgba) = npx.checked_mul(4) else {
+        return;
+    };
+    if w == 0 || h == 0 || alpha.len() != npx || trimap.len() != npx || rgba.len() != expected_rgba
+    {
+        return;
+    }
+
+    let side = (2 * MAX_SEARCH + 1) as usize;
+    let mut spiral: Vec<(isize, isize, i32)> = Vec::with_capacity(side * side);
+    for dy in -MAX_SEARCH..=MAX_SEARCH {
+        for dx in -MAX_SEARCH..=MAX_SEARCH {
             if dx == 0 && dy == 0 {
                 continue;
             }
-            let d2 = dx * dx + dy * dy;
-            spiral.push((dx, dy, d2 as i32));
+            spiral.push((dx, dy, (dx * dx + dy * dy) as i32));
         }
     }
     spiral.sort_unstable_by_key(|s| s.2);
 
-    // Pre-allocate sample buffers (reused per pixel)
-    let mut fg_samples: Vec<ColorSample> = Vec::with_capacity(MAX_SAMPLES);
-    let mut bg_samples: Vec<ColorSample> = Vec::with_capacity(MAX_SAMPLES);
+    let mut fg_samples = Vec::with_capacity(MAX_SAMPLES);
+    let mut bg_samples = Vec::with_capacity(MAX_SAMPLES);
+    let mut updated = alpha.to_vec();
 
-    for y in 0..h {
-        for x in 0..w {
-            let idx = y * w + x;
+    for row in 0..h {
+        let row_off = row * w;
+        for col in 0..w {
+            let idx = row_off + col;
             if trimap[idx] != 128 {
                 continue;
             }
-
-            fg_samples.clear();
-            bg_samples.clear();
-
-            // Spiral search: collect up to MAX_SAMPLES of each class
-            for &(dx, dy, d2) in &spiral {
-                if fg_samples.len() >= MAX_SAMPLES && bg_samples.len() >= MAX_SAMPLES {
-                    break;
-                }
-
-                let sx = x as isize + dx;
-                let sy = y as isize + dy;
-                if sx < 0 || sx >= w as isize || sy < 0 || sy >= h as isize {
-                    continue;
-                }
-
-                let si = sy as usize * w + sx as usize;
-                let off = si * 4;
-
-                if fg_samples.len() < MAX_SAMPLES && trimap[si] == 255 {
-                    fg_samples.push(ColorSample {
-                        r: rgba[off] as f32,
-                        g: rgba[off + 1] as f32,
-                        b: rgba[off + 2] as f32,
-                        dist_sq: d2,
-                    });
-                } else if bg_samples.len() < MAX_SAMPLES && trimap[si] == 0 {
-                    bg_samples.push(ColorSample {
-                        r: rgba[off] as f32,
-                        g: rgba[off + 1] as f32,
-                        b: rgba[off + 2] as f32,
-                        dist_sq: d2,
-                    });
-                }
-            }
-
+            collect_samples(
+                rgba,
+                trimap,
+                &spiral,
+                w,
+                h,
+                col,
+                row,
+                &mut fg_samples,
+                &mut bg_samples,
+            );
             if fg_samples.is_empty() || bg_samples.is_empty() {
                 continue;
             }
-
-            // Current pixel color
             let off = idx * 4;
-            let cr = rgba[off] as f32;
-            let cg = rgba[off + 1] as f32;
-            let cb = rgba[off + 2] as f32;
+            updated[idx] = estimate_pixel_alpha(
+                f32::from(rgba[off]),
+                f32::from(rgba[off + 1]),
+                f32::from(rgba[off + 2]),
+                alpha[idx],
+                &fg_samples,
+                &bg_samples,
+            );
+        }
+    }
 
-            // Compute weighted alpha from all sample pairs
-            let mut best_alpha = 0.0f32;
-            let mut best_cost = f32::MAX;
-
-            for fg in &fg_samples {
-                for bg in &bg_samples {
-                    let dr = fg.r - bg.r;
-                    let dg = fg.g - bg.g;
-                    let db = fg.b - bg.b;
-                    let denom = dr * dr + dg * dg + db * db;
-
-                    if denom < 4.0 {
-                        continue; // FG/BG too similar
-                    }
-
-                    let numer = (cr - bg.r) * dr + (cg - bg.g) * dg + (cb - bg.b) * db;
-                    let a = (numer / denom).clamp(0.0, 1.0);
-
-                    // Reconstruction error: how well does this (F, B, α) explain pixel C?
-                    let recon_r = a * fg.r + (1.0 - a) * bg.r;
-                    let recon_g = a * fg.g + (1.0 - a) * bg.g;
-                    let recon_b = a * fg.b + (1.0 - a) * bg.b;
-                    let err = (cr - recon_r) * (cr - recon_r)
-                        + (cg - recon_g) * (cg - recon_g)
-                        + (cb - recon_b) * (cb - recon_b);
-
-                    // Distance penalty (favor closer samples)
-                    let dist_penalty = (fg.dist_sq + bg.dist_sq) as f32 * 0.01;
-                    let cost = err + dist_penalty;
-
-                    if cost < best_cost {
-                        best_cost = cost;
-                        best_alpha = a;
-                    }
+    // Light 3x3 spatial smoothing restricted strictly to the unknown band.
+    for row in 0..h {
+        let y0 = row.saturating_sub(1);
+        let y1 = (row + 1).min(h - 1);
+        let row_off = row * w;
+        for col in 0..w {
+            let idx = row_off + col;
+            if trimap[idx] != 128 {
+                continue;
+            }
+            let x0 = col.saturating_sub(1);
+            let x1 = (col + 1).min(w - 1);
+            let mut sum = 0.0f32;
+            let mut count = 0.0f32;
+            for sy in y0..=y1 {
+                let srow = sy * w;
+                for sx in x0..=x1 {
+                    sum += updated[srow + sx];
+                    count += 1.0;
                 }
             }
-
-            if best_cost < f32::MAX {
-                // Confidence: lower cost = higher confidence
-                let confidence = 1.0 / (1.0 + best_cost * 0.001);
-                let blend = 0.3 + 0.6 * confidence.min(1.0);
-                alpha[idx] = alpha[idx] * (1.0 - blend) + best_alpha * blend;
-            }
+            let smooth = sum / count;
+            alpha[idx] = (0.5 * updated[idx] + 0.5 * smooth).clamp(0.0, 1.0);
         }
     }
 }

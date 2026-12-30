@@ -26,8 +26,10 @@ pub fn encode(
     }
 
     let pixels: Vec<RGBA8> = rgba
-        .chunks_exact(4)
-        .map(|c| RGBA8::new(c[0], c[1], c[2], c[3]))
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|&[r, g, b, a]| RGBA8::new(r, g, b, a))
         .collect();
 
     let img = Img::new(&pixels[..], width, height);

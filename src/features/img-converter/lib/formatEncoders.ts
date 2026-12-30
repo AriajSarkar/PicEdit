@@ -19,20 +19,21 @@ export interface EncodeResult {
 
 type WasmModule = Partial<ConverterWasmModule> | null;
 
+async function encodeCanvasBlob(
+	canvas: OffscreenCanvas,
+	options: ImageEncodeOptions,
+): Promise<Blob> {
+	const blob = await canvas.convertToBlob(options);
+	if (blob.size === 0) {
+		throw new Error(
+			'Canvas encoding produced an empty file (image may exceed browser limits).',
+		);
+	}
+	return blob;
+}
+
 // ── Main encoder ────────────────────────────────────────────────────────────
 
-/**
- * Encode RGBA pixels + OffscreenCanvas to the target format.
- *
- * @param config        - Conversion settings (format, quality, etc.)
- * @param outCanvas     - OffscreenCanvas with processed pixels drawn
- * @param rgba          - Raw RGBA pixel data (Uint8Array)
- * @param width         - Image width
- * @param height        - Image height
- * @param wasmModule    - Loaded WASM module (may be null for Canvas-only formats)
- * @param postProgress  - Progress callback
- * @param shouldRemoveAlpha - Whether alpha was already composited out
- */
 export async function encodeToFormat(
 	config: ConverterConfig,
 	outCanvas: OffscreenCanvas,
@@ -49,7 +50,7 @@ export async function encodeToFormat(
 
 	switch (config.outputFormat) {
 		case 'jpeg': {
-			const blob = await outCanvas.convertToBlob({
+			const blob = await encodeCanvasBlob(outCanvas, {
 				type: 'image/jpeg',
 				quality: config.quality,
 			});
@@ -59,14 +60,14 @@ export async function encodeToFormat(
 		}
 
 		case 'png': {
-			const blob = await outCanvas.convertToBlob({ type: 'image/png' });
+			const blob = await encodeCanvasBlob(outCanvas, { type: 'image/png' });
 			outputBuffer = await blob.arrayBuffer();
 			mimeType = 'image/png';
 			break;
 		}
 
 		case 'webp': {
-			const blob = await outCanvas.convertToBlob({
+			const blob = await encodeCanvasBlob(outCanvas, {
 				type: 'image/webp',
 				quality: config.quality,
 			});
@@ -100,8 +101,7 @@ export async function encodeToFormat(
 				tiffData.byteOffset + tiffData.byteLength,
 			);
 			mimeType = 'image/tiff';
-			// Browsers can't display TIFF — generate JPEG preview from canvas
-			const tiffPreviewBlob = await outCanvas.convertToBlob({
+			const tiffPreviewBlob = await encodeCanvasBlob(outCanvas, {
 				type: 'image/jpeg',
 				quality: 0.85,
 			});
@@ -135,7 +135,7 @@ export async function encodeToFormat(
 
 		case 'pdf': {
 			const pdfQuality = Math.min(Math.max(config.quality || 0.85, 0.3), 0.95);
-			const jpegBlob = await outCanvas.convertToBlob({
+			const jpegBlob = await encodeCanvasBlob(outCanvas, {
 				type: 'image/jpeg',
 				quality: pdfQuality,
 			});
@@ -147,7 +147,7 @@ export async function encodeToFormat(
 		}
 
 		default: {
-			const blob = await outCanvas.convertToBlob({ type: 'image/png' });
+			const blob = await encodeCanvasBlob(outCanvas, { type: 'image/png' });
 			outputBuffer = await blob.arrayBuffer();
 			mimeType = 'image/png';
 		}
@@ -169,7 +169,6 @@ async function encodeIco(
 	const largeSizes = config.icoSizes.filter((s) => s > 256);
 
 	if (largeSizes.length === 0) {
-		// All sizes ≤ 256: use the WASM encoder directly
 		const sizes = new Uint32Array(smallSizes);
 		const icoData = wasmModule!.encode_ico!(rgba, width, height, sizes);
 		return (icoData.buffer as ArrayBuffer).slice(
@@ -178,32 +177,33 @@ async function encodeIco(
 		);
 	}
 
-	// Mix BMP entries (≤256) and PNG entries (>256)
 	const entries: { size: number; data: Uint8Array; isPng: boolean }[] = [];
 
-	// BMP entries via WASM
 	for (const sz of smallSizes) {
 		const bmpData = wasmModule!.encode_ico_entry!(rgba, width, height, sz);
 		entries.push({ size: sz, data: bmpData, isPng: false });
 	}
 
-	// PNG entries via Canvas for sizes > 256
 	for (const sz of largeSizes) {
 		const resized = wasmModule!.resize_for_ico!(rgba, width, height, sz);
 		const pngCanvas = new OffscreenCanvas(sz, sz);
-		const pngCtx = pngCanvas.getContext('2d')!;
-		const clamped = new Uint8ClampedArray(resized.length);
-		clamped.set(resized);
-		pngCtx.putImageData(new ImageData(clamped, sz, sz), 0, 0);
-		const blob = await pngCanvas.convertToBlob({ type: 'image/png' });
-		const pngBuf = new Uint8Array(await blob.arrayBuffer());
-		entries.push({ size: sz, data: pngBuf, isPng: true });
+		try {
+			const pngCtx = pngCanvas.getContext('2d');
+			if (!pngCtx) throw new Error('Canvas 2D context unavailable');
+			const clamped = new Uint8ClampedArray(resized.length);
+			clamped.set(resized);
+			pngCtx.putImageData(new ImageData(clamped, sz, sz), 0, 0);
+			const blob = await encodeCanvasBlob(pngCanvas, { type: 'image/png' });
+			const pngBuf = new Uint8Array(await blob.arrayBuffer());
+			entries.push({ size: sz, data: pngBuf, isPng: true });
+		} finally {
+			pngCanvas.width = 0;
+			pngCanvas.height = 0;
+		}
 	}
 
-	// Sort entries by size ascending
 	entries.sort((a, b) => a.size - b.size);
 
-	// Assemble ICO file
 	const count = entries.length;
 	const dirSize = 6 + count * 16;
 	let offset = dirSize;
@@ -216,28 +216,25 @@ async function encodeIco(
 	const icoBuf = new Uint8Array(offset);
 	const view = new DataView(icoBuf.buffer);
 
-	// ICONDIR header
-	view.setUint16(0, 0, true); // Reserved
-	view.setUint16(2, 1, true); // Type: ICO
-	view.setUint16(4, count, true); // Count
+	view.setUint16(0, 0, true);
+	view.setUint16(2, 1, true);
+	view.setUint16(4, count, true);
 
-	// ICONDIRENTRY for each entry
 	for (let i = 0; i < count; i++) {
 		const e = entries[i]!;
 		const entryOffset = offsets[i]!;
 		const off = 6 + i * 16;
 		const dim = e.size >= 256 ? 0 : e.size;
-		icoBuf[off] = dim; // Width
-		icoBuf[off + 1] = dim; // Height
-		icoBuf[off + 2] = 0; // Color count
-		icoBuf[off + 3] = 0; // Reserved
-		view.setUint16(off + 4, 1, true); // Planes
-		view.setUint16(off + 6, 32, true); // BPP
-		view.setUint32(off + 8, e.data.length, true); // Size
-		view.setUint32(off + 12, entryOffset, true); // Offset
+		icoBuf[off] = dim;
+		icoBuf[off + 1] = dim;
+		icoBuf[off + 2] = 0;
+		icoBuf[off + 3] = 0;
+		view.setUint16(off + 4, 1, true);
+		view.setUint16(off + 6, 32, true);
+		view.setUint32(off + 8, e.data.length, true);
+		view.setUint32(off + 12, entryOffset, true);
 	}
 
-	// Image data
 	for (let i = 0; i < count; i++) {
 		icoBuf.set(entries[i]!.data, offsets[i]!);
 	}
@@ -256,13 +253,12 @@ async function encodeAvif(
 	wasmModule: WasmModule,
 	postProgress: (stage: string, percent: number) => void,
 ): Promise<{ outputBuffer: ArrayBuffer; mimeType: string }> {
-	// Try Canvas API first (fast, hardware-accelerated)
 	try {
 		const blob = await outCanvas.convertToBlob({
 			type: 'image/avif',
 			quality: config.quality,
 		});
-		if (blob.type === 'image/avif') {
+		if (blob.type === 'image/avif' && blob.size > 0) {
 			return {
 				outputBuffer: await blob.arrayBuffer(),
 				mimeType: 'image/avif',
@@ -272,7 +268,6 @@ async function encodeAvif(
 		// Canvas AVIF not supported — will try WASM
 	}
 
-	// Fall back to WASM AVIF encoder
 	if (!wasmModule?.encode_avif) {
 		throw new Error(
 			'AVIF encoding unavailable. Your browser does not support Canvas AVIF and the WASM encoder could not load.',
@@ -281,7 +276,7 @@ async function encodeAvif(
 
 	postProgress('Encoding AVIF', 65);
 	const avifQuality = Math.round(config.quality * 100);
-	const avifSpeed = 6; // reasonable default (1=slow/best, 10=fast)
+	const avifSpeed = 6;
 	const avifBytes: Uint8Array = wasmModule.encode_avif(
 		rgba,
 		width,

@@ -10,4 +10,8 @@ export * from './imageUtils';
 export * from './shareUtils';
 export * from './downloadUtils';
 export * from './thumbnailUtils';
+export * from './wasmModuleCache';
 export * from './workerPoolBridge';
+export * from './svgSanitizer';
+export * from './diagnostics';
+export * from './capabilities';

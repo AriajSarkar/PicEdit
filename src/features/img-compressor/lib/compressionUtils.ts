@@ -28,38 +28,60 @@ export async function compressImage(
 ): Promise<CompressedResult> {
 	onProgress?.('Loading image', 10);
 
-	const bitmap = await createImageBitmap(file);
-	let { width, height } = bitmap;
-
-	if (config.maxDimension > 0 && (width > config.maxDimension || height > config.maxDimension)) {
-		const scale = config.maxDimension / Math.max(width, height);
-		width = Math.round(width * scale);
-		height = Math.round(height * scale);
-	}
-
-	onProgress?.('Processing', 30);
-
-	const canvas = new OffscreenCanvas(width, height);
-	const ctx = canvas.getContext('2d');
-	if (!ctx) {
-		bitmap.close();
-		throw new Error('Failed to get 2D canvas context');
-	}
-	ctx.drawImage(bitmap, 0, 0, width, height);
-	bitmap.close();
-
-	onProgress?.('Encoding', 80);
-
-	const mimeType = getMimeType(config.format);
-	const quality = config.format === 'png' ? undefined : config.quality;
-
+	let bitmap: ImageBitmap | null = null;
+	let canvas: OffscreenCanvas | null = null;
 	let blob: Blob;
-	if (config.targetSize > 0 && config.format !== 'png') {
-		blob = await binarySearchQuality(canvas, mimeType, config.targetSize);
-	} else {
-		blob = await canvas.convertToBlob(
-			quality !== undefined ? { type: mimeType, quality } : { type: mimeType },
-		);
+	let width = 0;
+	let height = 0;
+
+	try {
+		bitmap = await createImageBitmap(file);
+		width = bitmap.width;
+		height = bitmap.height;
+
+		if (
+			config.maxDimension > 0 &&
+			(width > config.maxDimension || height > config.maxDimension)
+		) {
+			const scale = config.maxDimension / Math.max(width, height);
+			width = Math.round(width * scale);
+			height = Math.round(height * scale);
+		}
+
+		onProgress?.('Processing', 30);
+
+		canvas = new OffscreenCanvas(width, height);
+		const ctx = canvas.getContext('2d');
+		if (!ctx) {
+			throw new Error('Failed to get 2D canvas context');
+		}
+		ctx.drawImage(bitmap, 0, 0, width, height);
+		bitmap.close();
+		bitmap = null;
+
+		onProgress?.('Encoding', 80);
+
+		const mimeType = getMimeType(config.format);
+		const quality = config.format === 'png' ? undefined : config.quality;
+
+		if (config.targetSize > 0 && config.format !== 'png') {
+			blob = await binarySearchQuality(canvas, mimeType, config.targetSize);
+		} else {
+			blob = await canvas.convertToBlob(
+				quality !== undefined ? { type: mimeType, quality } : { type: mimeType },
+			);
+		}
+		if (blob.size === 0) {
+			throw new Error(
+				'Canvas encoding produced an empty file (image may exceed browser limits).',
+			);
+		}
+	} finally {
+		bitmap?.close();
+		if (canvas) {
+			canvas.width = 0;
+			canvas.height = 0;
+		}
 	}
 
 	onProgress?.('Finalizing', 95);

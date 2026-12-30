@@ -3,7 +3,15 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import { getOutputFilename } from './fileUtils';
-import { createZip, downloadBlob } from './zipUtils';
+import {
+	DOWNLOAD_REVOKE_DELAY_MS,
+	createZipFromBlobs,
+	streamZipToFilePicker,
+	triggerBlobDownload,
+	type StreamingZipOptions,
+} from './zipUtils';
+
+export { DOWNLOAD_REVOKE_DELAY_MS, triggerBlobDownload };
 
 interface DownloadableItem {
 	id: string;
@@ -18,7 +26,7 @@ interface DownloadableItem {
 }
 
 /**
- * Download a single processed item.
+ * Download a single processed item with delayed Object URL revocation.
  */
 export function downloadOne<T extends DownloadableItem>(
 	items: T[],
@@ -28,17 +36,19 @@ export function downloadOne<T extends DownloadableItem>(
 	const item = items.find((i) => i.id === id);
 	if (!item?.result) return;
 	const name = getOutputFilename(item.file.name, suffix, item.result.format);
-	downloadBlob(item.result.blob, name);
+	triggerBlobDownload(item.result.blob, name);
 }
 
 /**
- * Download all completed items — single file directly, or ZIP for multiple.
+ * Download all completed items — single file directly, or streaming/chunked ZIP for multiple.
+ * Deduplicates filenames case-insensitively and sanitizes against zip-slip.
  */
 export async function downloadAll<T extends DownloadableItem>(
 	items: T[],
 	suffix: string,
 	zipPrefix: string,
 	downloadOneFn: (id: string) => void,
+	options?: StreamingZipOptions,
 ): Promise<void> {
 	const done = items.filter((i) => i.status === 'done' && i.result);
 	if (done.length === 0) return;
@@ -49,16 +59,20 @@ export async function downloadAll<T extends DownloadableItem>(
 		return;
 	}
 
-	const entries = await Promise.all(
-		done.map(async (item) => {
-			const result = item.result!;
-			const name = getOutputFilename(item.file.name, suffix, result.format);
-			const buf = await result.blob.arrayBuffer();
-			return { name, data: new Uint8Array(buf) };
-		}),
-	);
+	const entries = done.map((item) => {
+		const result = item.result!;
+		return {
+			name: getOutputFilename(item.file.name, suffix, result.format),
+			blob: result.blob,
+		};
+	});
 
 	const randomSuffix = Math.random().toString(36).substring(2, 8);
-	const zip = createZip(entries);
-	downloadBlob(zip, `${zipPrefix}-${randomSuffix}.zip`);
+	const zipName = `${zipPrefix}-${randomSuffix}.zip`;
+
+	const streamed = await streamZipToFilePicker(entries, zipName, options);
+	if (streamed === 'saved' || streamed === 'cancelled') return;
+
+	const zip = await createZipFromBlobs(entries, options);
+	triggerBlobDownload(zip, zipName);
 }

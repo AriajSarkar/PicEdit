@@ -33,19 +33,19 @@
 /// Uses integer-only arithmetic (no floating point) for deterministic
 /// cross-platform results. The +128 bias provides correct rounding.
 pub fn rgba_to_grayscale(rgba: &[u8]) -> Vec<u8> {
-    let npx = rgba.len() / 4;
-    let mut out = vec![0u8; npx * 4];
-
     // BT.709 fixed-point coefficients (sum = 256)
     const CR: u32 = 54; // 0.2126 × 256 ≈ 54.4
     const CG: u32 = 183; // 0.7152 × 256 ≈ 183.1
     const CB: u32 = 19; // 0.0722 × 256 ≈ 18.5 → rounded to 19 so sum = 256
 
+    let npx = rgba.len() / 4;
+    let mut out = vec![0u8; npx * 4];
+
     for i in 0..npx {
         let off = i * 4;
-        let r = rgba[off] as u32;
-        let g = rgba[off + 1] as u32;
-        let b = rgba[off + 2] as u32;
+        let r = u32::from(rgba[off]);
+        let g = u32::from(rgba[off + 1]);
+        let b = u32::from(rgba[off + 2]);
 
         // Weighted sum with rounding bias, then shift
         let y = ((CR * r + CG * g + CB * b + 128) >> 8).min(255) as u8;
@@ -63,7 +63,7 @@ pub fn rgba_to_grayscale(rgba: &[u8]) -> Vec<u8> {
 ///
 /// No compositing is performed — alpha values are simply discarded.
 /// For images with transparency, callers should first composite
-/// against a background using alpha::composite_over().
+/// against a background using `alpha::composite_over()`.
 pub fn rgba_to_rgb(rgba: &[u8]) -> Vec<u8> {
     let npx = rgba.len() / 4;
     let mut out = Vec::with_capacity(npx * 3);

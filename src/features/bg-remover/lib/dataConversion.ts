@@ -40,30 +40,33 @@ export async function imageDataToBlob(
 	const canvas = document.createElement('canvas');
 	canvas.width = width;
 	canvas.height = height;
-	const ctx = canvas.getContext('2d');
-	if (!ctx) {
-		throw new Error('Canvas 2D context unavailable');
-	}
-	const imgData = new ImageData(
-		new Uint8ClampedArray(rgba.buffer as ArrayBuffer, rgba.byteOffset, rgba.byteLength),
-		width,
-		height,
-	);
-	ctx.putImageData(imgData, 0, 0);
-
-	return new Promise<Blob>((resolve, reject) => {
-		canvas.toBlob(
-			(blob) => {
-				if (blob) resolve(blob);
-				else reject(new Error('Failed to convert canvas to blob'));
-			},
-			'image/png',
-			1.0,
+	try {
+		const ctx = canvas.getContext('2d');
+		if (!ctx) {
+			throw new Error('Canvas 2D context unavailable');
+		}
+		const imgData = new ImageData(
+			new Uint8ClampedArray(rgba.buffer as ArrayBuffer, rgba.byteOffset, rgba.byteLength),
+			width,
+			height,
 		);
-	});
-}
+		ctx.putImageData(imgData, 0, 0);
 
-// loadImageElement replaced by shared loadImage from @/lib/imageUtils
+		return await new Promise<Blob>((resolve, reject) => {
+			canvas.toBlob(
+				(blob) => {
+					if (blob && blob.size > 0) resolve(blob);
+					else reject(new Error('Failed to convert canvas to blob'));
+				},
+				'image/png',
+				1.0,
+			);
+		});
+	} finally {
+		canvas.width = 0;
+		canvas.height = 0;
+	}
+}
 
 /**
  * Extract RGBA pixel data from an HTMLImageElement via Canvas.
@@ -77,15 +80,20 @@ function imageElementToRgba(img: HTMLImageElement): {
 	const canvas = document.createElement('canvas');
 	canvas.width = w;
 	canvas.height = h;
-	const ctx = canvas.getContext('2d');
-	if (!ctx) {
-		throw new Error('Canvas 2D context unavailable');
+	try {
+		const ctx = canvas.getContext('2d');
+		if (!ctx) {
+			throw new Error('Canvas 2D context unavailable');
+		}
+		ctx.drawImage(img, 0, 0);
+		const imgData = ctx.getImageData(0, 0, w, h);
+		return {
+			data: new Uint8Array(imgData.data.buffer),
+			width: w,
+			height: h,
+		};
+	} finally {
+		canvas.width = 0;
+		canvas.height = 0;
 	}
-	ctx.drawImage(img, 0, 0);
-	const imgData = ctx.getImageData(0, 0, w, h);
-	return {
-		data: new Uint8Array(imgData.data.buffer),
-		width: w,
-		height: h,
-	};
 }

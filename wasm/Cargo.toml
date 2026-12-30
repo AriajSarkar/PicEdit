@@ -1,5 +1,5 @@
 [workspace]
-members = ["pre-refinement", "post-refinement", "compressor", "resizer", "converter"]
+members = ["pre-refinement", "post-refinement", "compressor", "resizer", "converter", "scanner"]
 resolver = "2"
 
 [workspace.lints.rust]

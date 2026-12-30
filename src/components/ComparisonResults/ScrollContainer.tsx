@@ -9,6 +9,7 @@ const ITEM_GAP = 8;
 type ScrollContainerProps = {
 	needsScroll: boolean;
 	maxHeight: number;
+	itemCount?: number | undefined;
 	children: ReactNode;
 };
 
@@ -17,6 +18,7 @@ export { MAX_VISIBLE, ITEM_HEIGHT, ITEM_GAP };
 export const ScrollContainer = memo(function ScrollContainer({
 	needsScroll,
 	maxHeight,
+	itemCount,
 	children,
 }: ScrollContainerProps) {
 	const ref = useRef<HTMLDivElement>(null);
@@ -33,7 +35,6 @@ export const ScrollContainer = memo(function ScrollContainer({
 		setShowBottomFade((prev) => (prev === bottom ? prev : bottom));
 	}, []);
 
-	// rAF-throttled scroll handler — prevents setState thrashing during fast scrolls
 	const onScroll = useCallback(() => {
 		if (rafRef.current) return;
 		rafRef.current = requestAnimationFrame(() => {
@@ -48,23 +49,19 @@ export const ScrollContainer = memo(function ScrollContainer({
 		updateFades();
 		el.addEventListener('scroll', onScroll, { passive: true });
 
-		// Observe size/content changes so fades re-evaluate when items are added/removed
+		// Re-evaluate fades on container resize (no subtree MutationObserver churn).
 		const ro = new ResizeObserver(() => updateFades());
 		ro.observe(el);
-		// Watch children mutations (item add/remove) that may not trigger ResizeObserver
-		const mo = new MutationObserver(() => updateFades());
-		mo.observe(el, { childList: true, subtree: true });
 
 		return () => {
 			el.removeEventListener('scroll', onScroll);
 			ro.disconnect();
-			mo.disconnect();
 			if (rafRef.current) {
 				cancelAnimationFrame(rafRef.current);
 				rafRef.current = 0;
 			}
 		};
-	}, [needsScroll, onScroll, updateFades]);
+	}, [needsScroll, onScroll, updateFades, itemCount]);
 
 	if (!needsScroll) return <>{children}</>;
 

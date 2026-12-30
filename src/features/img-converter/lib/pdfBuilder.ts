@@ -1,12 +1,11 @@
 /**
  * PDF Builder — generates single- and multi-page PDFs from JPEG images.
  *
- * Extracted from conversionWorker.ts for modularity.
  * Pure functions — no WASM dependency, no side effects.
+ * `buildMultiPagePdfBlob()` avoids the contiguous full-PDF Uint8Array copy
+ * by assembling `BlobPart[]` directly.
  *
  * Structure: PDF 1.4, N pages, each with an embedded JPEG via /DCTDecode.
- * Supports configurable DPI, standard page sizes, fit modes, and orientation.
- *
  * Reference: PDF Reference 1.7 (ISO 32000-1:2008)
  */
 
@@ -14,7 +13,6 @@ import { type ConverterConfig } from './workerTypes';
 
 // ── Constants ───────────────────────────────────────────────────────────────
 
-/** Standard page sizes in points (portrait orientation) */
 const PDF_PAGES: Record<string, { w: number; h: number }> = {
 	a4: { w: 595.28, h: 841.89 },
 	letter: { w: 612, h: 792 },
@@ -22,26 +20,23 @@ const PDF_PAGES: Record<string, { w: number; h: number }> = {
 	legal: { w: 612, h: 1008 },
 };
 
+const UTF8_ENCODER = new TextEncoder();
+
 // ── Types ───────────────────────────────────────────────────────────────────
 
-/** Image-page descriptor for multi-page PDF */
 export interface PdfImagePage {
 	jpegBytes: Uint8Array;
 	pixelW: number;
 	pixelH: number;
 }
 
+interface AssembledPdfParts {
+	parts: BlobPart[];
+	totalSize: number;
+}
+
 // ── Layout ──────────────────────────────────────────────────────────────────
 
-/**
- * Compute PDF page MediaBox + image transform matrix.
- *
- * -  `fit` → page = image size at the chosen DPI
- *            (e.g. 4000×3000 at 300 DPI → 960×720 pt → 13.3" × 10")
- * -  Standard sizes (A4, Letter, …) → scale image to fit/fill/stretch.
- *
- * Returns [pageW, pageH, imgX, imgY, imgW, imgH] — all in PDF points.
- */
 function layoutPage(
 	pxW: number,
 	pxH: number,
@@ -60,15 +55,14 @@ function layoutPage(
 	let pageW = pageDef.w;
 	let pageH = pageDef.h;
 
-	// Decide orientation
 	const isLandscape = orientation === 'landscape' || (orientation === 'auto' && pxW > pxH);
 	if (isLandscape) [pageW, pageH] = [pageH, pageW];
 
-	// Image dimensions in points at chosen DPI
 	const imgPtW = (pxW * 72) / dpi;
 	const imgPtH = (pxH * 72) / dpi;
 
-	let drawW: number, drawH: number;
+	let drawW: number;
+	let drawH: number;
 
 	switch (fitMode) {
 		case 'fill': {
@@ -83,7 +77,6 @@ function layoutPage(
 			break;
 		}
 		default: {
-			// contain — fit inside with margins
 			const scale = Math.min(pageW / imgPtW, pageH / imgPtH);
 			drawW = imgPtW * scale;
 			drawH = imgPtH * scale;
@@ -91,64 +84,42 @@ function layoutPage(
 		}
 	}
 
-	// Center on page
 	const x = (pageW - drawW) / 2;
 	const y = (pageH - drawH) / 2;
-
 	return [pageW, pageH, x, y, drawW, drawH];
 }
 
-// ── Builders ────────────────────────────────────────────────────────────────
-
-/**
- * Build a high-quality single-page PDF.
- *
- * Wraps buildMultiPagePdf with a single-page array for convenience.
- */
-export function buildPdf(
-	jpegBuffer: ArrayBuffer,
-	width: number,
-	height: number,
-	config: ConverterConfig,
-): ArrayBuffer {
-	return buildMultiPagePdf(
-		[{ jpegBytes: new Uint8Array(jpegBuffer), pixelW: width, pixelH: height }],
-		config,
-	);
+function toBlobPart(bytes: Uint8Array): Uint8Array<ArrayBuffer> {
+	if (
+		bytes.buffer instanceof ArrayBuffer &&
+		bytes.byteOffset === 0 &&
+		bytes.byteLength === bytes.buffer.byteLength
+	) {
+		return bytes as Uint8Array<ArrayBuffer>;
+	}
+	const copy = new Uint8Array(bytes.byteLength);
+	copy.set(bytes);
+	return copy;
 }
 
-/**
- * Build a multi-page PDF embedding one JPEG image per page.
- *
- * Supports configurable DPI, standard page sizes, fit modes, and orientation.
- */
-export function buildMultiPagePdf(pages: PdfImagePage[], config: ConverterConfig): ArrayBuffer {
-	const enc = new TextEncoder();
+function assemblePdfParts(pages: PdfImagePage[], config: ConverterConfig): AssembledPdfParts {
 	const dpi = config.pdfDpi || 300;
 	const pageSize = config.pdfPageSize || 'fit';
 	const fitMode = config.pdfFitMode || 'contain';
 	const orientation = config.pdfOrientation || 'auto';
-
 	const n = pages.length;
 
-	// Object table: text chunks + binary image data
-	const parts: (Uint8Array | string)[] = [];
-	const offsets: number[] = [];
+	const encoded: Uint8Array<ArrayBuffer>[] = [];
+	const pushText = (text: string) => {
+		encoded.push(UTF8_ENCODER.encode(text) as Uint8Array<ArrayBuffer>);
+	};
 
-	parts.push('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n'); // header + binary marker
+	pushText('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
 
-	// Object 1: Catalog
-	offsets.push(-1);
 	const pageRefs = Array.from({ length: n }, (_, i) => `${3 + i * 3} 0 R`).join(' ');
-	const obj1 = `1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`;
-	parts.push(obj1);
+	pushText(`1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`);
+	pushText(`2 0 obj\n<< /Type /Pages /Kids [${pageRefs}] /Count ${n} >>\nendobj\n`);
 
-	// Object 2: Pages
-	offsets.push(-1);
-	const obj2 = `2 0 obj\n<< /Type /Pages /Kids [${pageRefs}] /Count ${n} >>\nendobj\n`;
-	parts.push(obj2);
-
-	// Per-page objects (3 objects per page: Page, Contents stream, Image XObject)
 	for (let i = 0; i < n; i++) {
 		const page = pages[i]!;
 		const base = 3 + i * 3;
@@ -164,9 +135,7 @@ export function buildMultiPagePdf(pages: PdfImagePage[], config: ConverterConfig
 			orientation,
 		);
 
-		// Page object
-		offsets.push(-1);
-		parts.push(
+		pushText(
 			`${base} 0 obj\n<< /Type /Page /Parent 2 0 R ` +
 				`/MediaBox [0 0 ${pageW.toFixed(2)} ${pageH.toFixed(2)}] ` +
 				`/Contents ${contentsObj} 0 R ` +
@@ -174,43 +143,31 @@ export function buildMultiPagePdf(pages: PdfImagePage[], config: ConverterConfig
 				`>>\nendobj\n`,
 		);
 
-		// Content stream
 		const cs = `q ${imgW.toFixed(2)} 0 0 ${imgH.toFixed(2)} ${imgX.toFixed(2)} ${imgY.toFixed(2)} cm /Im0 Do Q`;
-		offsets.push(-1);
-		parts.push(
+		pushText(
 			`${contentsObj} 0 obj\n<< /Length ${cs.length} >>\nstream\n${cs}\nendstream\nendobj\n`,
 		);
 
-		// Image XObject: header + JPEG binary + trailer
-		offsets.push(-1);
-		parts.push(
+		pushText(
 			`${imageObj} 0 obj\n<< /Type /XObject /Subtype /Image ` +
 				`/Width ${page.pixelW} /Height ${page.pixelH} ` +
 				`/ColorSpace /DeviceRGB /BitsPerComponent 8 ` +
 				`/Filter /DCTDecode /Length ${page.jpegBytes.length} ` +
 				`>>\nstream\n`,
 		);
-		parts.push(page.jpegBytes);
-		parts.push('\nendstream\nendobj\n');
+		encoded.push(toBlobPart(page.jpegBytes));
+		pushText('\nendstream\nendobj\n');
 	}
 
-	// Convert string parts to Uint8Array
-	const encoded: Uint8Array[] = parts.map((p) => (typeof p === 'string' ? enc.encode(p) : p));
-
-	// Calculate byte offsets for each object
 	let bytePos = 0;
-	const actualOffsets: number[] = [0]; // index 0 unused (1-indexed)
+	const actualOffsets: number[] = [0];
 
-	// header
 	bytePos = encoded[0]!.length;
-	// obj1
 	actualOffsets.push(bytePos);
 	bytePos += encoded[1]!.length;
-	// obj2
 	actualOffsets.push(bytePos);
 	bytePos += encoded[2]!.length;
 
-	// Per page: 5 encoded parts each (page, contents, imgHeader, imgBinary, imgTrailer)
 	for (let i = 0; i < n; i++) {
 		const base = 3 + i * 5;
 		actualOffsets.push(bytePos);
@@ -232,21 +189,55 @@ export function buildMultiPagePdf(pages: PdfImagePage[], config: ConverterConfig
 	}
 
 	const trailer = `trailer\n<< /Size ${totalObjects + 1} /Root 1 0 R >>\nstartxref\n${xrefOff}\n%%EOF`;
+	const xrefBytes = UTF8_ENCODER.encode(xrefStr) as Uint8Array<ArrayBuffer>;
+	const trailerBytes = UTF8_ENCODER.encode(trailer) as Uint8Array<ArrayBuffer>;
 
-	const xrefBytes = enc.encode(xrefStr);
-	const trailerBytes = enc.encode(trailer);
+	encoded.push(xrefBytes, trailerBytes);
 
-	// Assemble final PDF
-	const totalSize = bytePos + xrefBytes.length + trailerBytes.length;
+	return {
+		parts: encoded,
+		totalSize: bytePos + xrefBytes.length + trailerBytes.length,
+	};
+}
+
+// ── Builders ────────────────────────────────────────────────────────────────
+
+/**
+ * Build a multi-page PDF directly as a `Blob` via `BlobPart[]`.
+ * Avoids allocating a second contiguous `new Uint8Array(totalSize)` copy.
+ */
+export function buildMultiPagePdfBlob(pages: PdfImagePage[], config: ConverterConfig): Blob {
+	const { parts } = assemblePdfParts(pages, config);
+	return new Blob(parts, { type: 'application/pdf' });
+}
+
+/**
+ * Build a single-page PDF as an `ArrayBuffer` (for transferable single-file worker output).
+ */
+export function buildPdf(
+	jpegBuffer: ArrayBuffer,
+	width: number,
+	height: number,
+	config: ConverterConfig,
+): ArrayBuffer {
+	return buildMultiPagePdf(
+		[{ jpegBytes: new Uint8Array(jpegBuffer), pixelW: width, pixelH: height }],
+		config,
+	);
+}
+
+/**
+ * Build a multi-page PDF as an `ArrayBuffer`.
+ * Prefer `buildMultiPagePdfBlob()` for large merges to avoid extra full-size copies.
+ */
+export function buildMultiPagePdf(pages: PdfImagePage[], config: ConverterConfig): ArrayBuffer {
+	const { parts, totalSize } = assemblePdfParts(pages, config);
 	const final = new Uint8Array(totalSize);
 	let pos = 0;
-	for (const chunk of encoded) {
+	for (const part of parts) {
+		const chunk = part as Uint8Array;
 		final.set(chunk, pos);
 		pos += chunk.length;
 	}
-	final.set(xrefBytes, pos);
-	pos += xrefBytes.length;
-	final.set(trailerBytes, pos);
-
 	return final.buffer;
 }

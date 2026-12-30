@@ -53,32 +53,17 @@ pub fn encode_tiff(rgba: &[u8], w: usize, h: usize, preserve_alpha: bool) -> Vec
         rgba.to_vec()
     } else {
         let mut rgb = Vec::with_capacity(w * h * 3);
-        for chunk in rgba.chunks_exact(4) {
+        for chunk in rgba.as_chunks::<4>().0 {
             rgb.extend_from_slice(&chunk[..3]);
         }
         rgb
     };
 
-    // ── IFD entry definitions (sorted by tag, required by TIFF spec) ──
-    let mut ifd_entries: Vec<IfdEntry> = vec![
-        IfdEntry::short(256, 1, w as u32),           // ImageWidth
-        IfdEntry::short(257, 1, h as u32),           // ImageLength
-        IfdEntry::short(258, spp as u32, 0),         // BitsPerSample → offset
-        IfdEntry::short(259, 1, 1),                  // Compression: none
-        IfdEntry::short(262, 1, 2),                  // PhotometricInterpretation: RGB
-        IfdEntry::long(273, h as u32, 0),            // StripOffsets → offset
-        IfdEntry::short(277, 1, spp as u32),         // SamplesPerPixel
-        IfdEntry::short(278, 1, 1),                  // RowsPerStrip: 1
-        IfdEntry::long(279, h as u32, 0),            // StripByteCounts → offset
-        IfdEntry::rational(282, 1, 0),               // XResolution → offset
-        IfdEntry::rational(283, 1, 0),               // YResolution → offset
-        IfdEntry::short(296, 1, 2),                  // ResolutionUnit: inch
-    ];
-
-    if preserve_alpha {
-        ifd_entries.push(IfdEntry::short(338, 1, 2)); // ExtraSamples: unassociated alpha
-    }
-
+    let w_u32 = u32::try_from(w).expect("TIFF width exceeds u32");
+    let h_u32 = u32::try_from(h).expect("TIFF height exceeds u32");
+    let spp_u32 = u32::try_from(spp).expect("TIFF samples per pixel exceeds u32");
+    let row_bytes_u32 = u32::try_from(row_bytes).expect("TIFF row size exceeds u32");
+    let ifd_entries = build_ifd_entries(w_u32, h_u32, spp_u32, preserve_alpha);
     let num_entries = ifd_entries.len();
 
     // ── Calculate layout ────────────────────────────────────────────
@@ -108,7 +93,7 @@ pub fn encode_tiff(rgba: &[u8], w: usize, h: usize, preserve_alpha: bool) -> Vec
     // StripByteCounts: each strip is row_bytes (uncompressed)
     let strip_byte_counts_off = ext_base + ext_data.len();
     for _ in 0..h {
-        ext_data.extend_from_slice(&(row_bytes as u32).to_le_bytes());
+        ext_data.extend_from_slice(&row_bytes_u32.to_le_bytes());
     }
 
     // StripOffsets: placeholder — computed after we know positions
@@ -125,11 +110,10 @@ pub fn encode_tiff(rgba: &[u8], w: usize, h: usize, preserve_alpha: bool) -> Vec
     for i in 0..h {
         let strip_pos = strips_base + i * row_bytes;
         let off_pos = strip_offsets_local_off + i * 4;
-        let bytes = (strip_pos as u32).to_le_bytes();
-        ext_data[off_pos] = bytes[0];
-        ext_data[off_pos + 1] = bytes[1];
-        ext_data[off_pos + 2] = bytes[2];
-        ext_data[off_pos + 3] = bytes[3];
+        let bytes = u32::try_from(strip_pos)
+            .expect("TIFF strip offset exceeds u32")
+            .to_le_bytes();
+        ext_data[off_pos..off_pos + 4].copy_from_slice(&bytes);
     }
 
     // Total file size
@@ -139,10 +123,14 @@ pub fn encode_tiff(rgba: &[u8], w: usize, h: usize, preserve_alpha: bool) -> Vec
     // ── TIFF Header (8 bytes) ───────────────────────────────────────
     buf.extend_from_slice(b"II"); // Little-endian byte order
     buf.extend_from_slice(&42u16.to_le_bytes()); // Magic number
-    buf.extend_from_slice(&(ifd_offset as u32).to_le_bytes()); // First IFD offset
+    buf.extend_from_slice(&8u32.to_le_bytes()); // First IFD offset
 
     // ── Image File Directory ────────────────────────────────────────
-    buf.extend_from_slice(&(num_entries as u16).to_le_bytes());
+    buf.extend_from_slice(
+        &u16::try_from(num_entries)
+            .expect("TIFF IFD entry count exceeds u16")
+            .to_le_bytes(),
+    );
 
     for entry in &ifd_entries {
         buf.extend_from_slice(&entry.tag.to_le_bytes());
@@ -151,11 +139,11 @@ pub fn encode_tiff(rgba: &[u8], w: usize, h: usize, preserve_alpha: bool) -> Vec
 
         // Determine the value/offset to write
         let val = match entry.tag {
-            258 => bits_per_sample_off as u32,
-            273 => strip_offsets_off as u32,
-            279 => strip_byte_counts_off as u32,
-            282 => x_res_off as u32,
-            283 => y_res_off as u32,
+            258 => u32::try_from(bits_per_sample_off).expect("TIFF offset exceeds u32"),
+            273 => u32::try_from(strip_offsets_off).expect("TIFF offset exceeds u32"),
+            279 => u32::try_from(strip_byte_counts_off).expect("TIFF offset exceeds u32"),
+            282 => u32::try_from(x_res_off).expect("TIFF offset exceeds u32"),
+            283 => u32::try_from(y_res_off).expect("TIFF offset exceeds u32"),
             _ => entry.value,
         };
 
@@ -169,7 +157,11 @@ pub fn encode_tiff(rgba: &[u8], w: usize, h: usize, preserve_alpha: bool) -> Vec
             match entry.field_type {
                 3 => {
                     // SHORT: write u16 + 2 pad bytes
-                    buf.extend_from_slice(&(entry.value as u16).to_le_bytes());
+                    buf.extend_from_slice(
+                        &u16::try_from(entry.value)
+                            .expect("TIFF SHORT value exceeds u16")
+                            .to_le_bytes(),
+                    );
                     buf.extend_from_slice(&[0u8; 2]);
                 }
                 _ => {
@@ -195,6 +187,28 @@ pub fn encode_tiff(rgba: &[u8], w: usize, h: usize, preserve_alpha: bool) -> Vec
     debug_assert_eq!(buf.len(), total_size);
 
     buf
+}
+
+/// Build Baseline TIFF IFD entries sorted by tag (required by TIFF spec).
+fn build_ifd_entries(w: u32, h: u32, spp: u32, preserve_alpha: bool) -> Vec<IfdEntry> {
+    let mut ifd_entries = vec![
+        IfdEntry::short(256, 1, w),    // ImageWidth
+        IfdEntry::short(257, 1, h),    // ImageLength
+        IfdEntry::short(258, spp, 0),  // BitsPerSample → offset
+        IfdEntry::short(259, 1, 1),    // Compression: none
+        IfdEntry::short(262, 1, 2),    // PhotometricInterpretation: RGB
+        IfdEntry::long(273, h, 0),     // StripOffsets → offset
+        IfdEntry::short(277, 1, spp),  // SamplesPerPixel
+        IfdEntry::short(278, 1, 1),    // RowsPerStrip: 1
+        IfdEntry::long(279, h, 0),     // StripByteCounts → offset
+        IfdEntry::rational(282, 1, 0), // XResolution → offset
+        IfdEntry::rational(283, 1, 0), // YResolution → offset
+        IfdEntry::short(296, 1, 2),    // ResolutionUnit: inch
+    ];
+    if preserve_alpha {
+        ifd_entries.push(IfdEntry::short(338, 1, 2)); // ExtraSamples: unassociated alpha
+    }
+    ifd_entries
 }
 
 /// IFD entry helper struct
@@ -234,21 +248,21 @@ impl IfdEntry {
     }
 }
 
-/// PackBits compression algorithm (kept for potential future use).
+/// `PackBits` compression algorithm (kept for potential future use).
 ///
 /// Scans input bytes and produces a compressed stream with two run types:
 ///
 /// **Repeat run** (3+ consecutive identical bytes):
-///   Header byte: (257 − run_length) as u8, followed by 1 byte value
+///   Header byte: `(257 − run_length) as u8`, followed by 1 byte value
 ///   Maximum repeat: 128 bytes (header = 129)
 ///
 /// **Literal run** (varying bytes):
-///   Header byte: (run_length − 1) as u8, followed by run_length literal bytes
+///   Header byte: `(run_length − 1) as u8`, followed by `run_length` literal bytes
 ///   Maximum literal: 128 bytes (header = 127)
 ///
 /// The algorithm greedily finds repeat runs of ≥3 bytes, and collects
 /// everything else into literal runs. This matches the canonical Apple
-/// PackBits specification behavior.
+/// `PackBits` specification behavior.
 ///
 /// Reference: Apple Computer Technical Note TN1023
 #[allow(dead_code)]
@@ -272,7 +286,7 @@ fn packbits_encode(data: &[u8]) -> Vec<u8> {
         if run_len >= 3 {
             // Emit repeat run
             // Header: (257 - run_len) as u8, which is (-run_len + 1) as i8
-            out.push((257 - run_len) as u8);
+            out.push(u8::try_from(257 - run_len).expect("PackBits repeat run in 3..=128"));
             out.push(data[i]);
             i += run_len;
         } else {
@@ -293,7 +307,7 @@ fn packbits_encode(data: &[u8]) -> Vec<u8> {
             }
 
             let lit_len = i - lit_start;
-            out.push((lit_len - 1) as u8);
+            out.push(u8::try_from(lit_len - 1).expect("PackBits literal run in 1..=128"));
             out.extend_from_slice(&data[lit_start..lit_start + lit_len]);
         }
     }
@@ -369,21 +383,21 @@ mod tests {
         assert!(tiff.len() > 8 + 2 + 12 * 12 + 4); // header + IFD minimum (12 entries for RGB)
     }
 
-    /// PackBits decoder for roundtrip testing only
+    /// `PackBits` decoder for roundtrip testing only
     fn packbits_decode(data: &[u8]) -> Vec<u8> {
         let mut out = Vec::new();
         let mut i = 0;
         while i < data.len() {
-            let header = data[i] as i8;
+            let header = data[i].cast_signed();
             i += 1;
             if header >= 0 {
                 // Literal: N+1 bytes follow
-                let count = (header as usize) + 1;
+                let count = usize::from(header.cast_unsigned()) + 1;
                 out.extend_from_slice(&data[i..i + count]);
                 i += count;
             } else if header != -128 {
                 // Repeat: 1 - header bytes of next value
-                let count = (1 - header as i16) as usize;
+                let count = usize::try_from(1 - i16::from(header)).expect("repeat count positive");
                 let val = data[i];
                 i += 1;
                 for _ in 0..count {
