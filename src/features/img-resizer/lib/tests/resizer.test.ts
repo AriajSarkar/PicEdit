@@ -13,7 +13,11 @@ import {
 	sanitizeResizerConfig,
 	shouldClearManualCrops,
 } from '../resizeUtils';
-import { resizeBoxRect, MIN_VISUAL_BOX } from '../../components/visual-resizer/utils/geometry';
+import {
+	resizeBoxRect,
+	resizePreviewScale,
+	MIN_VISUAL_BOX,
+} from '../../components/visual-resizer/utils/geometry';
 
 describe('RESIZE_PRESETS & PLATFORM_PACKS', () => {
 	it('contains unique preset IDs with positive dimensions', () => {
@@ -221,5 +225,27 @@ describe('resizeBoxRect (Visual Resizer non-crop scaling)', () => {
 		const safe = resizeBoxRect(ir, 100, 50, 0);
 		expect(safe.w).toBe(100);
 		expect(safe.h).toBe(50);
+	});
+});
+
+describe('resizePreviewScale (bounded non-crop preview)', () => {
+	it('keeps original fit scale when downscaling so dashed original frame stays fixed', () => {
+		const at100 = resizePreviewScale(800, 600, 1080, 1440, 1080, 1440, 1, false);
+		const at73 = resizePreviewScale(800, 600, 1080, 1440, 783, 1044, 1, false);
+		expect(at73).toBe(at100);
+	});
+
+	it('auto-fits upscaled output inside padded canvas so handles never clip chrome', () => {
+		const cw = 800;
+		const ch = 600;
+		const scale = resizePreviewScale(cw, ch, 1080, 1440, 1551, 2067, 1, false);
+		expect(1551 * scale).toBeLessThanOrEqual(cw - 64 + 1e-6);
+		expect(2067 * scale).toBeLessThanOrEqual(ch - 64 + 1e-6);
+	});
+
+	it('keeps source fit scale in crop mode even when output exceeds source', () => {
+		const base = resizePreviewScale(800, 600, 1080, 1440, 1080, 1440, 1, true);
+		const upscaled = resizePreviewScale(800, 600, 1080, 1440, 2160, 2880, 1, true);
+		expect(upscaled).toBe(base);
 	});
 });

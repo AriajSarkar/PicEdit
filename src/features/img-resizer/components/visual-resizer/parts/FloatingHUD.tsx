@@ -16,11 +16,9 @@ interface FloatingHUDProps {
 	pctW: string;
 	pctH: string;
 	isUpscale: boolean;
+	dimsRef?: React.RefObject<HTMLSpanElement | null> | undefined;
+	pctRef?: React.RefObject<HTMLSpanElement | null> | undefined;
 }
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Component
-// ═══════════════════════════════════════════════════════════════════════════
 
 export const FloatingHUD = memo(function FloatingHUD({
 	isDragging,
@@ -30,6 +28,8 @@ export const FloatingHUD = memo(function FloatingHUD({
 	pctW,
 	pctH,
 	isUpscale,
+	dimsRef,
+	pctRef,
 }: FloatingHUDProps) {
 	return (
 		<AnimatePresence>
@@ -39,16 +39,20 @@ export const FloatingHUD = memo(function FloatingHUD({
 					animate={{ opacity: 1, y: 0 }}
 					exit={{ opacity: 0, y: 4 }}
 					transition={{ duration: 0.15 }}
-					className="absolute bottom-3 left-1/2 z-30 -translate-x-1/2"
+					className="pointer-events-none absolute bottom-3 left-1/2 z-30 -translate-x-1/2"
 				>
-					<div className="flex items-center gap-2.5 rounded-xl border border-white/6 bg-black/80 px-3.5 py-1.5 backdrop-blur-md">
+					<div className="flex items-center gap-2.5 rounded-xl border border-white/8 bg-black/85 px-3.5 py-1.5">
 						{interactionMode === 'resize' && (
 							<>
-								<span className="text-accent-text font-mono text-[11px] font-semibold tracking-wide">
+								<span
+									ref={dimsRef}
+									className="text-accent-text font-mono text-[11px] font-semibold tracking-wide"
+								>
 									{liveW} &times; {liveH}
 								</span>
 								<div className="h-3 w-px bg-white/10" />
 								<span
+									ref={pctRef}
 									className={`font-mono text-[10px] ${isUpscale ? 'text-warning' : 'text-success'}`}
 								>
 									{pctW}&times;{pctH}%

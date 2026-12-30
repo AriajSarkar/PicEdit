@@ -6,21 +6,16 @@ import {
 	CORNERS,
 	BRACKET_ARM,
 	BRACKET_THICK,
+	CORNER_HIT_EXPAND,
+	EDGE_HIT_EXPAND_LONG,
+	EDGE_HIT_EXPAND_SHORT,
 	EDGE_SIZE_W,
 	EDGE_SIZE_H,
 	CURSOR,
 	type HandleId,
+	type Rect,
 } from '../utils/types';
-import type { Rect } from '../utils/types';
-
-// Enlarged touch hit padding so corners are >= 48x48 and edges are >= 44px on the narrow axis.
-const CORNER_HIT_EXPAND = 16;
-const EDGE_HIT_EXPAND_LONG = 12;
-const EDGE_HIT_EXPAND_SHORT = 20;
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Props
-// ═══════════════════════════════════════════════════════════════════════════
+import type { CornerHandleId, EdgeHandleId, HandleSlot } from '../utils/liveDomSync';
 
 interface OverlayHandlesProps {
 	br: Rect;
@@ -30,11 +25,8 @@ interface OverlayHandlesProps {
 	activeHandle: HandleId | null;
 	onPointerDown: (handle: HandleId, e: ReactPointerEvent) => void;
 	onHoverHandle: (handle: HandleId | null) => void;
+	onHandleRef: (slot: HandleSlot, id: HandleId, el: HTMLDivElement | null) => void;
 }
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Component
-// ═══════════════════════════════════════════════════════════════════════════
 
 export const OverlayHandles = memo(function OverlayHandles({
 	br,
@@ -44,13 +36,14 @@ export const OverlayHandles = memo(function OverlayHandles({
 	activeHandle,
 	onPointerDown,
 	onHoverHandle,
+	onHandleRef,
 }: OverlayHandlesProps) {
 	if (disabled) return null;
 
 	return (
 		<>
 			{/* Edge handles (rendered first so corners win hit priority on small frames) */}
-			{(['n', 's', 'e', 'w'] as HandleId[]).map((id) => {
+			{(['n', 's', 'e', 'w'] as EdgeHandleId[]).map((id) => {
 				const isHoriz = id === 'n' || id === 's';
 				const vw = isHoriz ? EDGE_SIZE_W : EDGE_SIZE_H;
 				const vh = isHoriz ? EDGE_SIZE_H : EDGE_SIZE_W;
@@ -82,6 +75,7 @@ export const OverlayHandles = memo(function OverlayHandles({
 				return (
 					<div
 						key={id}
+						ref={(el) => onHandleRef('edgeHit', id, el)}
 						className="absolute z-20"
 						style={{
 							left: vx - padX,
@@ -116,7 +110,7 @@ export const OverlayHandles = memo(function OverlayHandles({
 			})}
 
 			{/* L-shaped bracket corner handles */}
-			{CORNERS.map((id) => {
+			{(CORNERS as CornerHandleId[]).map((id) => {
 				const isActive = hoveredHandle === id || activeHandle === id;
 				const color = isActive ? 'var(--accent)' : '#ffffff';
 
@@ -136,6 +130,7 @@ export const OverlayHandles = memo(function OverlayHandles({
 					>
 						{/* Horizontal arm */}
 						<div
+							ref={(el) => onHandleRef('cornerH', id, el)}
 							style={{
 								position: 'absolute',
 								left: dirX === 1 ? cx : cx - BRACKET_ARM,
@@ -152,6 +147,7 @@ export const OverlayHandles = memo(function OverlayHandles({
 						/>
 						{/* Vertical arm */}
 						<div
+							ref={(el) => onHandleRef('cornerV', id, el)}
 							style={{
 								position: 'absolute',
 								left: cx - BRACKET_THICK / 2,
@@ -168,6 +164,7 @@ export const OverlayHandles = memo(function OverlayHandles({
 						/>
 						{/* Hit area */}
 						<div
+							ref={(el) => onHandleRef('cornerHit', id, el)}
 							style={{
 								position: 'absolute',
 								left: (dirX === 1 ? cx : cx - BRACKET_ARM) - CORNER_HIT_EXPAND,

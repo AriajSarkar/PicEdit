@@ -10,6 +10,26 @@ export function fitScale(cw: number, ch: number, iw: number, ih: number, zoom: n
 	return Math.min(maxW / iw, maxH / ih) * zoom;
 }
 
+/**
+ * Compute preview scale so both the original reference frame and the target
+ * output box fit inside the padded canvas in non-crop Resize mode (preventing
+ * upscaled boxes from overflowing chrome or clipping handles).
+ * Crop mode keeps the full source image at fixed fit scale.
+ */
+export function resizePreviewScale(
+	cw: number,
+	ch: number,
+	origW: number,
+	origH: number,
+	targetW: number,
+	targetH: number,
+	zoom: number,
+	cropModeActive: boolean,
+): number {
+	if (cropModeActive) return fitScale(cw, ch, origW, origH, zoom);
+	return fitScale(cw, ch, Math.max(origW, targetW), Math.max(origH, targetH), zoom);
+}
+
 /** Compute centered image rectangle (before pan offset). */
 export function imgRect(cw: number, ch: number, iw: number, ih: number, s: number): Rect {
 	const w = iw * s;

@@ -6,6 +6,7 @@ import type { Rect } from '../utils/types';
 interface SaliencyOverlayProps {
 	heatmap: Uint8Array | null;
 	imageRect: Rect;
+	domRef?: ((el: HTMLCanvasElement | null) => void) | undefined;
 }
 
 /**
@@ -15,6 +16,7 @@ interface SaliencyOverlayProps {
 export const SaliencyOverlay = memo(function SaliencyOverlay({
 	heatmap,
 	imageRect,
+	domRef,
 }: SaliencyOverlayProps) {
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -43,7 +45,10 @@ export const SaliencyOverlay = memo(function SaliencyOverlay({
 
 	return (
 		<canvas
-			ref={canvasRef}
+			ref={(el) => {
+				canvasRef.current = el;
+				domRef?.(el);
+			}}
 			width={64}
 			height={64}
 			className="pointer-events-none absolute opacity-65"

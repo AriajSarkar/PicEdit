@@ -9,6 +9,8 @@ export const EdgeLabel = memo(function EdgeLabel({
 	x,
 	y,
 	align = 'start',
+	boxRef,
+	textRef,
 }: EdgeLabelProps) {
 	const transform =
 		axis === 'x'
@@ -19,6 +21,7 @@ export const EdgeLabel = memo(function EdgeLabel({
 
 	return (
 		<div
+			ref={boxRef}
 			className="pointer-events-none absolute z-10"
 			style={{
 				left: x,
@@ -29,12 +32,14 @@ export const EdgeLabel = memo(function EdgeLabel({
 			<div
 				className="flex items-center rounded-sm border px-1.5 py-0.5 leading-none"
 				style={{
-					background: 'rgba(0,0,0,0.65)',
-					borderColor: 'rgba(255,255,255,0.06)',
-					backdropFilter: 'blur(6px)',
+					background: 'rgba(0,0,0,0.82)',
+					borderColor: 'rgba(255,255,255,0.08)',
 				}}
 			>
-				<span className="font-mono text-[10px] leading-none whitespace-nowrap text-white/85">
+				<span
+					ref={textRef}
+					className="font-mono text-[10px] leading-none whitespace-nowrap text-white/85"
+				>
 					{value}
 				</span>
 			</div>

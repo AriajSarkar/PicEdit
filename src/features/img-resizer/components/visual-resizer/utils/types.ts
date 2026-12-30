@@ -18,6 +18,7 @@ export interface DragState {
 	startY: number;
 	startW: number;
 	startH: number;
+	startScale: number;
 	startCrop: CropRect;
 	startPanX: number;
 	startPanY: number;
@@ -78,6 +79,12 @@ export interface InnerProps {
 	fillHeight?: boolean | undefined;
 }
 
+export interface ToolbarLiveRefs {
+	dimsRef: React.RefObject<HTMLSpanElement | null>;
+	origRef: React.RefObject<HTMLSpanElement | null>;
+	pctRef: React.RefObject<HTMLDivElement | null>;
+}
+
 export interface ToolbarProps {
 	config: ResizerConfig;
 	liveW: number;
@@ -90,6 +97,7 @@ export interface ToolbarProps {
 	itemCount: number;
 	selectedIndex: number;
 	onClose?: (() => void) | undefined;
+	liveRefs?: ToolbarLiveRefs | undefined;
 }
 
 export interface EdgeLabelProps {
@@ -98,6 +106,8 @@ export interface EdgeLabelProps {
 	x: number;
 	y: number;
 	align?: 'start' | 'end';
+	boxRef?: React.RefObject<HTMLDivElement | null> | undefined;
+	textRef?: React.RefObject<HTMLSpanElement | null> | undefined;
 }
 
 export interface ZoomBarProps {
@@ -119,6 +129,9 @@ export const BRACKET_ARM = 16;
 export const BRACKET_THICK = 2.5;
 export const EDGE_SIZE_W = 24;
 export const EDGE_SIZE_H = 4;
+export const CORNER_HIT_EXPAND = 16;
+export const EDGE_HIT_EXPAND_LONG = 12;
+export const EDGE_HIT_EXPAND_SHORT = 20;
 export const HIT_EXPAND = 10;
 export const CANVAS_HEIGHT = 460;
 export const PADDING = 32;

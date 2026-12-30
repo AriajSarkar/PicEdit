@@ -15,6 +15,7 @@ export const Toolbar = memo(function Toolbar({
 	itemCount,
 	selectedIndex,
 	onClose,
+	liveRefs,
 }: ToolbarProps) {
 	const modeTitle = cropRect ? 'Crop Frame' : 'Visual Resize';
 	const shortTitle = cropRect ? 'Crop' : 'Resize';
@@ -53,7 +54,10 @@ export const Toolbar = memo(function Toolbar({
 			<div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
 				<div className="bg-background/60 border-border hidden items-center gap-1 rounded-md border px-2 py-0.5 md:flex">
 					<span className="text-muted text-[10px]">{cropRect ? 'Crop' : 'Orig'}</span>
-					<span className="text-secondary font-mono text-[10px] whitespace-nowrap">
+					<span
+						ref={liveRefs?.origRef}
+						className="text-secondary font-mono text-[10px] whitespace-nowrap"
+					>
 						{cropRect
 							? `${cropRect.w}×${cropRect.h}`
 							: `${originalWidth}×${originalHeight}`}
@@ -76,12 +80,16 @@ export const Toolbar = memo(function Toolbar({
 				</svg>
 
 				<div className="bg-accent-soft border-accent/30 flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5">
-					<span className="text-accent-text font-mono text-[10px] font-semibold whitespace-nowrap">
+					<span
+						ref={liveRefs?.dimsRef}
+						className="text-accent-text font-mono text-[10px] font-semibold whitespace-nowrap"
+					>
 						{liveW}×{liveH}
 					</span>
 				</div>
 
 				<div
+					ref={liveRefs?.pctRef}
 					className={`hidden shrink-0 rounded border px-1.5 py-0.5 font-mono text-[10px] font-medium whitespace-nowrap sm:inline-flex ${
 						isUpscale
 							? 'border-warning/25 bg-warning/10 text-warning'

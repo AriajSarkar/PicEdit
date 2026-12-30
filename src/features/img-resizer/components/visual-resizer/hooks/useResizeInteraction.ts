@@ -20,6 +20,18 @@ import {
 	type DragState,
 } from '../utils/types';
 
+export interface LiveInteractionSnapshot {
+	mode: InteractionMode;
+	handle: HandleId | null;
+	targetW: number;
+	targetH: number;
+	startW: number;
+	startH: number;
+	crop: CropRect;
+	panX: number;
+	panY: number;
+}
+
 export interface UseResizeInteractionOptions {
 	config: ResizerConfig;
 	cropModeActive: boolean;
@@ -30,10 +42,13 @@ export interface UseResizeInteractionOptions {
 	initialCrop?: CropRect | undefined;
 	disabled: boolean;
 	scale: number;
+	panX: number;
+	panY: number;
 	spaceHeld: boolean;
 	onResize: (w: number, h: number, crop?: CropRect) => void;
 	setPanX: React.Dispatch<React.SetStateAction<number>>;
 	setPanY: React.Dispatch<React.SetStateAction<number>>;
+	onLiveFrame?: ((snapshot: LiveInteractionSnapshot) => void) | undefined;
 }
 
 export interface UseResizeInteractionReturn {
@@ -43,7 +58,6 @@ export interface UseResizeInteractionReturn {
 	hoveredHandle: HandleId | null;
 	liveW: number;
 	liveH: number;
-	dragStartDims: { w: number; h: number } | null;
 	liveCrop: CropRect;
 	handlePointerDown: (handle: HandleId, e: ReactPointerEvent) => void;
 	framePointerDown: (e: ReactPointerEvent) => void;
@@ -53,6 +67,11 @@ export interface UseResizeInteractionReturn {
 	setCropDirectly: (crop: CropRect) => void;
 }
 
+/**
+ * Manages pointer drag/pan and keyboard nudges for Visual Resizer.
+ * During active pointer drags, mutations stay purely in refs and push to DOM via
+ * `onLiveFrame` inside `rAF` — React state commits only on pointerdown/pointerup.
+ */
 export function useResizeInteraction({
 	config,
 	cropModeActive,
@@ -63,10 +82,13 @@ export function useResizeInteraction({
 	initialCrop,
 	disabled,
 	scale,
+	panX,
+	panY,
 	spaceHeld,
 	onResize,
 	setPanX,
 	setPanY,
+	onLiveFrame,
 }: UseResizeInteractionOptions): UseResizeInteractionReturn {
 	const dragRef = useRef<DragState | null>(null);
 	const defaultCrop =
@@ -77,44 +99,43 @@ export function useResizeInteraction({
 	const [interactionMode, setInteractionMode] = useState<InteractionMode>('idle');
 	const [activeHandle, setActiveHandle] = useState<HandleId | null>(null);
 	const [hoveredHandle, setHoveredHandle] = useState<HandleId | null>(null);
-	const [dragW, setDragW] = useState(effectiveW);
-	const [dragH, setDragH] = useState(effectiveH);
-	const [dragStartDims, setDragStartDims] = useState<{ w: number; h: number } | null>(null);
 	const [liveCrop, setLiveCrop] = useState<CropRect>(() =>
 		clampCropRect(defaultCrop, originalWidth, originalHeight),
 	);
 
-	const liveW =
-		isDragging && interactionMode === 'resize' && !cropModeActive ? dragW : effectiveW;
-	const liveH =
-		isDragging && interactionMode === 'resize' && !cropModeActive ? dragH : effectiveH;
-
 	const configRef = useRef(config);
 	const cropModeRef = useRef(cropModeActive);
 	const onResizeRef = useRef(onResize);
-	const liveRef = useRef({ w: liveW, h: liveH });
+	const onLiveFrameRef = useRef(onLiveFrame);
+	const liveRef = useRef({ w: effectiveW, h: effectiveH });
 	const cropRef = useRef(liveCrop);
 	const scaleRef = useRef(scale);
-	const panRef = useRef({ x: 0, y: 0 });
+	const panRef = useRef({ x: panX, y: panY });
 	const origRef = useRef({ w: originalWidth, h: originalHeight });
 
 	useEffect(() => {
 		configRef.current = config;
 		cropModeRef.current = cropModeActive;
 		onResizeRef.current = onResize;
-		liveRef.current = { w: liveW, h: liveH };
-		cropRef.current = liveCrop;
+		onLiveFrameRef.current = onLiveFrame;
 		scaleRef.current = scale;
 		origRef.current = { w: originalWidth, h: originalHeight };
+		if (!dragRef.current) {
+			liveRef.current = { w: effectiveW, h: effectiveH };
+			cropRef.current = liveCrop;
+			panRef.current = { x: panX, y: panY };
+		}
 	}, [
 		config,
 		cropModeActive,
 		onResize,
-		liveW,
-		liveH,
-		dragStartDims,
+		onLiveFrame,
+		effectiveW,
+		effectiveH,
 		liveCrop,
 		scale,
+		panX,
+		panY,
 		originalWidth,
 		originalHeight,
 	]);
@@ -139,13 +160,11 @@ export function useResizeInteraction({
 				startY: e.clientY,
 				startW: liveRef.current.w,
 				startH: liveRef.current.h,
+				startScale: scaleRef.current,
 				startCrop: cropRef.current,
-				startPanX: 0,
-				startPanY: 0,
+				startPanX: panRef.current.x,
+				startPanY: panRef.current.y,
 			};
-			setDragW(liveRef.current.w);
-			setDragH(liveRef.current.h);
-			setDragStartDims({ w: liveRef.current.w, h: liveRef.current.h });
 			setActiveHandle(handle);
 			setIsDragging(true);
 			setInteractionMode('resize');
@@ -167,9 +186,10 @@ export function useResizeInteraction({
 				startY: e.clientY,
 				startW: liveRef.current.w,
 				startH: liveRef.current.h,
+				startScale: scaleRef.current,
 				startCrop: cropRef.current,
-				startPanX: 0,
-				startPanY: 0,
+				startPanX: panRef.current.x,
+				startPanY: panRef.current.y,
 			};
 			setIsDragging(true);
 			setInteractionMode('move-frame');
@@ -191,6 +211,7 @@ export function useResizeInteraction({
 				startY: e.clientY,
 				startW: liveRef.current.w,
 				startH: liveRef.current.h,
+				startScale: scaleRef.current,
 				startCrop: cropRef.current,
 				startPanX: panRef.current.x,
 				startPanY: panRef.current.y,
@@ -204,6 +225,20 @@ export function useResizeInteraction({
 	const rafId = useRef(0);
 	const pendingPointer = useRef<{ x: number; y: number } | null>(null);
 
+	const emitLiveFrame = useCallback((d: DragState) => {
+		onLiveFrameRef.current?.({
+			mode: d.mode,
+			handle: d.handle,
+			targetW: liveRef.current.w,
+			targetH: liveRef.current.h,
+			startW: d.startW,
+			startH: d.startH,
+			crop: cropRef.current,
+			panX: panRef.current.x,
+			panY: panRef.current.y,
+		});
+	}, []);
+
 	const applyPointerMove = useCallback(() => {
 		rafId.current = 0;
 		const pos = pendingPointer.current;
@@ -212,11 +247,12 @@ export function useResizeInteraction({
 
 		const dx = pos.x - d.startX;
 		const dy = pos.y - d.startY;
-		const s = scaleRef.current;
+		// Use scale captured on pointerdown so auto-fit scaling never oscillates under pointer.
+		const s = d.startScale;
 
 		if (d.mode === 'resize' && cropModeRef.current && d.handle) {
 			const aspect = d.startW / Math.max(1, d.startH);
-			const nextCrop = resizeCropRect(
+			cropRef.current = resizeCropRect(
 				d.startCrop,
 				d.handle,
 				dx,
@@ -226,8 +262,7 @@ export function useResizeInteraction({
 				origRef.current.h,
 				aspect,
 			);
-			cropRef.current = nextCrop;
-			setLiveCrop(nextCrop);
+			emitLiveFrame(d);
 			return;
 		}
 
@@ -269,13 +304,12 @@ export function useResizeInteraction({
 				}
 			}
 			liveRef.current = { w: nw, h: nh };
-			setDragW(nw);
-			setDragH(nh);
+			emitLiveFrame(d);
 			return;
 		}
 
 		if (d.mode === 'move-frame') {
-			const nextCrop = moveCropRect(
+			cropRef.current = moveCropRect(
 				d.startCrop,
 				dx,
 				dy,
@@ -283,19 +317,15 @@ export function useResizeInteraction({
 				origRef.current.w,
 				origRef.current.h,
 			);
-			cropRef.current = nextCrop;
-			setLiveCrop(nextCrop);
+			emitLiveFrame(d);
 			return;
 		}
 
 		if (d.mode === 'pan-image') {
-			const nx = d.startPanX + dx;
-			const ny = d.startPanY + dy;
-			setPanX(nx);
-			setPanY(ny);
-			panRef.current = { x: nx, y: ny };
+			panRef.current = { x: d.startPanX + dx, y: d.startPanY + dy };
+			emitLiveFrame(d);
 		}
-	}, [setPanX, setPanY]);
+	}, [emitLiveFrame]);
 
 	const pointerMove = useCallback(
 		(e: PointerEvent) => {
@@ -309,7 +339,6 @@ export function useResizeInteraction({
 	const pointerUp = useCallback(() => {
 		const d = dragRef.current;
 		if (!d) return;
-		dragRef.current = null;
 		if (rafId.current) {
 			cancelAnimationFrame(rafId.current);
 			rafId.current = 0;
@@ -318,8 +347,13 @@ export function useResizeInteraction({
 			applyPointerMove();
 			pendingPointer.current = null;
 		}
+		dragRef.current = null;
 
-		if (cropModeRef.current && (d.mode === 'resize' || d.mode === 'move-frame')) {
+		if (d.mode === 'pan-image') {
+			setPanX(panRef.current.x);
+			setPanY(panRef.current.y);
+		} else if (cropModeRef.current && (d.mode === 'resize' || d.mode === 'move-frame')) {
+			setLiveCrop(cropRef.current);
 			onResizeRef.current(liveRef.current.w, liveRef.current.h, cropRef.current);
 		} else if (d.mode === 'resize') {
 			onResizeRef.current(liveRef.current.w, liveRef.current.h, undefined);
@@ -328,8 +362,7 @@ export function useResizeInteraction({
 		setIsDragging(false);
 		setInteractionMode('idle');
 		setActiveHandle(null);
-		setDragStartDims(null);
-	}, [applyPointerMove]);
+	}, [applyPointerMove, setPanX, setPanY]);
 
 	useEffect(() => {
 		if (!isDragging) return;
@@ -399,9 +432,8 @@ export function useResizeInteraction({
 		interactionMode,
 		activeHandle,
 		hoveredHandle,
-		liveW,
-		liveH,
-		dragStartDims,
+		liveW: effectiveW,
+		liveH: effectiveH,
 		liveCrop,
 		handlePointerDown,
 		framePointerDown,

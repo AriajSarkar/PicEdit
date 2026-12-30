@@ -1,8 +1,9 @@
 'use client';
 
-import { memo } from 'react';
+import { memo, useCallback } from 'react';
 import type { FocalPoint, ResizeFit, SafeZoneType } from '@/features/img-resizer/types';
 import type { GuideMode, Rect } from '../utils/types';
+import type { VisualLayerKey } from '../utils/liveDomSync';
 import { SafeZoneOverlay } from './SafeZoneOverlay';
 import { SaliencyOverlay } from './SaliencyOverlay';
 
@@ -17,6 +18,7 @@ interface VisualCanvasLayersProps {
 	focalPoint: FocalPoint | null;
 	showHeatmap: boolean;
 	heatmap: Uint8Array | null;
+	onLayerRef: (key: VisualLayerKey, el: HTMLElement | null) => void;
 }
 
 export const VisualCanvasLayers = memo(function VisualCanvasLayers({
@@ -30,6 +32,7 @@ export const VisualCanvasLayers = memo(function VisualCanvasLayers({
 	focalPoint,
 	showHeatmap,
 	heatmap,
+	onLayerRef,
 }: VisualCanvasLayersProps) {
 	const isResized =
 		!cropModeActive &&
@@ -38,10 +41,20 @@ export const VisualCanvasLayers = memo(function VisualCanvasLayers({
 			Math.abs(br.w - ir.w) > 0.5 ||
 			Math.abs(br.h - ir.h) > 0.5);
 
+	const setHeatmapOuterRef = useCallback(
+		(el: HTMLCanvasElement | null) => onLayerRef('heatmapOuter', el),
+		[onLayerRef],
+	);
+	const setHeatmapInnerRef = useCallback(
+		(el: HTMLCanvasElement | null) => onLayerRef('heatmapInner', el),
+		[onLayerRef],
+	);
+
 	return (
 		<>
 			{cropModeActive && (
 				<img
+					ref={(el) => onLayerRef('dimmedImg', el)}
 					src={imageSrc}
 					alt=""
 					className="pointer-events-none absolute max-w-none"
@@ -57,23 +70,28 @@ export const VisualCanvasLayers = memo(function VisualCanvasLayers({
 				/>
 			)}
 
-			{!cropModeActive && isResized && (
+			{!cropModeActive && (
 				<div
+					ref={(el) => onLayerRef('origDash', el)}
 					className="pointer-events-none absolute"
 					style={{
 						left: ir.x,
 						top: ir.y,
 						width: ir.w,
 						height: ir.h,
-						border: '1px dashed rgba(255,255,255,0.18)',
+						opacity: isResized ? 1 : 0,
+						border: '1px dashed rgba(255,255,255,0.22)',
 					}}
 					aria-hidden="true"
 				/>
 			)}
 
-			{cropModeActive && showHeatmap && <SaliencyOverlay heatmap={heatmap} imageRect={ir} />}
+			{cropModeActive && showHeatmap && (
+				<SaliencyOverlay heatmap={heatmap} imageRect={ir} domRef={setHeatmapOuterRef} />
+			)}
 
 			<div
+				ref={(el) => onLayerRef('clipBox', el)}
 				className="pointer-events-none absolute overflow-hidden"
 				style={{
 					left: br.x,
@@ -86,6 +104,7 @@ export const VisualCanvasLayers = memo(function VisualCanvasLayers({
 			>
 				{cropModeActive ? (
 					<img
+						ref={(el) => onLayerRef('cropInnerImg', el)}
 						src={imageSrc}
 						alt=""
 						className="pointer-events-none max-w-none"
@@ -111,13 +130,17 @@ export const VisualCanvasLayers = memo(function VisualCanvasLayers({
 					<SaliencyOverlay
 						heatmap={heatmap}
 						imageRect={{ x: ir.x - br.x, y: ir.y - br.y, w: ir.w, h: ir.h }}
+						domRef={setHeatmapInnerRef}
 					/>
 				)}
 			</div>
 
-			{!cropModeActive && showHeatmap && <SaliencyOverlay heatmap={heatmap} imageRect={ir} />}
+			{!cropModeActive && showHeatmap && (
+				<SaliencyOverlay heatmap={heatmap} imageRect={ir} domRef={setHeatmapOuterRef} />
+			)}
 
 			<div
+				ref={(el) => onLayerRef('frameOutline', el)}
 				className="pointer-events-none absolute"
 				style={{
 					left: br.x,
@@ -128,8 +151,11 @@ export const VisualCanvasLayers = memo(function VisualCanvasLayers({
 					boxShadow: '0 0 0 1px rgba(0,0,0,0.55)',
 				}}
 			>
-				{guideMode === 'thirds' && br.w > 60 && br.h > 60 && (
-					<>
+				{guideMode === 'thirds' && (
+					<div
+						ref={(el) => onLayerRef('thirds', el)}
+						style={{ display: br.w > 60 && br.h > 60 ? undefined : 'none' }}
+					>
 						<div
 							className="absolute top-0 bottom-0 border-l border-white/20"
 							style={{ left: '33.33%' }}
@@ -146,7 +172,7 @@ export const VisualCanvasLayers = memo(function VisualCanvasLayers({
 							className="absolute right-0 left-0 border-t border-white/20"
 							style={{ top: '66.66%' }}
 						/>
-					</>
+					</div>
 				)}
 				{guideMode === 'safe-zone' && (
 					<SafeZoneOverlay zone={safeZone} width={br.w} height={br.h} />
@@ -155,6 +181,7 @@ export const VisualCanvasLayers = memo(function VisualCanvasLayers({
 
 			{focalPoint && (
 				<div
+					ref={(el) => onLayerRef('focal', el)}
 					className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-1/2"
 					style={{
 						left: ir.x + focalPoint.x * ir.w,

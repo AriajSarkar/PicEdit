@@ -4,14 +4,8 @@ import { memo, useRef, useState, useEffect, useMemo, useCallback } from 'react';
 import { motion } from 'motion/react';
 import type { FocalPoint } from '@/features/img-resizer/types';
 import { computeCropRectFromFocus, isCropFrameMode } from '@/features/img-resizer/lib/dimensions';
-import {
-	fitScale,
-	imgRect,
-	cropToCanvasRect,
-	resizeBoxRect,
-	clamp,
-	computeEdgeLabels,
-} from './utils/geometry';
+import { clamp, resizePreviewScale } from './utils/geometry';
+import { computeVisualFrame } from './utils/liveDomSync';
 import { Toolbar } from './parts/Toolbar';
 import { OverlayControlsBar } from './parts/OverlayControlsBar';
 import { VisualCanvasLayers } from './parts/VisualCanvasLayers';
@@ -23,6 +17,7 @@ import { FloatingHUD } from './parts/FloatingHUD';
 import { useZoomPan } from './hooks/useZoomPan';
 import { useResizeInteraction } from './hooks/useResizeInteraction';
 import { useSaliencyHeatmap } from './hooks/useSaliencyHeatmap';
+import { useVisualLiveRefs } from './hooks/useVisualLiveRefs';
 import {
 	BRACKET_ARM,
 	CANVAS_HEIGHT,
@@ -89,9 +84,48 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 	});
 
 	const scale = useMemo(
-		() => fitScale(cSize.w, cSize.h, originalWidth, originalHeight, zoom),
-		[cSize.w, cSize.h, originalWidth, originalHeight, zoom],
+		() =>
+			resizePreviewScale(
+				cSize.w,
+				cSize.h,
+				originalWidth,
+				originalHeight,
+				effectiveW,
+				effectiveH,
+				zoom,
+				cropModeActive,
+			),
+		[
+			cSize.w,
+			cSize.h,
+			originalWidth,
+			originalHeight,
+			effectiveW,
+			effectiveH,
+			zoom,
+			cropModeActive,
+		],
 	);
+
+	const {
+		widthLabelBoxRef,
+		widthLabelTextRef,
+		heightLabelBoxRef,
+		heightLabelTextRef,
+		hudDimsRef,
+		hudPctRef,
+		toolbarLiveRefs,
+		handleLayerRef,
+		handleHandleRef,
+		handleLiveFrame,
+	} = useVisualLiveRefs({
+		cSize,
+		originalWidth,
+		originalHeight,
+		zoom,
+		cropModeActive,
+		focalPoint,
+	});
 
 	const {
 		isDragging,
@@ -100,7 +134,6 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 		hoveredHandle,
 		liveW,
 		liveH,
-		dragStartDims,
 		liveCrop,
 		handlePointerDown,
 		framePointerDown,
@@ -118,10 +151,13 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 		initialCrop,
 		disabled,
 		scale,
+		panX,
+		panY,
 		spaceHeld,
 		onResize,
 		setPanX,
 		setPanY,
+		onLiveFrame: handleLiveFrame,
 	});
 
 	const viewStateRef = useRef<ViewState>({
@@ -151,34 +187,40 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 		return () => ro.disconnect();
 	}, []);
 
-	const ir = useMemo(() => {
-		const base = imgRect(cSize.w, cSize.h, originalWidth, originalHeight, scale);
-		return { x: base.x + panX, y: base.y + panY, w: base.w, h: base.h };
-	}, [cSize.w, cSize.h, originalWidth, originalHeight, scale, panX, panY]);
-
-	const br = useMemo(() => {
-		if (cropModeActive) return cropToCanvasRect(ir, liveCrop, scale);
-		return resizeBoxRect(
-			ir,
+	const frame = useMemo(
+		() =>
+			computeVisualFrame({
+				cw: cSize.w,
+				ch: cSize.h,
+				originalWidth,
+				originalHeight,
+				zoom,
+				panX,
+				panY,
+				cropModeActive,
+				targetW: liveW,
+				targetH: liveH,
+				crop: liveCrop,
+				activeHandle: null,
+				isResizeDrag: false,
+				focalPoint,
+			}),
+		[
+			cSize.w,
+			cSize.h,
+			originalWidth,
+			originalHeight,
+			zoom,
+			panX,
+			panY,
+			cropModeActive,
 			liveW,
 			liveH,
-			scale,
-			isDragging && interactionMode === 'resize' ? activeHandle : null,
-			dragStartDims?.w,
-			dragStartDims?.h,
-		);
-	}, [
-		cropModeActive,
-		ir,
-		liveCrop,
-		liveW,
-		liveH,
-		scale,
-		isDragging,
-		interactionMode,
-		activeHandle,
-		dragStartDims,
-	]);
+			liveCrop,
+			focalPoint,
+		],
+	);
+	const { ir, br, isUpscale, pctW, pctH, widthLabel, heightLabel, edgeLabels } = frame;
 
 	const cycleGuides = useCallback(() => {
 		setGuideMode((prev) => {
@@ -187,6 +229,8 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 			return 'off';
 		});
 	}, [safeZone]);
+
+	const handleTogglePinMode = useCallback(() => setPinMode((prev) => !prev), []);
 
 	const { showHeatmap, heatmap, heatmapLoading, toggleHeatmap } = useSaliencyHeatmap({
 		file,
@@ -198,6 +242,10 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 		setCropDirectly,
 		onResize,
 	});
+
+	const handleToggleHeatmap = useCallback(() => {
+		void toggleHeatmap();
+	}, [toggleHeatmap]);
 
 	const handlePinClick = useCallback(
 		(e: React.PointerEvent<HTMLDivElement>) => {
@@ -312,16 +360,6 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 		onResize,
 	]);
 
-	const pctW = originalWidth > 0 ? ((liveW / originalWidth) * 100).toFixed(0) : '—';
-	const pctH = originalHeight > 0 ? ((liveH / originalHeight) * 100).toFixed(0) : '—';
-	const isUpscale = cropModeActive
-		? liveW > liveCrop.w || liveH > liveCrop.h
-		: liveW > originalWidth || liveH > originalHeight;
-
-	const widthLabel = cropModeActive ? `${liveCrop.w}px src` : `${liveW}px`;
-	const heightLabel = cropModeActive ? `${liveCrop.h}px src` : `${liveH}px`;
-	const edgeLabels = computeEdgeLabels(br, cSize.w, cSize.h, widthLabel, heightLabel);
-
 	let canvasCursor = 'default';
 	if (pinMode) canvasCursor = 'crosshair';
 	else if (spaceHeld) canvasCursor = isDragging ? 'grabbing' : 'grab';
@@ -341,6 +379,7 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 			itemCount={items.length}
 			selectedIndex={selectedIndex}
 			onClose={onClose}
+			liveRefs={toolbarLiveRefs}
 		/>
 	);
 
@@ -350,12 +389,12 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 				guideMode={guideMode}
 				onCycleGuides={cycleGuides}
 				pinMode={pinMode}
-				onTogglePinMode={() => setPinMode((prev) => !prev)}
+				onTogglePinMode={handleTogglePinMode}
 				focalPoint={focalPoint}
 				onClearFocal={handleClearFocal}
 				showHeatmap={showHeatmap}
 				heatmapLoading={heatmapLoading}
-				onToggleHeatmap={() => void toggleHeatmap()}
+				onToggleHeatmap={handleToggleHeatmap}
 			/>
 
 			{/* oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
@@ -393,10 +432,12 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 					focalPoint={focalPoint}
 					showHeatmap={showHeatmap}
 					heatmap={heatmap}
+					onLayerRef={handleLayerRef}
 				/>
 
 				{cropModeActive && !disabled && !spaceHeld && !pinMode && (
 					<div
+						ref={(el) => handleLayerRef('moveFrame', el)}
 						className="absolute z-10"
 						style={{
 							left: br.x + BRACKET_ARM,
@@ -415,6 +456,8 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 					axis="x"
 					x={edgeLabels.widthX}
 					y={edgeLabels.widthY}
+					boxRef={widthLabelBoxRef}
+					textRef={widthLabelTextRef}
 				/>
 				<EdgeLabel
 					value={heightLabel}
@@ -422,6 +465,8 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 					x={edgeLabels.heightX}
 					y={edgeLabels.heightY}
 					align={edgeLabels.heightAlign}
+					boxRef={heightLabelBoxRef}
+					textRef={heightLabelTextRef}
 				/>
 
 				{!pinMode && (
@@ -433,6 +478,7 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 						activeHandle={activeHandle}
 						onPointerDown={handlePointerDown}
 						onHoverHandle={setHoveredHandle}
+						onHandleRef={handleHandleRef}
 					/>
 				)}
 
@@ -444,6 +490,8 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 					pctW={pctW}
 					pctH={pctH}
 					isUpscale={isUpscale}
+					dimsRef={hudDimsRef}
+					pctRef={hudPctRef}
 				/>
 			</div>
 
