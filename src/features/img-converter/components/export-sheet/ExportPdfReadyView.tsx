@@ -1,7 +1,7 @@
 'use client';
 
 import { memo } from 'react';
-import { ShareButton } from '@/components';
+import { FeedbackBanner, ShareButton, type FeedbackMessage } from '@/components';
 import type { BuiltPdf } from '@/features/img-converter/hooks/useConversion';
 import { formatBytes } from '@/lib/imageUtils';
 
@@ -57,6 +57,8 @@ export const ExportBuildingView = memo(function ExportBuildingView({
 interface ExportPdfReadyViewProps {
 	builtPdf: BuiltPdf;
 	canShare: boolean;
+	feedback?: FeedbackMessage | null | undefined;
+	onDismissFeedback?: (() => void) | undefined;
 	onShare: () => Promise<void>;
 	onDownload: () => void;
 	onBack: () => void;
@@ -65,10 +67,14 @@ interface ExportPdfReadyViewProps {
 export const ExportPdfReadyView = memo(function ExportPdfReadyView({
 	builtPdf,
 	canShare,
+	feedback = null,
+	onDismissFeedback,
 	onShare,
 	onDownload,
 	onBack,
 }: ExportPdfReadyViewProps) {
+	const isInsecureHttp = typeof window !== 'undefined' && !window.isSecureContext;
+
 	return (
 		<div className="border-accent/35 bg-accent-soft space-y-4 rounded-xl border p-4">
 			<div className="flex items-start gap-3">
@@ -90,7 +96,7 @@ export const ExportPdfReadyView = memo(function ExportPdfReadyView({
 				</div>
 				<div className="min-w-0 flex-1">
 					<p className="text-foreground text-sm font-semibold">
-						PDF Ready — Tap to Share Now
+						{canShare ? 'PDF Ready — Tap to Share Now' : 'PDF Ready — Download Below'}
 					</p>
 					<p className="text-secondary truncate text-xs">{builtPdf.filename}</p>
 					<p className="text-muted mt-0.5 font-mono text-xs tabular-nums">
@@ -99,6 +105,18 @@ export const ExportPdfReadyView = memo(function ExportPdfReadyView({
 					</p>
 				</div>
 			</div>
+
+			{feedback && onDismissFeedback && (
+				<FeedbackBanner feedback={feedback} onDismiss={onDismissFeedback} />
+			)}
+
+			{!canShare && !feedback && (
+				<p className="border-warning/30 bg-warning/10 text-warning rounded-lg border px-3 py-2 text-xs leading-relaxed">
+					{isInsecureHttp
+						? 'Direct share is blocked by the browser on plain http:// links. Tap Download PDF below, or open the live HTTPS site on your phone to share straight to WhatsApp.'
+						: 'Direct file sharing works on mobile browsers over HTTPS. Tap Download PDF below to save it here.'}
+				</p>
+			)}
 
 			<div className="flex flex-col gap-2 min-[360px]:flex-row">
 				<div className="flex-1">

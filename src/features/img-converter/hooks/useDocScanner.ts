@@ -81,6 +81,7 @@ export function useDocScanner({ open, onComplete, onClose }: UseDocScannerOption
 	const [draft, setDraft] = useState<DraftSource | null>(null);
 	const [activePage, setActivePage] = useState<ScanPage | null>(null);
 	const [isBusy, setIsBusy] = useState(false);
+	const [isEnhancing, setIsEnhancing] = useState(false);
 	const [busyMessage, setBusyMessage] = useState('');
 	const [error, setError] = useState<string | null>(null);
 	const handleCameraError = useCallback((message: string) => setError(message), []);
@@ -94,6 +95,7 @@ export function useDocScanner({ open, onComplete, onClose }: UseDocScannerOption
 	const warpedCacheRef = useRef<WarpedPreviewCache | null>(null);
 	const abortRef = useRef<AbortController | null>(null);
 	const enhanceSeqRef = useRef(0);
+	const enhanceTimerRef = useRef<number | null>(null);
 
 	useEffect(() => {
 		pagesRef.current = pages;
@@ -102,6 +104,11 @@ export function useDocScanner({ open, onComplete, onClose }: UseDocScannerOption
 	}, [pages, draft, activePage]);
 
 	const resetSession = useCallback(() => {
+		if (enhanceTimerRef.current !== null) {
+			window.clearTimeout(enhanceTimerRef.current);
+			enhanceTimerRef.current = null;
+		}
+		enhanceSeqRef.current += 1;
 		abortRef.current?.abort();
 		abortRef.current = null;
 		stopCamera();
@@ -119,6 +126,7 @@ export function useDocScanner({ open, onComplete, onClose }: UseDocScannerOption
 		setActivePage(null);
 		setStep('capture');
 		setIsBusy(false);
+		setIsEnhancing(false);
 		setBusyMessage('');
 		setError(null);
 	}, [stopCamera]);
@@ -360,20 +368,25 @@ export function useDocScanner({ open, onComplete, onClose }: UseDocScannerOption
 		}
 	}, [config.maxEdge, config.preset, config.strength]);
 
-	const rerenderActiveEnhance = useCallback(
-		async (preset: ScanPresetId, strength: number) => {
-			const page = activePageRef.current;
-			if (!page) return;
-			const seq = ++enhanceSeqRef.current;
-			setConfig((prev) => ({ ...prev, preset, strength }));
+	const runEnhanceRender = useCallback(
+		async (pageId: string, preset: ScanPresetId, strength: number, seq: number) => {
+			setIsEnhancing(true);
 			try {
+				const currentPage =
+					pagesRef.current.find((p) => p.id === pageId) ?? activePageRef.current;
+				if (!currentPage) return;
+
 				let cache = warpedCacheRef.current;
-				if (!cache || cache.pageKey !== page.id) {
-					const warped = await warpPreviewRgba(page.sourceBlob, page.corners, false);
-					cache = { pageKey: page.id, ...warped };
+				if (!cache || cache.pageKey !== pageId) {
+					const warped = await warpPreviewRgba(
+						currentPage.sourceBlob,
+						currentPage.corners,
+						false,
+					);
+					if (seq !== enhanceSeqRef.current) return;
+					cache = { pageKey: pageId, ...warped };
 					warpedCacheRef.current = cache;
 				}
-				if (seq !== enhanceSeqRef.current) return;
 
 				const { previewUrl: nextPreviewUrl, thumbUrl: nextThumbUrl } =
 					await renderEnhancedPreviewUrls(
@@ -389,26 +402,81 @@ export function useDocScanner({ open, onComplete, onClose }: UseDocScannerOption
 					return;
 				}
 
-				const updated: ScanPage = {
-					...page,
-					preset,
-					strength,
-					previewUrl: nextPreviewUrl,
-					thumbUrl: nextThumbUrl,
-				};
+				const prevUrls = pagesRef.current.find((p) => p.id === pageId);
+				const oldPreview = prevUrls?.previewUrl;
+				const oldThumb = prevUrls?.thumbUrl;
+
 				setPages((prev) =>
-					prev.map((p) => {
-						if (p.id !== page.id) return p;
-						revokePageUrls(p);
-						return updated;
-					}),
+					prev.map((p) =>
+						p.id === pageId
+							? {
+									...p,
+									preset,
+									strength,
+									previewUrl: nextPreviewUrl,
+									thumbUrl: nextThumbUrl,
+								}
+							: p,
+					),
 				);
-				setActivePage(updated);
+				setActivePage((prev) =>
+					prev && prev.id === pageId
+						? {
+								...prev,
+								preset,
+								strength,
+								previewUrl: nextPreviewUrl,
+								thumbUrl: nextThumbUrl,
+							}
+						: prev,
+				);
+				// Delay revoking previous blob URLs slightly so the swapped <img> never flashes blank.
+				if (oldPreview && oldPreview !== nextPreviewUrl) {
+					window.setTimeout(() => revokeUrl(oldPreview), 300);
+				}
+				if (oldThumb && oldThumb !== nextThumbUrl) {
+					window.setTimeout(() => revokeUrl(oldThumb), 300);
+				}
 			} catch (err) {
-				setError(err instanceof Error ? err.message : 'Filter preview failed.');
+				if (seq === enhanceSeqRef.current) {
+					setError(err instanceof Error ? err.message : 'Filter preview failed.');
+				}
+			} finally {
+				if (seq === enhanceSeqRef.current) setIsEnhancing(false);
 			}
 		},
-		[setConfig],
+		[],
+	);
+
+	const rerenderActiveEnhance = useCallback(
+		(preset: ScanPresetId, strength: number, debounceMs = 0) => {
+			const page = activePageRef.current;
+			if (!page) return;
+			const seq = ++enhanceSeqRef.current;
+			if (enhanceTimerRef.current !== null) {
+				window.clearTimeout(enhanceTimerRef.current);
+				enhanceTimerRef.current = null;
+			}
+			// Optimistic UI update: chips and slider respond immediately at 60 fps.
+			setConfig((prev) => ({ ...prev, preset, strength }));
+			setActivePage((prev) =>
+				prev && prev.id === page.id ? { ...prev, preset, strength } : prev,
+			);
+			setPages((prev) =>
+				prev.map((p) => (p.id === page.id ? { ...p, preset, strength } : p)),
+			);
+
+			if (debounceMs > 0) {
+				setIsEnhancing(true);
+				enhanceTimerRef.current = window.setTimeout(() => {
+					enhanceTimerRef.current = null;
+					void runEnhanceRender(page.id, preset, strength, seq);
+				}, debounceMs);
+				return;
+			}
+			void runEnhanceRender(page.id, preset, strength, seq);
+		},
+		[setConfig, runEnhanceRender],
 	);
 
 	const applyFilterToAll = useCallback(async () => {
@@ -548,6 +616,7 @@ export function useDocScanner({ open, onComplete, onClose }: UseDocScannerOption
 		draft,
 		activePage,
 		isBusy,
+		isEnhancing,
 		busyMessage,
 		error,
 		setError,

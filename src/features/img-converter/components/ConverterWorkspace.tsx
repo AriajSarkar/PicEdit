@@ -519,6 +519,8 @@ export function ConverterWorkspace() {
 					mode === 'convert' && pendingBreakdown.allPdf && counts.pendingCount >= 2
 				}
 				onConvertSeparatePdfs={conv.convertAll}
+				feedback={activeFeedback}
+				onDismissFeedback={clearActiveFeedback}
 			/>
 
 			{scannerMounted && (

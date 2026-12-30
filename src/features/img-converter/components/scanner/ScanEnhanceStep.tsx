@@ -14,7 +14,8 @@ interface ScanEnhanceStepProps {
 	page: ScanPage;
 	pages: readonly ScanPage[];
 	isBusy: boolean;
-	onPresetChange: (preset: ScanPresetId, strength: number) => void;
+	isEnhancing?: boolean;
+	onPresetChange: (preset: ScanPresetId, strength: number, debounceMs?: number) => void;
 	onApplyToAll: () => void;
 	onEditCorners: () => void;
 	onSelectPage: (id: string) => void;
@@ -27,6 +28,7 @@ export const ScanEnhanceStep = memo(function ScanEnhanceStep({
 	page,
 	pages,
 	isBusy,
+	isEnhancing = false,
 	onPresetChange,
 	onApplyToAll,
 	onEditCorners,
@@ -57,17 +59,27 @@ export const ScanEnhanceStep = memo(function ScanEnhanceStep({
 					className="max-h-full max-w-full rounded-lg border border-white/10 object-contain shadow-2xl"
 				/>
 
-				<div className="pointer-events-none absolute top-3 left-3 flex flex-wrap gap-1.5">
-					<span className="bg-background/85 text-foreground rounded-full border border-white/10 px-2.5 py-1 font-mono text-[11px] backdrop-blur-xs">
+				<div className="pointer-events-none absolute top-3 left-3 flex flex-wrap items-center gap-1.5">
+					<span className="bg-background/90 text-foreground rounded-full border border-white/10 px-2.5 py-1 font-mono text-[11px]">
 						{aspectLabel} · {page.estimatedWidth}×{page.estimatedHeight}
 					</span>
+					{isEnhancing && (
+						<span
+							role="status"
+							aria-live="polite"
+							className="bg-background/90 text-accent-text inline-flex items-center gap-1.5 rounded-full border border-white/10 px-2.5 py-1 text-[11px] font-medium"
+						>
+							<span className="border-accent-text h-3 w-3 animate-spin rounded-full border-2 border-t-transparent" />
+							Updating…
+						</span>
+					)}
 				</div>
 
 				<button
 					type="button"
 					onClick={onEditCorners}
 					disabled={isBusy}
-					className="bg-background/85 text-foreground hover:bg-surface-hover absolute top-3 right-3 inline-flex min-h-11 items-center gap-1.5 rounded-full border border-white/15 px-3.5 text-xs font-medium backdrop-blur-xs transition-colors disabled:opacity-50"
+					className="bg-background/90 text-foreground hover:bg-surface-hover absolute top-3 right-3 inline-flex min-h-11 items-center gap-1.5 rounded-full border border-white/15 px-3.5 text-xs font-medium transition-transform active:scale-95 disabled:opacity-50"
 				>
 					<svg
 						className="h-3.5 w-3.5"
@@ -116,8 +128,8 @@ export const ScanEnhanceStep = memo(function ScanEnhanceStep({
 								type="button"
 								disabled={isBusy}
 								aria-pressed={selected}
-								onClick={() => onPresetChange(preset.id, page.strength)}
-								className={`min-h-11 shrink-0 rounded-xl border px-3.5 text-xs font-medium transition-colors disabled:opacity-50 ${
+								onClick={() => onPresetChange(preset.id, page.strength, 0)}
+								className={`min-h-11 shrink-0 rounded-xl border px-3.5 text-xs font-medium transition-transform active:scale-95 disabled:opacity-50 ${
 									selected
 										? 'border-accent bg-accent text-white shadow-sm'
 										: 'border-border bg-surface text-secondary hover:text-foreground hover:border-border-light'
@@ -143,7 +155,7 @@ export const ScanEnhanceStep = memo(function ScanEnhanceStep({
 								step={5}
 								value={Math.round(page.strength * 100)}
 								onChange={(e) =>
-									onPresetChange(page.preset, Number(e.target.value) / 100)
+									onPresetChange(page.preset, Number(e.target.value) / 100, 120)
 								}
 								disabled={isBusy}
 								className="accent-accent h-2 w-full cursor-pointer"

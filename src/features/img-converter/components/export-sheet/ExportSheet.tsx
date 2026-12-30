@@ -3,6 +3,7 @@
 import { memo, useState, useCallback, useMemo, useEffect, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
+import { FeedbackBanner, type FeedbackMessage } from '@/components';
 import type { ConverterConfig, PerFileOverride } from '@/features/img-converter/types';
 import type { BuiltPdf, PdfCreateAction } from '@/features/img-converter/hooks/useConversion';
 import { ExportBuildingView, ExportPdfReadyView } from './ExportPdfReadyView';
@@ -39,6 +40,8 @@ interface ExportSheetProps {
 	onDownloadSeparate: () => Promise<void>;
 	onConvertSeparatePdfs?: (() => void) | undefined;
 	showSeparatePdfOption?: boolean | undefined;
+	feedback?: FeedbackMessage | null | undefined;
+	onDismissFeedback?: (() => void) | undefined;
 }
 
 const subscribeNoop = () => () => {};
@@ -65,6 +68,8 @@ export const ExportSheet = memo(function ExportSheet({
 	onDownloadSeparate,
 	onConvertSeparatePdfs,
 	showSeparatePdfOption = false,
+	feedback = null,
+	onDismissFeedback,
 }: ExportSheetProps) {
 	const isClient = useSyncExternalStore(
 		subscribeNoop,
@@ -239,7 +244,7 @@ export const ExportSheet = memo(function ExportSheet({
 					animate={{ opacity: 1 }}
 					exit={{ opacity: 0 }}
 					transition={{ duration: 0.16 }}
-					className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 backdrop-blur-xs sm:items-center sm:p-4"
+					className="fixed inset-0 z-50 flex items-end justify-center bg-black/80 sm:items-center sm:p-4"
 					onClick={handleClose}
 				>
 					<motion.div
@@ -270,7 +275,9 @@ export const ExportSheet = memo(function ExportSheet({
 								</h2>
 								<p className="text-muted text-xs">
 									{showingReadyState
-										? 'Tap Share PDF below to open your share menu'
+										? canShare
+											? 'Tap Share PDF below to open your share menu'
+											: 'Tap Download PDF below to save it on this device'
 										: `${items.length} ${items.length === 1 ? 'item' : 'items'} · Everything stays on device`}
 								</p>
 							</div>
@@ -309,12 +316,20 @@ export const ExportSheet = memo(function ExportSheet({
 								<ExportPdfReadyView
 									builtPdf={lastBuiltPdf}
 									canShare={canShare}
+									feedback={feedback}
+									onDismissFeedback={onDismissFeedback}
 									onShare={onShareBuiltPdf}
 									onDownload={onDownloadBuiltPdf}
 									onBack={() => setShowReadyPdf(false)}
 								/>
 							) : (
 								<>
+									{feedback && onDismissFeedback && (
+										<FeedbackBanner
+											feedback={feedback}
+											onDismiss={onDismissFeedback}
+										/>
+									)}
 									{/* Option 1: Merge into 1 PDF */}
 									{availableTabs.includes('pdf') && (
 										<div

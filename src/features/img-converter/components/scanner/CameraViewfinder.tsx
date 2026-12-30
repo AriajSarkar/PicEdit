@@ -275,7 +275,7 @@ export const CameraViewfinder = memo(function CameraViewfinder({
 				{/* Floating top camera controls */}
 				{!showFallback && (
 					<div className="absolute top-3 right-3 left-3 flex items-center justify-between gap-2">
-						<span className="bg-background/80 text-foreground rounded-full border border-white/10 px-3 py-1.5 text-xs font-medium backdrop-blur-xs">
+						<span className="bg-background/85 text-foreground rounded-full border border-white/10 px-3 py-1.5 text-xs font-medium">
 							{cameraStatus === 'starting' ? 'Starting camera…' : track.hint}
 						</span>
 						<div className="flex items-center gap-2">
@@ -283,7 +283,7 @@ export const CameraViewfinder = memo(function CameraViewfinder({
 								type="button"
 								aria-pressed={autoCapture}
 								onClick={onToggleAutoCapture}
-								className={`min-h-11 rounded-full border px-3 text-xs font-medium backdrop-blur-xs transition-colors ${
+								className={`min-h-11 rounded-full border px-3 text-xs font-medium transition-colors active:scale-95 ${
 									autoCapture
 										? 'border-accent/50 bg-accent/20 text-accent-text'
 										: 'bg-background/80 text-secondary border-white/15'
@@ -299,7 +299,7 @@ export const CameraViewfinder = memo(function CameraViewfinder({
 										torchOn ? 'Turn off flashlight' : 'Turn on flashlight'
 									}
 									onClick={() => void onToggleTorch()}
-									className={`flex min-h-11 min-w-11 items-center justify-center rounded-full border backdrop-blur-xs transition-colors ${
+									className={`flex min-h-11 min-w-11 items-center justify-center rounded-full border transition-colors active:scale-95 ${
 										torchOn
 											? 'border-accent bg-accent text-white'
 											: 'bg-background/80 text-foreground border-white/15'

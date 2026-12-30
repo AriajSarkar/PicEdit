@@ -45,7 +45,8 @@ export function useShareFeedback() {
 				showFeedback('info', blockedMessage || 'Tap Share again to open your share menu.');
 			} else if (result.status === 'unsupported') {
 				const msg =
-					result.message && result.message.includes('multiple files')
+					result.message &&
+					(result.message.includes('multiple files') || result.message.includes('HTTPS'))
 						? result.message
 						: 'Direct sharing works on mobile (Android/iOS) over HTTPS — use Download here on PC.';
 				showFeedback('info', msg);

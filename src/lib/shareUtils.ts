@@ -74,9 +74,12 @@ export async function shareFiles(
 		typeof navigator.share !== 'function' ||
 		typeof navigator.canShare !== 'function'
 	) {
+		const isInsecureHttp = typeof window !== 'undefined' && !window.isSecureContext;
 		return {
 			status: 'unsupported',
-			message: 'Sharing files is not supported on this browser.',
+			message: isInsecureHttp
+				? 'Direct sharing requires HTTPS (blocked on plain http:// links). Tap Download instead, or open the HTTPS site on your phone.'
+				: 'Direct sharing is not supported on this browser — use Download instead.',
 		};
 	}
 	if (!canShareFiles(files)) {

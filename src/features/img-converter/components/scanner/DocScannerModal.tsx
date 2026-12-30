@@ -80,7 +80,7 @@ export const DocScannerModal = memo(function DocScannerModal({
 					onClick={() => {
 						if (!scanner.isBusy) onOpenChange(false);
 					}}
-					className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-xs sm:p-4"
+					className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 sm:p-4"
 				>
 					<motion.div
 						key="doc-scanner-panel"
@@ -218,8 +218,13 @@ export const DocScannerModal = memo(function DocScannerModal({
 										page={scanner.activePage}
 										pages={scanner.pages}
 										isBusy={scanner.isBusy}
-										onPresetChange={(preset, strength) =>
-											void scanner.rerenderActiveEnhance(preset, strength)
+										isEnhancing={scanner.isEnhancing}
+										onPresetChange={(preset, strength, debounceMs) =>
+											scanner.rerenderActiveEnhance(
+												preset,
+												strength,
+												debounceMs,
+											)
 										}
 										onApplyToAll={() => void scanner.applyFilterToAll()}
 										onEditCorners={handleEditCorners}
@@ -235,7 +240,7 @@ export const DocScannerModal = memo(function DocScannerModal({
 									<div
 										role="status"
 										aria-live="polite"
-										className="bg-background/70 absolute inset-0 z-20 flex items-center justify-center backdrop-blur-[2px]"
+										className="bg-background/75 absolute inset-0 z-20 flex items-center justify-center"
 									>
 										<div className="border-border bg-elevated flex items-center gap-3 rounded-xl border px-4 py-3 shadow-xl">
 											<span className="border-accent h-4 w-4 animate-spin rounded-full border-2 border-t-transparent" />

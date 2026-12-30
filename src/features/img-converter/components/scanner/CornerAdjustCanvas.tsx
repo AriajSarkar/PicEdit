@@ -47,6 +47,8 @@ export const CornerAdjustCanvas = memo(function CornerAdjustCanvas({
 	const stageRef = useRef<HTMLDivElement>(null);
 	const imgRef = useRef<HTMLImageElement>(null);
 	const loupeCanvasRef = useRef<HTMLCanvasElement>(null);
+	const dragRafRef = useRef<number | null>(null);
+	const pendingDragRef = useRef<{ idx: number; x: number; y: number } | null>(null);
 
 	const [stageSize, setStageSize] = useState({ w: 0, h: 0 });
 	const [dragIndex, setDragIndex] = useState<number | null>(null);
@@ -131,15 +133,34 @@ export const CornerAdjustCanvas = memo(function CornerAdjustCanvas({
 		[updateCornerFromPointer],
 	);
 
+	useEffect(
+		() => () => {
+			if (dragRafRef.current !== null) cancelAnimationFrame(dragRafRef.current);
+		},
+		[],
+	);
+
 	const handlePointerMove = useCallback(
 		(idx: number) => (e: React.PointerEvent<HTMLButtonElement>) => {
 			if (dragIndex !== idx) return;
-			updateCornerFromPointer(idx, e.clientX, e.clientY);
+			pendingDragRef.current = { idx, x: e.clientX, y: e.clientY };
+			if (dragRafRef.current !== null) return;
+			dragRafRef.current = requestAnimationFrame(() => {
+				dragRafRef.current = null;
+				const pending = pendingDragRef.current;
+				pendingDragRef.current = null;
+				if (pending) updateCornerFromPointer(pending.idx, pending.x, pending.y);
+			});
 		},
 		[dragIndex, updateCornerFromPointer],
 	);
 
 	const endDrag = useCallback((e: React.PointerEvent<HTMLButtonElement>) => {
+		if (dragRafRef.current !== null) {
+			cancelAnimationFrame(dragRafRef.current);
+			dragRafRef.current = null;
+		}
+		pendingDragRef.current = null;
 		if (e.currentTarget.hasPointerCapture(e.pointerId)) {
 			e.currentTarget.releasePointerCapture(e.pointerId);
 		}
@@ -306,7 +327,7 @@ export const CornerAdjustCanvas = memo(function CornerAdjustCanvas({
 				)}
 
 				<div className="pointer-events-none absolute top-3 left-3">
-					<span className="bg-background/85 text-foreground rounded-full border border-white/10 px-2.5 py-1 font-mono text-[11px] backdrop-blur-xs">
+					<span className="bg-background/90 text-foreground rounded-full border border-white/10 px-2.5 py-1 font-mono text-[11px]">
 						{estRatioLabel} · Drag corners to fit
 					</span>
 				</div>
