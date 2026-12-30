@@ -52,3 +52,5 @@ wasm/lcov.info
 
 # Local research & scratch notes
 temp/
+docs/plan/
+progress.md

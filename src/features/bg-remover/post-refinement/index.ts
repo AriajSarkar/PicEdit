@@ -5,9 +5,12 @@ import {
 	type PostProcessMessage,
 	type PostProcessResult,
 	type PostProcessV2Config,
+	type SoftAlphaBgParams,
 	DEFAULT_POST_PROCESSING_CONFIG,
 	DEFAULT_POST_PROCESS_V2_CONFIG,
 } from './types';
+import { parseBackdropAnalysis } from '@/features/bg-remover/lib/bgRemoverUtils';
+import type { BackdropAnalysis } from '@/features/bg-remover/types';
 import { workerTimeout } from '@/lib/imageUtils';
 
 export type {
@@ -15,6 +18,7 @@ export type {
 	MagicWandParams,
 	PostProcessingConfig,
 	PostProcessV2Config,
+	SoftAlphaBgParams,
 } from './types';
 export { DEFAULT_POST_PROCESSING_CONFIG, DEFAULT_POST_PROCESS_V2_CONFIG } from './types';
 
@@ -86,15 +90,16 @@ export async function initPostProcessing(): Promise<boolean> {
 	return initPromise;
 }
 
-async function sendWorkerRequest(
+async function sendWorkerCall<T>(
 	buildMessage: (requestId: number) => {
 		message: PostProcessMessage;
 		transfer: ArrayBuffer[];
 	},
 	dims: { width: number; height: number },
-	fallback: RgbaImageData,
+	fallback: T,
 	label: string,
-): Promise<RgbaImageData> {
+	extract: (data: PostProcessResult) => T | undefined,
+): Promise<T> {
 	const ready = await initPostProcessing();
 	if (!ready || !worker) {
 		console.warn(`[post-refinement] WASM unavailable, skipping ${label}`);
@@ -106,7 +111,7 @@ async function sendWorkerRequest(
 
 	return new Promise((resolve) => {
 		let settled = false;
-		const settle = (value: RgbaImageData) => {
+		const settle = (value: T) => {
 			if (settled) return;
 			settled = true;
 			clearTimeout(timeoutId);
@@ -123,22 +128,35 @@ async function sendWorkerRequest(
 			if (e.data.type === 'ready') return;
 			if (e.data.requestId !== undefined && e.data.requestId !== requestId) return;
 
-			if (e.data.type === 'result') {
-				settle({
-					data: new Uint8Array(e.data.rgba),
-					width: e.data.width,
-					height: e.data.height,
-				});
-			} else {
+			if (e.data.type === 'error') {
 				console.warn(`[post-refinement] ${label} failed:`, e.data.message);
 				settle(fallback);
+				return;
 			}
+			const parsed = extract(e.data);
+			if (parsed !== undefined) settle(parsed);
 		};
 
 		activeWorker.addEventListener('message', onMessage);
 		const { message, transfer } = buildMessage(requestId);
 		activeWorker.postMessage(message, transfer);
 	});
+}
+
+async function sendWorkerRequest(
+	buildMessage: (requestId: number) => {
+		message: PostProcessMessage;
+		transfer: ArrayBuffer[];
+	},
+	dims: { width: number; height: number },
+	fallback: RgbaImageData,
+	label: string,
+): Promise<RgbaImageData> {
+	return sendWorkerCall(buildMessage, dims, fallback, label, (data) =>
+		data.type === 'result'
+			? { data: new Uint8Array(data.rgba), width: data.width, height: data.height }
+			: undefined,
+	);
 }
 
 /** Legacy v1 post-processing export preserved for compatibility. */
@@ -294,6 +312,65 @@ export async function magicWandCutout(
 		rgba,
 		rgba,
 		'magic_wand_cutout',
+	);
+}
+
+/** Closed-form Porter-Duff Color-to-Alpha background removal (0 MB download) in Rust/WASM. */
+export async function softAlphaRemoveBg(
+	rgba: RgbaImageData,
+	params: SoftAlphaBgParams,
+): Promise<RgbaImageData> {
+	return sendWorkerRequest(
+		(requestId) => {
+			const buf = copyToArrayBuffer(rgba.data);
+			return {
+				message: {
+					type: 'soft_alpha',
+					requestId,
+					rgba: buf,
+					width: rgba.width,
+					height: rgba.height,
+					params,
+				},
+				transfer: [buf],
+			};
+		},
+		rgba,
+		rgba,
+		'soft_alpha_remove_bg',
+	);
+}
+
+const FALLBACK_BACKDROP_ANALYSIS: BackdropAnalysis = {
+	mode: 2,
+	whiteFraction: 0,
+	borderMad: 0,
+	bgColor: [0, 0, 0],
+};
+
+/** Fast 0-MB backdrop analysis (~3 ms) choosing Soft Alpha (0), Instant Classic (1), or AI (2). */
+export async function analyzeBackdrop(rgba: RgbaImageData): Promise<BackdropAnalysis> {
+	return sendWorkerCall(
+		(requestId) => {
+			const buf = copyToArrayBuffer(rgba.data);
+			return {
+				message: {
+					type: 'analyze_backdrop',
+					requestId,
+					rgba: buf,
+					width: rgba.width,
+					height: rgba.height,
+				},
+				transfer: [buf],
+			};
+		},
+		rgba,
+		FALLBACK_BACKDROP_ANALYSIS,
+		'analyze_backdrop',
+		(data) =>
+			data.type === 'analysis'
+				? parseBackdropAnalysis(new Float32Array(data.stats))
+				: undefined,
 	);
 }
 

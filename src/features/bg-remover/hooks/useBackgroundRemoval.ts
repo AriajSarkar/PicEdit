@@ -5,6 +5,7 @@ import type { Config } from '@imgly/background-removal';
 import {
 	DEFAULT_CLASSIC_CONFIG,
 	DEFAULT_REFINEMENT_CONFIG,
+	DEFAULT_SOFT_ALPHA_CONFIG,
 	MODEL_INFO,
 	ORT_RUNTIME_INFO,
 	type ClassicCutoutConfig,
@@ -13,7 +14,9 @@ import {
 	type ProcessingProgress,
 	type RefinementConfig,
 	type RemovalMode,
+	type ResolvedRemovalMode,
 	type RgbaBuffer,
+	type SoftAlphaConfig,
 	type WandConfig,
 	type WebGpuStatus,
 } from '@/features/bg-remover/types';
@@ -32,16 +35,21 @@ import {
 } from '@/features/bg-remover/lib/dataConversion';
 import {
 	computeDownloadPercent,
+	formatAutoDecision,
 	formatDownloadEta,
 	getInferenceLoadMessage,
 	isModelCachedInMeta,
+	pickPreferredAiModel,
 	shouldRefineClassicOutput,
+	shouldRefineSoftAlphaOutput,
 } from '@/features/bg-remover/lib/bgRemoverUtils';
 import { preProcess } from '@/features/bg-remover/pre-refinement';
 import {
+	analyzeBackdrop,
 	classicRemoveBg,
 	magicWandCutout,
 	postProcessV2,
+	softAlphaRemoveBg,
 } from '@/features/bg-remover/post-refinement';
 
 const DEFAULT_PROGRESS: ProcessingProgress = {
@@ -51,6 +59,8 @@ const DEFAULT_PROGRESS: ProcessingProgress = {
 };
 
 const INITIAL_CACHE_MAP: Record<RemovalMode, boolean> = {
+	auto: true,
+	'soft-alpha': true,
 	instant: true,
 	isnet_quint8: false,
 	isnet_fp16: false,
@@ -62,19 +72,22 @@ export interface RemovalResult {
 	baseMask: RgbaBuffer;
 	originalRgba: RgbaBuffer;
 	mode: RemovalMode;
+	resolvedMode: ResolvedRemovalMode;
+	autoDecision: string | null;
 	durationMs: number;
 }
 
 export interface ProcessImageOptions {
 	classic?: ClassicCutoutConfig;
+	softAlpha?: SoftAlphaConfig;
 	refinement?: RefinementConfig;
 	lockMask?: Uint8Array | null;
 }
 
-function toPostV2Options(refinement: RefinementConfig, isInstant: boolean) {
+function toPostV2Options(refinement: RefinementConfig, isLocalZeroMb: boolean) {
 	return {
 		enabled: true,
-		guideRadius: isInstant ? (refinement.hardEdgeLogo ? 2 : 0) : refinement.guideRadius,
+		guideRadius: isLocalZeroMb ? (refinement.hardEdgeLogo ? 2 : 0) : refinement.guideRadius,
 		guideEps: refinement.guideEps,
 		featherRadius: refinement.featherRadius,
 		chokePx: refinement.chokePx,
@@ -122,7 +135,10 @@ export function useBackgroundRemoval() {
 	const [progress, setProgress] = useState<ProcessingProgress>(DEFAULT_PROGRESS);
 	const [cachedModes, setCachedModes] = useState<Record<RemovalMode, boolean>>(INITIAL_CACHE_MAP);
 	const [webGpuStatus, setWebGpuStatus] = useState<WebGpuStatus>('checking');
+	const [lastAutoDecision, setLastAutoDecision] = useState<string | null>(null);
+	const [lastResolvedMode, setLastResolvedMode] = useState<ResolvedRemovalMode | null>(null);
 
+	const cachedModesRef = useRef<Record<RemovalMode, boolean>>(INITIAL_CACHE_MAP);
 	const webGpuStatusRef = useRef<WebGpuStatus>('checking');
 	const downloadStartRef = useRef(0);
 	const liveBytesRef = useRef(0);
@@ -133,6 +149,10 @@ export function useBackgroundRemoval() {
 	const lastEmitTimeRef = useRef(0);
 	const throttleTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const inInferencePhaseRef = useRef(false);
+
+	useEffect(() => {
+		cachedModesRef.current = cachedModes;
+	}, [cachedModes]);
 
 	useEffect(() => {
 		webGpuStatusRef.current = webGpuStatus;
@@ -173,12 +193,16 @@ export function useBackgroundRemoval() {
 	const refreshCacheStatus = useCallback(async () => {
 		try {
 			const entries = await modelCache.listMeta();
-			setCachedModes({
+			const next: Record<RemovalMode, boolean> = {
+				auto: true,
+				'soft-alpha': true,
 				instant: true,
 				isnet_quint8: isModelCachedInMeta(entries, 'isnet_quint8'),
 				isnet_fp16: isModelCachedInMeta(entries, 'isnet_fp16'),
 				isnet: isModelCachedInMeta(entries, 'isnet'),
-			});
+			};
+			cachedModesRef.current = next;
+			setCachedModes(next);
 		} catch {
 			// Leave cache status conservative when IndexedDB is unavailable.
 		}
@@ -190,7 +214,7 @@ export function useBackgroundRemoval() {
 
 	const isModelCached = useCallback(
 		(mode: RemovalMode): boolean => {
-			if (mode === 'instant') return true;
+			if (mode === 'auto' || mode === 'soft-alpha' || mode === 'instant') return true;
 			return cachedModes[mode];
 		},
 		[cachedModes],
@@ -198,11 +222,11 @@ export function useBackgroundRemoval() {
 
 	const preloadModel = useCallback(
 		async (mode: RemovalMode): Promise<boolean> => {
-			if (mode === 'instant') return true;
+			if (mode === 'auto' || mode === 'soft-alpha' || mode === 'instant') return true;
 			await refreshCacheStatus();
-			return cachedModes[mode];
+			return cachedModesRef.current[mode];
 		},
-		[cachedModes, refreshCacheStatus],
+		[refreshCacheStatus],
 	);
 
 	const runAiInference = useCallback(
@@ -396,6 +420,7 @@ export function useBackgroundRemoval() {
 			const myRunId = ++runIdRef.current;
 			const t0 = performance.now();
 			const classicCfg = options?.classic ?? DEFAULT_CLASSIC_CONFIG;
+			const softAlphaCfg = options?.softAlpha ?? DEFAULT_SOFT_ALPHA_CONFIG;
 			const refinementCfg = options?.refinement ?? DEFAULT_REFINEMENT_CONFIG;
 			const lockMask = options?.lockMask ?? null;
 			setIsProcessing(true);
@@ -409,12 +434,78 @@ export function useBackgroundRemoval() {
 
 				if (cancelledRef.current || myRunId !== runIdRef.current) return null;
 
-				// ── Tier 0: Instant Classic (0 MB download, local WASM) ─────────
-				if (mode === 'instant') {
+				// ── Auto backdrop router (~3 ms, 0 MB local WASM) ───────────────
+				let effectiveMode: ResolvedRemovalMode;
+				let autoDecision: string | null = null;
+				if (mode === 'auto') {
+					updateProgress({
+						stage: 'preprocessing',
+						progress: 15,
+						message: 'Analyzing backdrop...',
+					});
+					const analysis = await analyzeBackdrop(originalRgba);
+					if (cancelledRef.current || myRunId !== runIdRef.current) return null;
+					effectiveMode =
+						analysis.mode === 0
+							? 'soft-alpha'
+							: analysis.mode === 1
+								? 'instant'
+								: pickPreferredAiModel(cachedModesRef.current);
+					autoDecision = formatAutoDecision(effectiveMode);
+					setLastAutoDecision(autoDecision);
+					setLastResolvedMode(effectiveMode);
+				} else {
+					effectiveMode = mode;
+					setLastAutoDecision(null);
+					setLastResolvedMode(mode);
+				}
+
+				// ── Tier 0a: Soft Alpha Color-to-Alpha (0 MB, local WASM) ───────
+				if (effectiveMode === 'soft-alpha') {
+					updateProgress({
+						stage: 'processing',
+						progress: 40,
+						message: autoDecision ?? 'Running Soft Alpha cutout (0 MB)...',
+					});
+
+					const baseMask = await softAlphaRemoveBg(originalRgba, softAlphaCfg);
+					if (cancelledRef.current || myRunId !== runIdRef.current) return null;
+
+					const refined = shouldRefineSoftAlphaOutput(refinementCfg, hasAnyLock(lockMask))
+						? await postProcessV2(
+								baseMask,
+								originalRgba,
+								lockMask,
+								toPostV2Options(refinementCfg, true),
+							)
+						: baseMask;
+
+					const blob = await imageDataToBlob(refined.data, refined.width, refined.height);
+					const dataUrl = await blobToDataUrl(blob);
+					const durationMs = performance.now() - t0;
+					updateProgress({
+						stage: 'complete',
+						progress: 100,
+						message: `Done in ${Math.round(durationMs)}ms (0 MB downloaded)`,
+						elapsed: durationMs,
+					});
+					return {
+						dataUrl,
+						baseMask,
+						originalRgba,
+						mode,
+						resolvedMode: effectiveMode,
+						autoDecision,
+						durationMs,
+					};
+				}
+
+				// ── Tier 0b: Instant Classic (0 MB download, local WASM) ────────
+				if (effectiveMode === 'instant') {
 					updateProgress({
 						stage: 'processing',
 						progress: 35,
-						message: 'Running Instant Classic cutout (0 MB)...',
+						message: autoDecision ?? 'Running Instant Classic cutout (0 MB)...',
 					});
 
 					const baseMask = await classicRemoveBg(originalRgba, classicCfg);
@@ -438,7 +529,15 @@ export function useBackgroundRemoval() {
 						message: `Done in ${Math.round(durationMs)}ms (0 MB downloaded)`,
 						elapsed: durationMs,
 					});
-					return { dataUrl, baseMask, originalRgba, mode, durationMs };
+					return {
+						dataUrl,
+						baseMask,
+						originalRgba,
+						mode,
+						resolvedMode: effectiveMode,
+						autoDecision,
+						durationMs,
+					};
 				}
 
 				// ── AI Modes: Optional pre-process (OFF by default) ─────────────
@@ -463,7 +562,7 @@ export function useBackgroundRemoval() {
 
 				if (cancelledRef.current || myRunId !== runIdRef.current) return null;
 
-				const aiBlob = await runAiInference(sourceForAI, device, mode, myRunId);
+				const aiBlob = await runAiInference(sourceForAI, device, effectiveMode, myRunId);
 				void refreshCacheStatus();
 				if (cancelledRef.current || myRunId !== runIdRef.current) return null;
 
@@ -507,7 +606,15 @@ export function useBackgroundRemoval() {
 					message: 'Done!',
 					elapsed: durationMs,
 				});
-				return { dataUrl, baseMask, originalRgba, mode, durationMs };
+				return {
+					dataUrl,
+					baseMask,
+					originalRgba,
+					mode,
+					resolvedMode: effectiveMode,
+					autoDecision,
+					durationMs,
+				};
 			} catch (error) {
 				if (cancelledRef.current || myRunId !== runIdRef.current) {
 					updateProgress({ stage: 'complete', progress: 0, message: 'Cancelled' });
@@ -536,21 +643,46 @@ export function useBackgroundRemoval() {
 			refinement: RefinementConfig,
 			forcePostV2 = false,
 		): Promise<string> => {
-			const isInstant = mode === 'instant';
+			const isLocalZeroMb = mode === 'instant' || mode === 'soft-alpha';
 			const shouldRun =
-				!isInstant ||
+				!isLocalZeroMb ||
 				forcePostV2 ||
-				shouldRefineClassicOutput(refinement, hasAnyLock(lockMask));
+				(mode === 'soft-alpha'
+					? shouldRefineSoftAlphaOutput(refinement, hasAnyLock(lockMask))
+					: shouldRefineClassicOutput(refinement, hasAnyLock(lockMask)));
 			const refined = shouldRun
 				? await postProcessV2(
 						baseMask,
 						originalRgba,
 						lockMask,
-						toPostV2Options(refinement, isInstant),
+						toPostV2Options(refinement, isLocalZeroMb),
 					)
 				: baseMask;
 			const blob = await imageDataToBlob(refined.data, refined.width, refined.height);
 			return blobToDataUrl(blob);
+		},
+		[],
+	);
+
+	/** Re-run Tier-0 `soft_alpha_remove_bg` directly from `originalRgba` + optional `post_process_v2`. */
+	const recomputeSoftAlpha = useCallback(
+		async (
+			originalRgba: RgbaBuffer,
+			softAlpha: SoftAlphaConfig,
+			lockMask: Uint8Array | null,
+			refinement: RefinementConfig,
+		): Promise<{ dataUrl: string; baseMask: RgbaBuffer }> => {
+			const baseMask = await softAlphaRemoveBg(originalRgba, softAlpha);
+			const refined = shouldRefineSoftAlphaOutput(refinement, hasAnyLock(lockMask))
+				? await postProcessV2(
+						baseMask,
+						originalRgba,
+						lockMask,
+						toPostV2Options(refinement, true),
+					)
+				: baseMask;
+			const blob = await imageDataToBlob(refined.data, refined.width, refined.height);
+			return { dataUrl: await blobToDataUrl(blob), baseMask };
 		},
 		[],
 	);
@@ -606,16 +738,25 @@ export function useBackgroundRemoval() {
 		setProgress({ stage: 'complete', progress: 0, message: 'Cancelled' });
 	}, []);
 
+	const clearAutoDecision = useCallback(() => {
+		setLastAutoDecision(null);
+		setLastResolvedMode(null);
+	}, []);
+
 	return {
 		processImage,
 		refineFromBase,
 		recomputeClassic,
+		recomputeSoftAlpha,
 		runMagicWand,
 		preloadModel,
 		isModelCached,
 		cachedModes,
 		refreshCacheStatus,
 		webGpuStatus,
+		lastAutoDecision,
+		lastResolvedMode,
+		clearAutoDecision,
 		progress,
 		isProcessing,
 		cancel,

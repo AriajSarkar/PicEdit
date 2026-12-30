@@ -282,6 +282,36 @@ pub fn classic_remove_bg(
     )
 }
 
+/// Closed-form Porter-Duff Color-to-Alpha background remover (0 MB model).
+/// Preserves soft translucent edges (watercolor, smoke, splatter art, logos on white).
+#[wasm_bindgen]
+#[must_use]
+pub fn soft_alpha_remove_bg(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    tolerance: f32,
+    softness: f32,
+    bg_mode: u8,
+) -> Vec<u8> {
+    classic_cutout::soft_alpha_remove_bg(
+        rgba,
+        width as usize,
+        height as usize,
+        tolerance,
+        softness,
+        bg_mode,
+    )
+}
+
+/// Fast 0-MB backdrop analyzer returning `[mode, white_fraction, border_mad, bg_r, bg_g, bg_b]`
+/// (`mode`: `0` = soft-alpha, `1` = classic studio/chroma, `2` = AI photo).
+#[wasm_bindgen]
+#[must_use]
+pub fn analyze_backdrop(rgba: &[u8], width: u32, height: u32) -> Vec<f32> {
+    classic_cutout::analyze_backdrop(rgba, width as usize, height as usize)
+}
+
 /// Magic-wand LAB delta-E cutout seeded at `(seed_x, seed_y)`.
 #[wasm_bindgen]
 #[must_use]
@@ -749,5 +779,78 @@ mod tests {
             mid > 0.3 && mid < 0.7,
             "expected blended mid alpha near 0.5, got {mid}"
         );
+    }
+
+    #[test]
+    fn soft_alpha_recovers_vibrant_orange_without_black_crust() {
+        let w = 8u32;
+        let h = 8u32;
+        // Pure white bg + soft orange watercolor (255, 190, 130) + vivid blue (40, 40, 220).
+        let mut rgba = make_solid_rgba(w as usize, h as usize, [255, 255, 255, 255]);
+        let orange_off = (3 * w as usize + 3) * 4;
+        rgba[orange_off..orange_off + 4].copy_from_slice(&[255, 190, 130, 255]);
+        let blue_off = (4 * w as usize + 4) * 4;
+        rgba[blue_off..blue_off + 4].copy_from_slice(&[40, 40, 220, 255]);
+
+        let out = soft_alpha_remove_bg(&rgba, w, h, 2.0, 0.0, 1);
+        // White corner becomes fully transparent.
+        assert_eq!(out[3], 0);
+        // Soft orange recovers vivid pure orange with translucent alpha (~0.49 * 255 = 125).
+        assert!(out[orange_off] >= 250, "R={}", out[orange_off]);
+        assert!(
+            (115..=140).contains(&out[orange_off + 1]),
+            "G={}",
+            out[orange_off + 1]
+        );
+        assert!(out[orange_off + 2] <= 5, "B={}", out[orange_off + 2]);
+        assert!(
+            (115..=135).contains(&out[orange_off + 3]),
+            "A={}",
+            out[orange_off + 3]
+        );
+        // Blue remains vivid with zero black crush.
+        assert!(out[blue_off + 2] >= 200);
+        assert!(out[blue_off + 3] >= 200);
+    }
+
+    #[test]
+    fn analyze_backdrop_routes_soft_alpha_classic_and_ai() {
+        let w = 24u32;
+        let h = 24u32;
+        // White + bright orange/green art borders -> Soft Alpha (0.0).
+        let mut art = make_solid_rgba(w as usize, h as usize, [255, 255, 255, 255]);
+        for y in 0..8 {
+            for x in 0..w as usize {
+                let off = (y * w as usize + x) * 4;
+                art[off..off + 4].copy_from_slice(&[255, 130, 30, 255]);
+            }
+        }
+        for y in 16..h as usize {
+            for x in 0..w as usize {
+                let off = (y * w as usize + x) * 4;
+                art[off..off + 4].copy_from_slice(&[20, 200, 50, 255]);
+            }
+        }
+        assert_eq!(analyze_backdrop(&art, w, h)[0], 0.0);
+
+        // Uniform green screen -> Classic (1.0).
+        let green = make_solid_rgba(w as usize, h as usize, [20, 210, 40, 255]);
+        assert_eq!(analyze_backdrop(&green, w, h)[0], 1.0);
+
+        // Busy textured border -> AI (2.0).
+        let mut photo = vec![0u8; (w * h * 4) as usize];
+        for y in 0..h as usize {
+            for x in 0..w as usize {
+                let off = (y * w as usize + x) * 4;
+                #[allow(clippy::cast_possible_truncation)]
+                {
+                    photo[off] = ((x * 53 + y * 97) % 256) as u8;
+                    photo[off + 1] = ((x * 131 + y * 29) % 256) as u8;
+                    photo[off + 2] = ((x * 17 + y * 173) % 256) as u8;
+                    photo[off + 3] = 255;
+                }
+            }
+        }
+        assert_eq!(analyze_backdrop(&photo, w, h)[0], 2.0);
     }
 }

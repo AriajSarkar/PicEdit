@@ -1,7 +1,10 @@
 export type DeviceType = 'cpu' | 'gpu';
 export type WebGpuStatus = 'checking' | 'available' | 'unavailable';
 export type ModelType = 'isnet' | 'isnet_fp16' | 'isnet_quint8';
-export type RemovalMode = 'instant' | ModelType;
+export type RemovalMode = 'auto' | 'soft-alpha' | 'instant' | ModelType;
+export type ResolvedRemovalMode = Exclude<RemovalMode, 'auto'>;
+export type SoftAlphaBgMode = 0 | 1 | 2;
+export type BackdropRoute = 0 | 1 | 2;
 export type OutputFormat = 'image/png' | 'image/jpeg' | 'image/webp';
 export type BackgroundType = 'transparent' | 'solid' | 'image' | 'blur';
 export type PreviewBackdrop = 'checker' | 'black' | 'white' | 'red';
@@ -20,6 +23,24 @@ export interface ClassicCutoutConfig {
 	softness: number;
 	removeHoles: boolean;
 	despillStrength: number;
+}
+
+export interface SoftAlphaConfig {
+	tolerance: number;
+	softness: number;
+	bgMode: SoftAlphaBgMode;
+}
+
+export interface BackdropAnalysis {
+	mode: BackdropRoute;
+	whiteFraction: number;
+	borderMad: number;
+	bgColor: [number, number, number];
+}
+
+export interface BgModePrefs {
+	mode: RemovalMode;
+	device: DeviceType;
 }
 
 export interface RefinementConfig {
@@ -43,6 +64,7 @@ export interface WandConfig {
 
 export interface BgProcessingPrefs {
 	classic: ClassicCutoutConfig;
+	softAlpha: SoftAlphaConfig;
 	refinement: RefinementConfig;
 	wand: WandConfig;
 	previewBackdrop: PreviewBackdrop;
@@ -53,6 +75,12 @@ export const DEFAULT_CLASSIC_CONFIG: ClassicCutoutConfig = {
 	softness: 8,
 	removeHoles: true,
 	despillStrength: 0.85,
+};
+
+export const DEFAULT_SOFT_ALPHA_CONFIG: SoftAlphaConfig = {
+	tolerance: 4,
+	softness: 8,
+	bgMode: 0,
 };
 
 export const DEFAULT_REFINEMENT_CONFIG: RefinementConfig = {
@@ -75,11 +103,18 @@ export const DEFAULT_WAND_CONFIG: WandConfig = {
 
 export const DEFAULT_BG_PROCESSING_PREFS: BgProcessingPrefs = {
 	classic: DEFAULT_CLASSIC_CONFIG,
+	softAlpha: DEFAULT_SOFT_ALPHA_CONFIG,
 	refinement: DEFAULT_REFINEMENT_CONFIG,
 	wand: DEFAULT_WAND_CONFIG,
 	previewBackdrop: 'checker',
 };
 
+export const DEFAULT_BG_MODE_PREFS: BgModePrefs = {
+	mode: 'auto',
+	device: 'gpu',
+};
+
+export const BG_REMOVER_MODE_STORAGE_KEY = 'picedit:bg-remover-mode:v1';
 export const BG_REMOVER_PROCESSING_STORAGE_KEY = 'picedit:bg-remover-processing:v1';
 
 export const PASSPORT_BG_PRESETS = [
@@ -231,6 +266,25 @@ export interface ModeMetadata {
 }
 
 export const MODE_INFO: Record<RemovalMode, ModeMetadata> = {
+	auto: {
+		name: 'Auto',
+		shortName: 'Auto',
+		size: 'Smart',
+		sizeBytes: 0,
+		precision: 'Adaptive',
+		description:
+			'Analyzes backdrop (~3 ms): Soft Alpha for white/art, Instant for studio, AI for photos',
+		isAi: false,
+	},
+	'soft-alpha': {
+		name: 'Soft Alpha',
+		shortName: 'Soft Alpha',
+		size: '0 MB',
+		sizeBytes: 0,
+		precision: 'White / Art',
+		description: 'Color-to-Alpha for watercolor, smoke, splatter art & logos on white',
+		isAi: false,
+	},
 	instant: {
 		name: 'Instant',
 		shortName: 'Instant',
@@ -246,7 +300,14 @@ export const MODE_INFO: Record<RemovalMode, ModeMetadata> = {
 };
 
 export const MODEL_HIERARCHY: ModelType[] = ['isnet_quint8', 'isnet_fp16', 'isnet'];
-export const MODE_HIERARCHY: RemovalMode[] = ['instant', 'isnet_quint8', 'isnet_fp16', 'isnet'];
+export const MODE_HIERARCHY: RemovalMode[] = [
+	'auto',
+	'soft-alpha',
+	'instant',
+	'isnet_quint8',
+	'isnet_fp16',
+	'isnet',
+];
 
 export const DEFAULT_EDITOR_STATE: EditorState = {
 	backgroundType: 'transparent',

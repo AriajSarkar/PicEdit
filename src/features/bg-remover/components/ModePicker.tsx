@@ -33,7 +33,9 @@ export const ModePicker = memo(function ModePicker({
 	compact = false,
 }: ModePickerProps) {
 	const selectedMeta = MODE_INFO[mode];
-	const showCpuFallback = selectedMeta.isAi && device === 'gpu' && webGpuStatus === 'unavailable';
+	const showDeviceControls = selectedMeta.isAi || mode === 'auto';
+	const showCpuFallback =
+		showDeviceControls && device === 'gpu' && webGpuStatus === 'unavailable';
 	const effectiveDevice: DeviceType = showCpuFallback ? 'cpu' : device;
 
 	return (
@@ -44,7 +46,7 @@ export const ModePicker = memo(function ModePicker({
 		>
 			<div className="flex flex-wrap items-center justify-between gap-2">
 				<span className="text-secondary text-xs font-medium">Removal Mode</span>
-				{selectedMeta.isAi && (
+				{showDeviceControls && (
 					<div className="flex flex-wrap items-center gap-2">
 						{showCpuFallback && (
 							<span
@@ -81,7 +83,7 @@ export const ModePicker = memo(function ModePicker({
 			</div>
 
 			<div
-				className={`grid gap-2 ${compact ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-4'}`}
+				className={`grid gap-2 ${compact ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-3'}`}
 				role="group"
 				aria-label="Background removal mode"
 			>
@@ -119,8 +121,9 @@ export const ModePicker = memo(function ModePicker({
 								)}
 							</div>
 							<span className="text-muted font-mono text-[11px]">
-								{meta.size}
-								{!meta.isAi ? ' · Local' : ''}
+								{id === 'auto'
+									? '0 MB → AI'
+									: `${meta.size}${!meta.isAi ? ' · Local' : ''}`}
 							</span>
 						</button>
 					);
@@ -134,7 +137,13 @@ export const ModePicker = memo(function ModePicker({
 								? 'WebGPU unavailable in this browser — runs on WASM CPU.'
 								: `${ORT_RUNTIME_NOTE}.`
 						}`
-					: `${selectedMeta.description}. Zero network downloads.`}
+					: mode === 'auto'
+						? `${selectedMeta.description}.${
+								showCpuFallback
+									? ' WebGPU unavailable — photo fallback runs on WASM CPU.'
+									: ''
+							}`
+						: `${selectedMeta.description}. Zero network downloads.`}
 			</p>
 		</div>
 	);

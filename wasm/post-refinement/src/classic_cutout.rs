@@ -163,9 +163,29 @@ fn detect_chroma_key(bg_rgb: [f32; 3]) -> ChromaKey {
     }
 }
 
+/// Exact Porter-Duff minimum legal alpha ensuring `F = (C - (1 - a) * B) / a` stays in `[0, 1]`.
+#[inline]
+fn min_legal_alpha(orig: [f32; 3], bg: [f32; 3]) -> f32 {
+    let mut a_min = 0.0f32;
+    for c in 0..3 {
+        let diff = orig[c] - bg[c];
+        let needed = if diff < 0.0 {
+            (-diff) / bg[c].max(1e-4)
+        } else if diff > 0.0 {
+            diff / (1.0 - bg[c]).max(1e-4)
+        } else {
+            0.0
+        };
+        if needed > a_min {
+            a_min = needed;
+        }
+    }
+    a_min.clamp(0.0, 1.0)
+}
+
 /// Un-premultiplies a known background color `bg` from transition pixel `orig`
-/// using `F = clamp((C - (1 - alpha) * B) / max(alpha, 0.05), 0, 1)`, and optionally
-/// suppresses excess green/blue chroma spill.
+/// using `F = clamp((C - (1 - alpha) * B) / alpha, 0, 1)` with `alpha >= min_legal_alpha`
+/// (prevents negative-clamp black crust on pale/pastel edges), plus optional chroma despill.
 #[inline]
 fn unmix_and_despill(
     orig: [f32; 3],
@@ -174,12 +194,12 @@ fn unmix_and_despill(
     chroma: ChromaKey,
     despill_strength: f32,
 ) -> [f32; 3] {
-    let inv_a = 1.0 - alpha;
-    let denom = alpha.max(0.05);
+    let safe_a = alpha.max(min_legal_alpha(orig, bg)).max(0.02);
+    let inv_a = 1.0 - safe_a;
     let mut out = [
-        ((orig[0] - inv_a * bg[0]) / denom).clamp(0.0, 1.0),
-        ((orig[1] - inv_a * bg[1]) / denom).clamp(0.0, 1.0),
-        ((orig[2] - inv_a * bg[2]) / denom).clamp(0.0, 1.0),
+        ((orig[0] - inv_a * bg[0]) / safe_a).clamp(0.0, 1.0),
+        ((orig[1] - inv_a * bg[1]) / safe_a).clamp(0.0, 1.0),
+        ((orig[2] - inv_a * bg[2]) / safe_a).clamp(0.0, 1.0),
     ];
 
     if despill_strength > 0.0 {
@@ -317,15 +337,21 @@ pub fn classic_remove_bg(
         }
         let off = i * 4;
         let orig_a = f32::from(rgba[off + 3]) * inv255;
-        let new_a = alpha_ramp(dists[i], t_low, t_high).min(orig_a);
+        let orig = [
+            f32::from(rgba[off]) * inv255,
+            f32::from(rgba[off + 1]) * inv255,
+            f32::from(rgba[off + 2]) * inv255,
+        ];
+        let ramp_a = alpha_ramp(dists[i], t_low, t_high);
+        // Never drop alpha below legal un-mix alpha for colored soft transitions (stops black crust).
+        let new_a = if ramp_a <= 0.0 {
+            0.0
+        } else {
+            ramp_a.max(min_legal_alpha(orig, bg_rgb) * 0.85).min(orig_a)
+        };
         out[off + 3] = (new_a * 255.0).round().clamp(0.0, 255.0) as u8;
 
         if new_a > 0.0 && new_a < 0.995 && despill > 0.0 {
-            let orig = [
-                f32::from(rgba[off]) * inv255,
-                f32::from(rgba[off + 1]) * inv255,
-                f32::from(rgba[off + 2]) * inv255,
-            ];
             let unmixed = unmix_and_despill(orig, bg_rgb, new_a, chroma, despill);
             for c in 0..3 {
                 let blended = orig[c] + (unmixed[c] - orig[c]) * despill;
@@ -470,4 +496,203 @@ pub fn magic_wand_cutout(
     }
 
     out
+}
+
+/// Exact closed-form Porter-Duff Color-to-Alpha background removal (0 MB model).
+///
+/// Recovers vibrant semi-transparent edges for watercolor, smoke, splatter art,
+/// scanned signatures, and logos on white/uniform backdrops without black crust
+/// or white halos. `bg_mode`: `0` = auto (pure white if bright neutral pixels
+/// dominate, else border median), `1` = pure white `(255, 255, 255)`, `2` = border.
+#[must_use]
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub fn soft_alpha_remove_bg(
+    rgba: &[u8],
+    w: usize,
+    h: usize,
+    tolerance: f32,
+    softness: f32,
+    bg_mode: u8,
+) -> Vec<u8> {
+    let Some(npx) = w.checked_mul(h) else {
+        return Vec::new();
+    };
+    let Some(expected) = npx.checked_mul(4) else {
+        return Vec::new();
+    };
+    if w == 0 || h == 0 || rgba.len() != expected {
+        return rgba.to_vec();
+    }
+
+    let lin_lut = build_srgb_to_linear_lut();
+    let (_, border_rgb) = estimate_border_bg(rgba, w, h, &lin_lut);
+    let bg_rgb = match bg_mode {
+        1 => [1.0, 1.0, 1.0],
+        2 => border_rgb,
+        _ => {
+            let analysis = analyze_backdrop(rgba, w, h);
+            let white_frac = analysis.get(1).copied().unwrap_or(0.0);
+            if white_frac >= 0.10 {
+                [1.0, 1.0, 1.0]
+            } else {
+                border_rgb
+            }
+        }
+    };
+    let chroma = detect_chroma_key(bg_rgb);
+    let inv255 = 1.0 / 255.0;
+    let tol = if tolerance.is_finite() {
+        (tolerance / 100.0).clamp(0.0, 0.4)
+    } else {
+        0.04
+    };
+    let knee = if softness.is_finite() {
+        (softness / 100.0).clamp(0.0, 0.6)
+    } else {
+        0.08
+    };
+    let mut out = vec![0u8; expected];
+
+    for i in 0..npx {
+        let off = i * 4;
+        let orig_a = f32::from(rgba[off + 3]) * inv255;
+        if orig_a <= 0.001 {
+            continue;
+        }
+        let orig = [
+            f32::from(rgba[off]) * inv255,
+            f32::from(rgba[off + 1]) * inv255,
+            f32::from(rgba[off + 2]) * inv255,
+        ];
+        let a_min = min_legal_alpha(orig, bg_rgb);
+        // Dead-zone near exact background suppresses JPEG compression mosquito noise.
+        let alpha = if a_min <= tol {
+            0.0
+        } else if knee > 0.0 && a_min < tol + knee {
+            let t = ((a_min - tol) / knee).clamp(0.0, 1.0);
+            (a_min * (0.25 + 0.75 * t)).max(a_min * 0.5)
+        } else {
+            a_min
+        };
+        let out_a = alpha.min(orig_a);
+        if out_a <= 0.002 {
+            out[off] = 0;
+            out[off + 1] = 0;
+            out[off + 2] = 0;
+            out[off + 3] = 0;
+            continue;
+        }
+        let fg = unmix_and_despill(orig, bg_rgb, out_a, chroma, 0.5);
+        out[off] = (fg[0] * 255.0).round().clamp(0.0, 255.0) as u8;
+        out[off + 1] = (fg[1] * 255.0).round().clamp(0.0, 255.0) as u8;
+        out[off + 2] = (fg[2] * 255.0).round().clamp(0.0, 255.0) as u8;
+        out[off + 3] = (out_a * 255.0).round().clamp(0.0, 255.0) as u8;
+    }
+
+    out
+}
+
+/// Fast 0-MB backdrop analyzer for Auto mode routing.
+///
+/// Returns `[mode, white_fraction, border_mad, bg_r, bg_g, bg_b]` where:
+/// - `mode = 0.0`: `soft-alpha` (white/light graphic, watercolor, signature, logo)
+/// - `mode = 1.0`: `classic` (uniform solid studio or green/blue chroma screen)
+/// - `mode = 2.0`: `ai` (busy natural photo — people, hair, pets, outdoor scenes)
+#[must_use]
+#[allow(clippy::cast_precision_loss)]
+pub fn analyze_backdrop(rgba: &[u8], w: usize, h: usize) -> Vec<f32> {
+    let Some(npx) = w.checked_mul(h) else {
+        return vec![2.0, 0.0, 99.0, 1.0, 1.0, 1.0];
+    };
+    let Some(expected) = npx.checked_mul(4) else {
+        return vec![2.0, 0.0, 99.0, 1.0, 1.0, 1.0];
+    };
+    if w == 0 || h == 0 || rgba.len() != expected {
+        return vec![2.0, 0.0, 99.0, 1.0, 1.0, 1.0];
+    }
+
+    let lin_lut = build_srgb_to_linear_lut();
+    let (bg_lab, bg_rgb) = estimate_border_bg(rgba, w, h, &lin_lut);
+    let ring = (w.min(h) / 32).clamp(1, 4);
+    let mut border_des = Vec::new();
+    let mut border_white = 0usize;
+    let mut border_total = 0usize;
+    let mut step = (w.max(h) / 160).max(1);
+    if step == 0 {
+        step = 1;
+    }
+
+    for y in 0..h {
+        let on_y = y < ring || y + ring >= h;
+        for x in 0..w {
+            if !on_y && x >= ring && x + ring < w {
+                continue;
+            }
+            let off = (y * w + x) * 4;
+            let red = rgba[off];
+            let green = rgba[off + 1];
+            let blue = rgba[off + 2];
+            let lab = rgb_to_lab(red, green, blue, &lin_lut);
+            border_des.push(delta_e76(lab, bg_lab));
+            border_total += 1;
+            if red >= 232 && green >= 232 && blue >= 232 {
+                let spread = red.max(green).max(blue) - red.min(green).min(blue);
+                if spread <= 18 {
+                    border_white += 1;
+                }
+            }
+        }
+    }
+
+    let border_mad = median_f32(&mut border_des);
+    let mut white_count = 0usize;
+    let mut sample_count = 0usize;
+    for y in (0..h).step_by(step) {
+        for x in (0..w).step_by(step) {
+            let off = (y * w + x) * 4;
+            let red = rgba[off];
+            let green = rgba[off + 1];
+            let blue = rgba[off + 2];
+            sample_count += 1;
+            if red >= 235 && green >= 235 && blue >= 235 {
+                let spread = red.max(green).max(blue) - red.min(green).min(blue);
+                if spread <= 16 {
+                    white_count += 1;
+                }
+            }
+        }
+    }
+
+    let white_fraction = if sample_count > 0 {
+        white_count as f32 / sample_count as f32
+    } else {
+        0.0
+    };
+    let border_white_frac = if border_total > 0 {
+        border_white as f32 / border_total as f32
+    } else {
+        0.0
+    };
+    let chroma = detect_chroma_key(bg_rgb);
+    let is_chroma = !matches!(chroma, ChromaKey::None);
+    let mode = if is_chroma && border_mad <= 10.0 {
+        1.0
+    } else if (white_fraction >= 0.14 && border_white_frac >= 0.12)
+        || (border_mad <= 4.5 && bg_lab.l >= 88.0)
+    {
+        0.0
+    } else if border_mad <= 6.5 {
+        1.0
+    } else {
+        2.0
+    };
+
+    vec![
+        mode,
+        white_fraction,
+        border_mad,
+        bg_rgb[0],
+        bg_rgb[1],
+        bg_rgb[2],
+    ]
 }

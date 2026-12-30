@@ -27,13 +27,16 @@ import { useCanShareFiles } from '@/hooks/useCanShareFiles';
 
 import {
 	BG_REMOVER_EXPORT_STORAGE_KEY,
+	BG_REMOVER_MODE_STORAGE_KEY,
 	BG_REMOVER_PROCESSING_STORAGE_KEY,
 	DEFAULT_BG_EXPORT_PREFS,
+	DEFAULT_BG_MODE_PREFS,
 	DEFAULT_BG_PROCESSING_PREFS,
 	DEFAULT_EDITOR_STATE,
 	DEFAULT_IMAGE_INFO,
 	sanitizeBgExportPrefs,
 	type BgExportPrefs,
+	type BgModePrefs,
 	type BgProcessingPrefs,
 	type DeviceType,
 	type EditorState,
@@ -42,7 +45,11 @@ import {
 	type RemovalMode,
 	type RgbaBuffer,
 } from '@/features/bg-remover/types';
-import { isRemovalMode, sanitizeBgProcessingPrefs } from '@/features/bg-remover/lib/bgRemoverUtils';
+import {
+	isRemovalMode,
+	sanitizeBgModePrefs,
+	sanitizeBgProcessingPrefs,
+} from '@/features/bg-remover/lib/bgRemoverUtils';
 import {
 	fileToDataUrl,
 	loadImage,
@@ -61,8 +68,26 @@ const DESKTOP_SHARE_HINT =
 	'Direct sharing works on mobile (Android/iOS) over HTTPS — use Download here on PC.';
 
 export function BgRemoverWorkspace() {
-	const [device, setDevice] = useState<DeviceType>('gpu');
-	const [model, setModel] = useState<RemovalMode>('instant');
+	const {
+		config: modePrefs,
+		setConfig: setModePrefs,
+		isHydrated: modePrefsHydrated,
+	} = usePersistedConfig<BgModePrefs>(
+		BG_REMOVER_MODE_STORAGE_KEY,
+		DEFAULT_BG_MODE_PREFS,
+		sanitizeBgModePrefs,
+	);
+	const device = modePrefs.device;
+	const model = modePrefs.mode;
+	const setDevice = useCallback(
+		(nextDevice: DeviceType) => setModePrefs((prev) => ({ ...prev, device: nextDevice })),
+		[setModePrefs],
+	);
+	const setModel = useCallback(
+		(nextMode: RemovalMode) => setModePrefs((prev) => ({ ...prev, mode: nextMode })),
+		[setModePrefs],
+	);
+
 	const [originalImage, setOriginalImage] = useState<string | null>(null);
 	const [processedImage, setProcessedImage] = useState<string | null>(null);
 	const [finalImage, setFinalImage] = useState<string | null>(null);
@@ -100,19 +125,25 @@ export function BgRemoverWorkspace() {
 		processImage,
 		refineFromBase,
 		recomputeClassic,
+		recomputeSoftAlpha,
 		runMagicWand,
 		cachedModes,
 		webGpuStatus,
+		lastAutoDecision,
+		lastResolvedMode,
+		clearAutoDecision,
 		progress,
 		isProcessing,
 		cancel,
 	} = useBackgroundRemoval();
 	const refinement = useBgRefinement({
 		model,
+		resolvedMode: lastResolvedMode,
 		processingPrefs,
 		setProcessingPrefs,
 		refineFromBase,
 		recomputeClassic,
+		recomputeSoftAlpha,
 		runMagicWand,
 		onRefinedImage: setProcessedImage,
 	});
@@ -125,21 +156,13 @@ export function BgRemoverWorkspace() {
 		clearHistory,
 		isLoaded: historyLoaded,
 	} = useHistory();
-	const { session, saveSession, isLoaded: sessionLoaded } = useSession();
+	const { saveSession, isLoaded: sessionLoaded } = useSession();
 
 	const hasImage = Boolean(originalImage && processedImage);
 	const estimatedSize = useMemo(
 		() => (finalImage ? estimateDataUrlSize(finalImage) : 0),
 		[finalImage],
 	);
-
-	const sessionRestoredRef = useRef(false);
-	useEffect(() => {
-		if (!sessionLoaded || sessionRestoredRef.current) return;
-		sessionRestoredRef.current = true;
-		if (session.device) setDevice(session.device);
-		if (isRemovalMode(session.model)) setModel(session.model);
-	}, [sessionLoaded, session.device, session.model]);
 
 	const exportPrefsRestoredRef = useRef(false);
 	useEffect(() => {
@@ -258,7 +281,7 @@ export function BgRemoverWorkspace() {
 	const prevDeviceRef = useRef<DeviceType | null>(null);
 	const prevModelRef = useRef<RemovalMode | null>(null);
 	useEffect(() => {
-		if (!originalImage || !sessionLoaded || isProcessing) return;
+		if (!originalImage || !sessionLoaded || !modePrefsHydrated || isProcessing) return;
 		if (prevDeviceRef.current === null || prevModelRef.current === null) {
 			prevDeviceRef.current = device;
 			prevModelRef.current = model;
@@ -269,6 +292,7 @@ export function BgRemoverWorkspace() {
 			prevModelRef.current = model;
 			void processImage(originalImage, device, model, originalImage, {
 				classic: processingPrefs.classic,
+				softAlpha: processingPrefs.softAlpha,
 				refinement: processingPrefs.refinement,
 			}).then(async (result) => {
 				if (result)
@@ -276,7 +300,7 @@ export function BgRemoverWorkspace() {
 			});
 		}
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [device, model, originalImage, sessionLoaded, isProcessing]);
+	}, [device, model, originalImage, sessionLoaded, modePrefsHydrated, isProcessing]);
 
 	const handleImageSelect = useCallback(
 		async (file: File) => {
@@ -302,6 +326,7 @@ export function BgRemoverWorkspace() {
 
 			const result = await processImage(dataUrl, device, model, dataUrl, {
 				classic: processingPrefs.classic,
+				softAlpha: processingPrefs.softAlpha,
 				refinement: processingPrefs.refinement,
 			});
 			if (result) await commitRemovalResult(dataUrl, result, info, nextEditorState, true);
@@ -347,11 +372,12 @@ export function BgRemoverWorkspace() {
 	const handleHistorySelect = useCallback(
 		(item: HistoryItem) => {
 			refinement.clearBuffers();
+			clearAutoDecision();
 			setOriginalImage(item.originalImage);
 			setProcessedImage(item.processedImage);
 			setFinalImage(item.processedImage);
 			setDevice(item.device);
-			setModel(isRemovalMode(item.model) ? item.model : 'instant');
+			setModel(isRemovalMode(item.model) ? item.model : 'auto');
 			setImageInfo(item.imageInfo);
 			updateState(item.editorState);
 			void saveSession({
@@ -364,21 +390,23 @@ export function BgRemoverWorkspace() {
 				editorState: item.editorState,
 			});
 		},
-		[refinement, saveSession, updateState],
+		[clearAutoDecision, refinement, saveSession, setDevice, setModel, updateState],
 	);
 
 	const handleNewImage = useCallback(() => {
 		refinement.clearBuffers();
+		clearAutoDecision();
 		setOriginalImage(null);
 		setProcessedImage(null);
 		setFinalImage(null);
 		setImageInfo(DEFAULT_IMAGE_INFO);
-	}, [refinement]);
+	}, [clearAutoDecision, refinement]);
 
 	const handleRetry = useCallback(async () => {
 		if (!originalImage || isProcessing) return;
 		const result = await processImage(originalImage, device, model, originalImage, {
 			classic: processingPrefs.classic,
+			softAlpha: processingPrefs.softAlpha,
 			refinement: processingPrefs.refinement,
 		});
 		if (result) await commitRemovalResult(originalImage, result, imageInfo, state, false);
@@ -435,6 +463,7 @@ export function BgRemoverWorkspace() {
 							onDeviceChange={setDevice}
 							cachedModes={cachedModes}
 							webGpuStatus={webGpuStatus}
+							autoDecision={model === 'auto' ? lastAutoDecision : null}
 							disabled={isProcessing}
 						/>
 						<div className="grid gap-6 lg:grid-cols-[1fr_340px]">
@@ -492,11 +521,14 @@ export function BgRemoverWorkspace() {
 							<div className="space-y-4">
 								<EdgeRefinementPanel
 									mode={model}
+									resolvedMode={lastResolvedMode}
 									hasRawBuffers={refinement.hasRawBuffers}
 									isRefining={refinement.isRefining}
 									disabled={isProcessing}
 									classic={processingPrefs.classic}
 									onClassicChange={refinement.handleClassicChange}
+									softAlpha={processingPrefs.softAlpha}
+									onSoftAlphaChange={refinement.handleSoftAlphaChange}
 									refinement={processingPrefs.refinement}
 									onRefinementChange={refinement.handleRefinementChange}
 									wand={processingPrefs.wand}

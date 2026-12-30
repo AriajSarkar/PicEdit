@@ -7,13 +7,16 @@ import type {
 	ClassicCutoutConfig,
 	RefinementConfig,
 	RemovalMode,
+	ResolvedRemovalMode,
 	RgbaBuffer,
+	SoftAlphaConfig,
 	TouchUpTool,
 	WandConfig,
 } from '@/features/bg-remover/types';
 
 interface UseBgRefinementOptions {
 	model: RemovalMode;
+	resolvedMode: ResolvedRemovalMode | null;
 	processingPrefs: BgProcessingPrefs;
 	setProcessingPrefs: (updater: (prev: BgProcessingPrefs) => BgProcessingPrefs) => void;
 	refineFromBase: (
@@ -30,6 +33,12 @@ interface UseBgRefinementOptions {
 		lockMask: Uint8Array | null,
 		refinement: RefinementConfig,
 	) => Promise<{ dataUrl: string; baseMask: RgbaBuffer }>;
+	recomputeSoftAlpha: (
+		originalRgba: RgbaBuffer,
+		softAlpha: SoftAlphaConfig,
+		lockMask: Uint8Array | null,
+		refinement: RefinementConfig,
+	) => Promise<{ dataUrl: string; baseMask: RgbaBuffer }>;
 	runMagicWand: (
 		originalRgba: RgbaBuffer,
 		seedX: number,
@@ -40,18 +49,22 @@ interface UseBgRefinementOptions {
 }
 
 /**
- * Coordinates non-destructive `post_process_v2`, Tier-0 classic parameter updates,
+ * Coordinates non-destructive `post_process_v2`, Tier-0 Soft Alpha / Classic parameter updates,
  * Keep/Erase brush strokes, and Magic Wand erases against stored raw RGBA buffers.
  */
 export function useBgRefinement({
 	model,
+	resolvedMode,
 	processingPrefs,
 	setProcessingPrefs,
 	refineFromBase,
 	recomputeClassic,
+	recomputeSoftAlpha,
 	runMagicWand,
 	onRefinedImage,
 }: UseBgRefinementOptions) {
+	const effectiveMode: ResolvedRemovalMode =
+		model === 'auto' ? (resolvedMode ?? 'instant') : model;
 	const locks = useMaskLocks();
 	const [activeTool, setActiveTool] = useState<TouchUpTool>('none');
 	const [brushSize, setBrushSize] = useState(20);
@@ -105,7 +118,7 @@ export function useBgRefinement({
 					baseMask,
 					origRgba,
 					nextLockMask,
-					model,
+					effectiveMode,
 					nextRefinement,
 					forcePostV2,
 				);
@@ -114,13 +127,13 @@ export function useBgRefinement({
 				if (seq === refineSeqRef.current) setIsRefining(false);
 			}
 		},
-		[model, onRefinedImage, refineFromBase],
+		[effectiveMode, onRefinedImage, refineFromBase],
 	);
 
 	const runClassicUpdate = useCallback(
 		async (nextClassic: ClassicCutoutConfig) => {
 			const origRgba = originalRgbaRef.current;
-			if (!origRgba || model !== 'instant') return;
+			if (!origRgba || effectiveMode !== 'instant') return;
 			const seq = ++refineSeqRef.current;
 			setIsRefining(true);
 			try {
@@ -138,7 +151,43 @@ export function useBgRefinement({
 				if (seq === refineSeqRef.current) setIsRefining(false);
 			}
 		},
-		[locks.maskRef, model, onRefinedImage, processingPrefs.refinement, recomputeClassic],
+		[
+			effectiveMode,
+			locks.maskRef,
+			onRefinedImage,
+			processingPrefs.refinement,
+			recomputeClassic,
+		],
+	);
+
+	const runSoftAlphaUpdate = useCallback(
+		async (nextSoftAlpha: SoftAlphaConfig) => {
+			const origRgba = originalRgbaRef.current;
+			if (!origRgba || effectiveMode !== 'soft-alpha') return;
+			const seq = ++refineSeqRef.current;
+			setIsRefining(true);
+			try {
+				const { dataUrl, baseMask } = await recomputeSoftAlpha(
+					origRgba,
+					nextSoftAlpha,
+					locks.maskRef.current,
+					processingPrefs.refinement,
+				);
+				if (seq === refineSeqRef.current) {
+					baseMaskRef.current = baseMask;
+					onRefinedImage(dataUrl);
+				}
+			} finally {
+				if (seq === refineSeqRef.current) setIsRefining(false);
+			}
+		},
+		[
+			effectiveMode,
+			locks.maskRef,
+			onRefinedImage,
+			processingPrefs.refinement,
+			recomputeSoftAlpha,
+		],
 	);
 
 	const handleClassicChange = useCallback(
@@ -151,12 +200,24 @@ export function useBgRefinement({
 		[processingPrefs.classic, runClassicUpdate, setProcessingPrefs],
 	);
 
+	const handleSoftAlphaChange = useCallback(
+		(patch: Partial<SoftAlphaConfig>) => {
+			const next = { ...processingPrefs.softAlpha, ...patch };
+			setProcessingPrefs((prev) => ({ ...prev, softAlpha: next }));
+			clearTimeout(refineTimerRef.current);
+			refineTimerRef.current = setTimeout(() => void runSoftAlphaUpdate(next), 120);
+		},
+		[processingPrefs.softAlpha, runSoftAlphaUpdate, setProcessingPrefs],
+	);
+
 	const handleRefinementChange = useCallback(
 		(patch: Partial<RefinementConfig>) => {
 			const next = { ...processingPrefs.refinement, ...patch };
 			setProcessingPrefs((prev) => ({ ...prev, refinement: next }));
 			if (patch.enablePreProcess !== undefined && Object.keys(patch).length === 1) return;
-			const forcePostV2 = patch.decontamStrength !== undefined && model === 'instant';
+			const forcePostV2 =
+				effectiveMode === 'soft-alpha' ||
+				(patch.decontamStrength !== undefined && effectiveMode === 'instant');
 			clearTimeout(refineTimerRef.current);
 			refineTimerRef.current = setTimeout(
 				() => void runNonDestructiveRefine(next, locks.maskRef.current, forcePostV2),
@@ -164,8 +225,8 @@ export function useBgRefinement({
 			);
 		},
 		[
+			effectiveMode,
 			locks.maskRef,
-			model,
 			processingPrefs.refinement,
 			runNonDestructiveRefine,
 			setProcessingPrefs,
@@ -243,6 +304,7 @@ export function useBgRefinement({
 		attachBuffers,
 		clearBuffers,
 		handleClassicChange,
+		handleSoftAlphaChange,
 		handleRefinementChange,
 		handleWandChange,
 		handleBrushPoint,

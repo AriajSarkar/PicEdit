@@ -127,6 +127,33 @@ self.onmessage = async (e: MessageEvent<PostProcessMessage>) => {
 				sendResult(msg.requestId, result, msg.width, msg.height);
 				break;
 			}
+			case 'soft_alpha': {
+				const result = wasmModule.soft_alpha_remove_bg(
+					new Uint8Array(msg.rgba),
+					msg.width,
+					msg.height,
+					msg.params.tolerance,
+					msg.params.softness,
+					msg.params.bgMode,
+				);
+				sendResult(msg.requestId, result, msg.width, msg.height);
+				break;
+			}
+			case 'analyze_backdrop': {
+				const stats = wasmModule.analyze_backdrop(
+					new Uint8Array(msg.rgba),
+					msg.width,
+					msg.height,
+				);
+				const buffer = stats.slice().buffer;
+				const message: PostProcessResult = {
+					type: 'analysis',
+					requestId: msg.requestId,
+					stats: buffer,
+				};
+				self.postMessage(message, [buffer]);
+				break;
+			}
 		}
 	} catch (err) {
 		sendError(`Post-processing failed: ${String(err)}`, msg.requestId);

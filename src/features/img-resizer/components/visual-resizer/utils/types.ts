@@ -92,6 +92,7 @@ export interface EdgeLabelProps {
 	axis: 'x' | 'y';
 	x: number;
 	y: number;
+	align?: 'start' | 'end';
 }
 
 export interface ZoomBarProps {

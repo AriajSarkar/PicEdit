@@ -78,6 +78,15 @@ export interface PostRefinementWasmModule extends BaseWasmModule {
 		softness: number,
 		contiguous: boolean,
 	) => Uint8Array;
+	soft_alpha_remove_bg: (
+		rgba: Uint8Array,
+		width: number,
+		height: number,
+		tolerance: number,
+		softness: number,
+		bg_mode: number,
+	) => Uint8Array;
+	analyze_backdrop: (rgba: Uint8Array, width: number, height: number) => Float32Array;
 }
 
 export interface CompressorWasmModule extends BaseWasmModule {

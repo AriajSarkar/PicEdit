@@ -8,8 +8,8 @@ import type { ConverterConfig, PerFileOverride } from '@/features/img-converter/
 import type { BuiltPdf, PdfCreateAction } from '@/features/img-converter/hooks/useConversion';
 import { ExportBuildingView, ExportPdfReadyView } from './ExportPdfReadyView';
 import { ExportSheetFooter } from './ExportSheetFooter';
-import { PdfOptionsCard } from './PdfOptionsCard';
-import { PdfPageOrderList, type PdfOrderItem } from './PdfPageOrderList';
+import { ExportSheetOptions } from './ExportSheetOptions';
+import type { PdfOrderItem } from './PdfPageOrderList';
 
 export type ExportSheetTab = 'pdf' | 'share-files' | 'download';
 
@@ -234,6 +234,7 @@ export const ExportSheet = memo(function ExportSheet({
 	const allSelected = selectedCount === displayItems.length;
 	const showingReadyState = !isBuildingPdf && showReadyPdf && lastBuiltPdf !== null;
 	const progressPct = pdfProgress?.percent ?? 0;
+	const isInsecureHttp = typeof window !== 'undefined' && window.isSecureContext === false;
 
 	return createPortal(
 		<AnimatePresence>
@@ -330,174 +331,32 @@ export const ExportSheet = memo(function ExportSheet({
 											onDismiss={onDismissFeedback}
 										/>
 									)}
-									{/* Option 1: Merge into 1 PDF */}
-									{availableTabs.includes('pdf') && (
-										<div
-											className={`rounded-xl border transition-colors ${
-												selectedTab === 'pdf'
-													? 'border-accent/40 bg-accent-soft/40'
-													: 'border-border bg-surface/40'
-											}`}
-										>
-											<button
-												type="button"
-												aria-pressed={selectedTab === 'pdf'}
-												onClick={() => onTabChange('pdf')}
-												className="flex min-h-14 w-full items-start gap-3 p-3 text-left"
-											>
-												<span
-													aria-hidden="true"
-													className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
-														selectedTab === 'pdf'
-															? 'border-accent'
-															: 'border-border-light'
-													}`}
-												>
-													{selectedTab === 'pdf' && (
-														<span className="bg-accent h-2 w-2 rounded-full" />
-													)}
-												</span>
-												<div className="min-w-0 flex-1">
-													<div className="flex flex-wrap items-center gap-2">
-														<span className="text-foreground text-sm font-semibold">
-															Merge into 1 PDF
-														</span>
-														<span className="bg-accent-soft text-accent-text rounded-full px-2 py-0.5 text-[10px] font-medium">
-															Recommended
-														</span>
-													</div>
-													<p className="text-secondary mt-0.5 text-xs">
-														Best for WhatsApp, email &amp; printing
-													</p>
-												</div>
-											</button>
-
-											{selectedTab === 'pdf' && (
-												<div className="space-y-3 px-3 pb-3">
-													<PdfOptionsCard
-														config={config}
-														onUpdateConfig={updateConfig}
-														totalCount={displayItems.length}
-														pdfTargetedCount={pdfTargetedIds.length}
-														scope={scope}
-														onScopeChange={handleScopeChange}
-													/>
-													<PdfPageOrderList
-														displayItems={displayItems}
-														selectedCount={selectedCount}
-														allSelected={allSelected}
-														pageNumberById={pageNumberById}
-														onToggleItem={toggleItem}
-														onMoveItem={moveItem}
-														onSelectAll={selectAll}
-														onDeselectAll={deselectAll}
-													/>
-													{showSeparatePdfOption &&
-														onConvertSeparatePdfs && (
-															<button
-																type="button"
-																onClick={() => {
-																	onOpenChange(false);
-																	onConvertSeparatePdfs();
-																}}
-																className="text-secondary hover:text-accent-text text-xs underline underline-offset-4 transition-colors"
-															>
-																Or convert as {items.length}{' '}
-																separate 1-page PDFs
-															</button>
-														)}
-												</div>
-											)}
-										</div>
-									)}
-
-									{/* Option 2: Share Separate Files */}
-									{availableTabs.includes('share-files') && (
-										<button
-											type="button"
-											aria-pressed={selectedTab === 'share-files'}
-											onClick={() => onTabChange('share-files')}
-											className={`flex min-h-14 w-full items-start gap-3 rounded-xl border p-3 text-left transition-colors ${
-												selectedTab === 'share-files'
-													? 'border-accent/40 bg-accent-soft/40'
-													: 'border-border bg-surface/40 hover:border-border-light'
-											}`}
-										>
-											<span
-												aria-hidden="true"
-												className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
-													selectedTab === 'share-files'
-														? 'border-accent'
-														: 'border-border-light'
-												}`}
-											>
-												{selectedTab === 'share-files' && (
-													<span className="bg-accent h-2 w-2 rounded-full" />
-												)}
-											</span>
-											<div className="min-w-0 flex-1">
-												<span className="text-foreground block text-sm font-semibold">
-													Share Separate Files ({doneCount})
-												</span>
-												<p className="text-secondary mt-0.5 text-xs">
-													{doneSummary
-														? `Send converted files (${doneSummary})`
-														: `Send ${doneCount} ${doneCount === 1 ? 'file' : 'files'} directly`}
-												</p>
-												{doneCount > 1 && (
-													<p className="text-muted mt-1 text-[11px] leading-snug">
-														Some apps like WhatsApp only accept 1 file
-														at a time. Merge into 1 PDF for guaranteed
-														delivery.
-													</p>
-												)}
-												{!canShare && (
-													<p className="text-muted mt-1 text-[11px]">
-														Opens share sheet on mobile HTTPS.
-													</p>
-												)}
-											</div>
-										</button>
-									)}
-
-									{/* Option 3: Download / Save ZIP */}
-									{availableTabs.includes('download') && (
-										<button
-											type="button"
-											aria-pressed={selectedTab === 'download'}
-											onClick={() => onTabChange('download')}
-											className={`flex min-h-14 w-full items-start gap-3 rounded-xl border p-3 text-left transition-colors ${
-												selectedTab === 'download'
-													? 'border-accent/40 bg-accent-soft/40'
-													: 'border-border bg-surface/40 hover:border-border-light'
-											}`}
-										>
-											<span
-												aria-hidden="true"
-												className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
-													selectedTab === 'download'
-														? 'border-accent'
-														: 'border-border-light'
-												}`}
-											>
-												{selectedTab === 'download' && (
-													<span className="bg-accent h-2 w-2 rounded-full" />
-												)}
-											</span>
-											<div className="min-w-0 flex-1">
-												<span className="text-foreground block text-sm font-semibold">
-													{doneCount === 1
-														? 'Download File'
-														: `Download ZIP (${doneCount})`}
-												</span>
-												<p className="text-secondary mt-0.5 text-xs">
-													{doneCount === 1
-														? 'Save converted file directly to device'
-														: 'Save all files in one deduplicated ZIP archive'}
-												</p>
-											</div>
-										</button>
-									)}
+									<ExportSheetOptions
+										availableTabs={availableTabs}
+										selectedTab={selectedTab}
+										onTabChange={onTabChange}
+										onClose={handleClose}
+										canShare={canShare}
+										isInsecureHttp={isInsecureHttp}
+										doneCount={doneCount}
+										doneSummary={doneSummary}
+										itemCount={items.length}
+										config={config}
+										onUpdateConfig={updateConfig}
+										displayItems={displayItems}
+										pdfTargetedCount={pdfTargetedIds.length}
+										scope={scope}
+										onScopeChange={handleScopeChange}
+										selectedCount={selectedCount}
+										allSelected={allSelected}
+										pageNumberById={pageNumberById}
+										onToggleItem={toggleItem}
+										onMoveItem={moveItem}
+										onSelectAll={selectAll}
+										onDeselectAll={deselectAll}
+										showSeparatePdfOption={showSeparatePdfOption}
+										onConvertSeparatePdfs={onConvertSeparatePdfs}
+									/>
 								</>
 							)}
 						</div>
@@ -508,6 +367,7 @@ export const ExportSheet = memo(function ExportSheet({
 								selectedCount={selectedCount}
 								doneCount={doneCount}
 								canShare={canShare}
+								isInsecureHttp={isInsecureHttp}
 								onBuildPdf={(action) => void handleBuildPdf(action)}
 								onShareSeparate={() => void handleShareSeparate()}
 								onDownloadSeparate={() => void handleDownloadSeparate()}

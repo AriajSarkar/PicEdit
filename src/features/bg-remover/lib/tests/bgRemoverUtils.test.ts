@@ -1,8 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import {
+	DEFAULT_BG_MODE_PREFS,
 	DEFAULT_BG_PROCESSING_PREFS,
 	DEFAULT_CLASSIC_CONFIG,
 	DEFAULT_REFINEMENT_CONFIG,
+	DEFAULT_SOFT_ALPHA_CONFIG,
+	MODE_HIERARCHY,
 	MODE_INFO,
 	MODEL_INFO,
 } from '../../types';
@@ -10,20 +13,37 @@ import {
 	applyLockBrushDelta,
 	computeDownloadPercent,
 	countLockedPixels,
+	formatAutoDecision,
 	formatDownloadEta,
 	formatModeDownloadHint,
 	getInferenceLoadMessage,
 	isModelCachedInMeta,
 	mapContainedPointToImage,
 	mergeWandIntoLockMask,
+	parseBackdropAnalysis,
+	pickPreferredAiModel,
+	sanitizeBgModePrefs,
 	sanitizeBgProcessingPrefs,
 	sanitizeClassicConfig,
 	sanitizeRefinementConfig,
+	sanitizeSoftAlphaConfig,
 	shouldRefineClassicOutput,
+	shouldRefineSoftAlphaOutput,
 } from '../bgRemoverUtils';
 
 describe('MODEL_INFO & MODE_INFO honest sizes', () => {
 	test('reports exact @imgly 1.7.0 MiB sizes instead of ~20/~40/~80 MB', () => {
+		expect(MODE_HIERARCHY).toEqual([
+			'auto',
+			'soft-alpha',
+			'instant',
+			'isnet_quint8',
+			'isnet_fp16',
+			'isnet',
+		]);
+		expect(MODE_INFO.auto.isAi).toBe(false);
+		expect(MODE_INFO['soft-alpha'].size).toBe('0 MB');
+		expect(MODE_INFO['soft-alpha'].isAi).toBe(false);
 		expect(MODE_INFO.instant.size).toBe('0 MB');
 		expect(MODE_INFO.instant.sizeBytes).toBe(0);
 		expect(MODE_INFO.instant.isAi).toBe(false);
@@ -39,6 +59,10 @@ describe('MODEL_INFO & MODE_INFO honest sizes', () => {
 	});
 
 	test('formats mode download hints accurately', () => {
+		expect(formatModeDownloadHint('auto', 'gpu', true)).toBe(
+			'0 MB local (uses AI only for complex photos)',
+		);
+		expect(formatModeDownloadHint('soft-alpha', 'gpu', true)).toBe('0 MB · Instant local');
 		expect(formatModeDownloadHint('instant', 'gpu', false)).toBe('0 MB · Instant local');
 		expect(formatModeDownloadHint('isnet_quint8', 'gpu', true)).toBe('Cached locally');
 		expect(formatModeDownloadHint('isnet_quint8', 'cpu', false)).toBe(
@@ -122,11 +146,90 @@ describe('config sanitizers', () => {
 			).previewBackdrop,
 		).toBe('checker');
 	});
+
+	test('sanitizes softAlpha config and persisted mode/device prefs strictly', () => {
+		expect(DEFAULT_SOFT_ALPHA_CONFIG).toEqual({ tolerance: 4, softness: 8, bgMode: 0 });
+		expect(
+			sanitizeSoftAlphaConfig(
+				{ tolerance: 250, softness: Number.NaN, bgMode: 9 as 0 },
+				DEFAULT_SOFT_ALPHA_CONFIG,
+			),
+		).toEqual({ tolerance: 100, softness: 8, bgMode: 0 });
+		expect(
+			sanitizeSoftAlphaConfig(
+				{ tolerance: -3, softness: 99, bgMode: 2 },
+				DEFAULT_SOFT_ALPHA_CONFIG,
+			),
+		).toEqual({ tolerance: 0, softness: 60, bgMode: 2 });
+		expect(
+			sanitizeBgProcessingPrefs(
+				{ softAlpha: { tolerance: 12, softness: 16, bgMode: 1 } },
+				DEFAULT_BG_PROCESSING_PREFS,
+			).softAlpha,
+		).toEqual({ tolerance: 12, softness: 16, bgMode: 1 });
+
+		expect(DEFAULT_BG_MODE_PREFS).toEqual({ mode: 'auto', device: 'gpu' });
+		expect(
+			sanitizeBgModePrefs({ mode: 'soft-alpha', device: 'cpu' }, DEFAULT_BG_MODE_PREFS),
+		).toEqual({ mode: 'soft-alpha', device: 'cpu' });
+		expect(
+			sanitizeBgModePrefs(
+				{ mode: 'bogus' as 'auto', device: 'tpu' as 'gpu' },
+				DEFAULT_BG_MODE_PREFS,
+			),
+		).toEqual({ mode: 'auto', device: 'gpu' });
+	});
+});
+
+describe('auto backdrop analysis & routing helpers', () => {
+	test('parses valid and malformed Float32Array backdrop results safely', () => {
+		expect(parseBackdropAnalysis(new Float32Array([0, 0.75, 1.5, 254.6, 255, 250.2]))).toEqual({
+			mode: 0,
+			whiteFraction: 0.75,
+			borderMad: 1.5,
+			bgColor: [255, 255, 250],
+		});
+		expect(parseBackdropAnalysis(new Float32Array([1, 1.4, -2, -5, 300, Number.NaN]))).toEqual({
+			mode: 1,
+			whiteFraction: 1,
+			borderMad: 0,
+			bgColor: [0, 255, 0],
+		});
+		expect(parseBackdropAnalysis(new Float32Array([9, 0.25, 5, 10, 20, 30]))).toEqual({
+			mode: 2,
+			whiteFraction: 0.25,
+			borderMad: 5,
+			bgColor: [10, 20, 30],
+		});
+		expect(parseBackdropAnalysis(new Float32Array([0, 1]))).toEqual({
+			mode: 2,
+			whiteFraction: 0,
+			borderMad: 0,
+			bgColor: [0, 0, 0],
+		});
+	});
+
+	test('prefers highest cached AI model and falls back to isnet_quint8', () => {
+		expect(pickPreferredAiModel({})).toBe('isnet_quint8');
+		expect(pickPreferredAiModel({ isnet_fp16: true, isnet_quint8: true })).toBe('isnet_fp16');
+		expect(pickPreferredAiModel({ isnet: true, isnet_fp16: true })).toBe('isnet');
+		expect(formatAutoDecision('soft-alpha')).toBe(
+			'Auto → Soft Alpha (white/art backdrop · 0 MB)',
+		);
+		expect(formatAutoDecision('instant')).toBe(
+			'Auto → Instant (studio/chroma backdrop · 0 MB)',
+		);
+		expect(formatAutoDecision('isnet_quint8')).toBe(
+			'Auto → Fast AI (photo backdrop · 42.3 MiB)',
+		);
+	});
 });
 
 describe('cache detection', () => {
 	test('requires both sentinel chunks with non-zero size for AI models', () => {
 		const [first, last] = MODEL_INFO.isnet_quint8.cacheSentinels;
+		expect(isModelCachedInMeta([], 'auto')).toBe(true);
+		expect(isModelCachedInMeta([], 'soft-alpha')).toBe(true);
 		expect(isModelCachedInMeta([], 'instant')).toBe(true);
 		expect(isModelCachedInMeta([], 'isnet_quint8')).toBe(false);
 		expect(
@@ -198,7 +301,7 @@ describe('lock mask & coordinate helpers', () => {
 		expect(mapContainedPointToImage(100, 50, 200, 100, 100, 100)).toEqual({ x: 50, y: 50 });
 	});
 
-	test('detects when classic output needs post_process_v2', () => {
+	test('detects when classic and soft-alpha outputs need post_process_v2', () => {
 		expect(
 			shouldRefineClassicOutput({ ...DEFAULT_REFINEMENT_CONFIG, featherRadius: 0 }, false),
 		).toBe(false);
@@ -207,6 +310,15 @@ describe('lock mask & coordinate helpers', () => {
 		).toBe(true);
 		expect(
 			shouldRefineClassicOutput({ ...DEFAULT_REFINEMENT_CONFIG, chokePx: -1 }, false),
+		).toBe(true);
+
+		expect(shouldRefineSoftAlphaOutput(DEFAULT_REFINEMENT_CONFIG, false)).toBe(false);
+		expect(shouldRefineSoftAlphaOutput(DEFAULT_REFINEMENT_CONFIG, true)).toBe(true);
+		expect(
+			shouldRefineSoftAlphaOutput(
+				{ ...DEFAULT_REFINEMENT_CONFIG, hardEdgeLogo: true },
+				false,
+			),
 		).toBe(true);
 	});
 });

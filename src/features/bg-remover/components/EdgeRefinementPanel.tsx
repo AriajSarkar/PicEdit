@@ -5,6 +5,9 @@ import type {
 	ClassicCutoutConfig,
 	RefinementConfig,
 	RemovalMode,
+	ResolvedRemovalMode,
+	SoftAlphaBgMode,
+	SoftAlphaConfig,
 	TouchUpTool,
 	WandConfig,
 } from '@/features/bg-remover/types';
@@ -78,11 +81,14 @@ function ToggleRow({ label, checked, disabled, onChange }: ToggleRowProps) {
 
 interface EdgeRefinementPanelProps {
 	mode: RemovalMode;
+	resolvedMode?: ResolvedRemovalMode | null;
 	hasRawBuffers: boolean;
 	isRefining: boolean;
 	disabled: boolean;
 	classic: ClassicCutoutConfig;
 	onClassicChange: (patch: Partial<ClassicCutoutConfig>) => void;
+	softAlpha: SoftAlphaConfig;
+	onSoftAlphaChange: (patch: Partial<SoftAlphaConfig>) => void;
 	refinement: RefinementConfig;
 	onRefinementChange: (patch: Partial<RefinementConfig>) => void;
 	wand: WandConfig;
@@ -97,6 +103,12 @@ interface EdgeRefinementPanelProps {
 	onResetLocks: () => void;
 }
 
+const SOFT_ALPHA_BG_OPTIONS: { id: SoftAlphaBgMode; label: string; title: string }[] = [
+	{ id: 0, label: 'Auto', title: 'Automatically choose white or sampled border median' },
+	{ id: 1, label: 'White', title: 'Pure white paper/canvas backdrop' },
+	{ id: 2, label: 'Border', title: 'Sample median backdrop color from image borders' },
+];
+
 const TOOL_OPTIONS: { id: TouchUpTool; label: string; title: string }[] = [
 	{ id: 'none', label: 'Split', title: 'Compare before and after' },
 	{ id: 'keep', label: 'Keep', title: 'Paint pixels to force keep (foreground)' },
@@ -106,11 +118,14 @@ const TOOL_OPTIONS: { id: TouchUpTool; label: string; title: string }[] = [
 
 export const EdgeRefinementPanel = memo(function EdgeRefinementPanel({
 	mode,
+	resolvedMode = null,
 	hasRawBuffers,
 	isRefining,
 	disabled,
 	classic,
 	onClassicChange,
+	softAlpha,
+	onSoftAlphaChange,
 	refinement,
 	onRefinementChange,
 	wand,
@@ -124,7 +139,10 @@ export const EdgeRefinementPanel = memo(function EdgeRefinementPanel({
 	onUndoLocks,
 	onResetLocks,
 }: EdgeRefinementPanelProps) {
-	const isInstant = mode === 'instant';
+	const effectiveMode = mode === 'auto' ? resolvedMode : mode;
+	const isSoftAlpha = effectiveMode === 'soft-alpha';
+	const isInstant = effectiveMode === 'instant';
+	const isLocalZeroMb = isSoftAlpha || isInstant;
 	const controlsDisabled = disabled || !hasRawBuffers;
 
 	return (
@@ -139,6 +157,58 @@ export const EdgeRefinementPanel = memo(function EdgeRefinementPanel({
 					Re-process this image to unlock non-destructive sliders and Keep / Erase / Wand
 					tools.
 				</p>
+			)}
+
+			{isSoftAlpha && (
+				<div className="border-border/70 space-y-3 border-b pb-4">
+					<span className="text-secondary block text-xs font-medium">
+						Soft Alpha Cutout (0 MB)
+					</span>
+					<SliderRow
+						label="Tolerance"
+						valueLabel={`${Math.round(softAlpha.tolerance)}`}
+						min={0}
+						max={40}
+						value={softAlpha.tolerance}
+						disabled={controlsDisabled}
+						onChange={(tolerance) => onSoftAlphaChange({ tolerance })}
+					/>
+					<SliderRow
+						label="Edge softness"
+						valueLabel={`${Math.round(softAlpha.softness)}`}
+						min={0}
+						max={40}
+						value={softAlpha.softness}
+						disabled={controlsDisabled}
+						onChange={(softness) => onSoftAlphaChange({ softness })}
+					/>
+					<div className="space-y-1.5">
+						<span className="text-muted block text-xs">Backdrop</span>
+						<div
+							className="grid grid-cols-3 gap-1 rounded-lg bg-white/5 p-0.5"
+							role="group"
+							aria-label="Soft Alpha backdrop mode"
+						>
+							{SOFT_ALPHA_BG_OPTIONS.map((opt) => (
+								<button
+									type="button"
+									key={opt.id}
+									disabled={controlsDisabled}
+									onClick={() => onSoftAlphaChange({ bgMode: opt.id })}
+									aria-pressed={softAlpha.bgMode === opt.id}
+									title={opt.title}
+									className={`min-h-10 rounded-md border px-2 py-1.5 text-xs font-medium transition-colors disabled:opacity-40 sm:min-h-8 ${
+										softAlpha.bgMode === opt.id
+											? 'bg-accent/15 text-accent-text border-accent/30'
+											: 'text-muted hover:text-foreground border-transparent'
+									}`}
+								>
+									{opt.label}
+								</button>
+							))}
+						</div>
+					</div>
+				</div>
 			)}
 
 			{isInstant && (
@@ -226,7 +296,7 @@ export const EdgeRefinementPanel = memo(function EdgeRefinementPanel({
 						disabled={controlsDisabled}
 						onChange={(useSharedMatting) => onRefinementChange({ useSharedMatting })}
 					/>
-					{!isInstant && (
+					{!isLocalZeroMb && (
 						<ToggleRow
 							label="Low-light pre-enhance (re-run AI)"
 							checked={refinement.enablePreProcess}

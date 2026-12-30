@@ -31,7 +31,7 @@ const DEFAULT_SESSION: SessionData = {
 	processedImage: null,
 	finalImage: null,
 	device: 'gpu',
-	model: 'instant',
+	model: 'auto',
 	imageInfo: DEFAULT_IMAGE_INFO,
 	editorState: {},
 	timestamp: 0,

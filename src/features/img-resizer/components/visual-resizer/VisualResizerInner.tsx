@@ -26,6 +26,15 @@ import {
 	type ViewState,
 } from './utils/types';
 
+const EDGE_LABEL_MARGIN = 4;
+const EDGE_LABEL_TOP_OFFSET = 28;
+const EDGE_LABEL_TOP_INSIDE_OFFSET = 12;
+const EDGE_LABEL_RIGHT_OFFSET = 18;
+const EDGE_LABEL_INSIDE_RIGHT_OFFSET = 14;
+const EDGE_LABEL_CHAR_PX = 6;
+const EDGE_LABEL_PAD_PX = 16;
+const EDGE_LABEL_HEIGHT_PX = 16;
+
 export const VisualResizerInner = memo(function VisualResizerInner({
 	imageId,
 	file,
@@ -309,6 +318,47 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 		? liveW > liveCrop.w || liveH > liveCrop.h
 		: liveW > originalWidth || liveH > originalHeight;
 
+	const widthLabel = cropModeActive ? `${liveCrop.w}px src` : `${liveW}px`;
+	const widthHalfEst = Math.ceil(
+		(widthLabel.length * EDGE_LABEL_CHAR_PX + EDGE_LABEL_PAD_PX) / 2,
+	);
+	const widthLabelX = clamp(
+		br.x + br.w / 2,
+		EDGE_LABEL_MARGIN + widthHalfEst,
+		Math.max(EDGE_LABEL_MARGIN + widthHalfEst, cSize.w - EDGE_LABEL_MARGIN - widthHalfEst),
+	);
+	const widthLabelMaxY = Math.max(
+		EDGE_LABEL_MARGIN,
+		cSize.h - EDGE_LABEL_MARGIN - EDGE_LABEL_HEIGHT_PX,
+	);
+	const widthLabelY =
+		br.y >= EDGE_LABEL_TOP_OFFSET + EDGE_LABEL_MARGIN
+			? clamp(br.y - EDGE_LABEL_TOP_OFFSET, EDGE_LABEL_MARGIN, widthLabelMaxY)
+			: clamp(br.y + EDGE_LABEL_TOP_INSIDE_OFFSET, EDGE_LABEL_MARGIN, widthLabelMaxY);
+
+	const heightLabel = cropModeActive ? `${liveCrop.h}px src` : `${liveH}px`;
+	const heightLabelEst = heightLabel.length * EDGE_LABEL_CHAR_PX + EDGE_LABEL_PAD_PX;
+	const heightLabelOutsideX = br.x + br.w + EDGE_LABEL_RIGHT_OFFSET;
+	const heightLabelAlign =
+		heightLabelOutsideX + heightLabelEst <= cSize.w - EDGE_LABEL_MARGIN ? 'start' : 'end';
+	const heightLabelX =
+		heightLabelAlign === 'start'
+			? Math.max(EDGE_LABEL_MARGIN, heightLabelOutsideX)
+			: clamp(
+					br.x + br.w - EDGE_LABEL_INSIDE_RIGHT_OFFSET,
+					EDGE_LABEL_MARGIN + heightLabelEst,
+					Math.max(EDGE_LABEL_MARGIN + heightLabelEst, cSize.w - EDGE_LABEL_MARGIN),
+				);
+	const heightLabelHalfH = EDGE_LABEL_HEIGHT_PX / 2;
+	const heightLabelY = clamp(
+		br.y + br.h / 2,
+		EDGE_LABEL_MARGIN + heightLabelHalfH,
+		Math.max(
+			EDGE_LABEL_MARGIN + heightLabelHalfH,
+			cSize.h - EDGE_LABEL_MARGIN - heightLabelHalfH,
+		),
+	);
+
 	let canvasCursor = 'default';
 	if (pinMode) canvasCursor = 'crosshair';
 	else if (spaceHeld) canvasCursor = isDragging ? 'grabbing' : 'grab';
@@ -395,17 +445,13 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 					/>
 				)}
 
+				<EdgeLabel value={widthLabel} axis="x" x={widthLabelX} y={widthLabelY} />
 				<EdgeLabel
-					value={cropModeActive ? `${liveCrop.w}px src` : `${liveW}px`}
-					axis="x"
-					x={br.x + br.w / 2}
-					y={br.y - 20}
-				/>
-				<EdgeLabel
-					value={cropModeActive ? `${liveCrop.h}px src` : `${liveH}px`}
+					value={heightLabel}
 					axis="y"
-					x={br.x + br.w + 8}
-					y={br.y + br.h / 2}
+					x={heightLabelX}
+					y={heightLabelY}
+					align={heightLabelAlign}
 				/>
 
 				{!pinMode && (

@@ -7,13 +7,19 @@ import {
 	MODEL_INFO,
 	MODE_INFO,
 	ORT_RUNTIME_INFO,
+	type BackdropAnalysis,
+	type BgModePrefs,
 	type BgProcessingPrefs,
 	type ClassicCutoutConfig,
 	type DeviceType,
 	type LockMaskValue,
+	type ModelType,
 	type PreviewBackdrop,
 	type RefinementConfig,
 	type RemovalMode,
+	type ResolvedRemovalMode,
+	type SoftAlphaBgMode,
+	type SoftAlphaConfig,
 	type WandConfig,
 	type WebGpuStatus,
 } from '../types';
@@ -23,8 +29,16 @@ export interface CacheMetaEntry {
 	size: number;
 }
 
-const VALID_MODES = new Set<RemovalMode>(['instant', 'isnet_quint8', 'isnet_fp16', 'isnet']);
+const VALID_MODES = new Set<RemovalMode>([
+	'auto',
+	'soft-alpha',
+	'instant',
+	'isnet_quint8',
+	'isnet_fp16',
+	'isnet',
+]);
 const VALID_BACKDROPS = new Set<PreviewBackdrop>(['checker', 'black', 'white', 'red']);
+const AI_PREFERENCE_ORDER: readonly ModelType[] = ['isnet', 'isnet_fp16', 'isnet_quint8'];
 
 function clampFinite(value: unknown, min: number, max: number, fallback: number): number {
 	if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
@@ -49,6 +63,68 @@ export function sanitizeClassicConfig(
 		removeHoles: typeof raw?.removeHoles === 'boolean' ? raw.removeHoles : defaults.removeHoles,
 		despillStrength: clampFinite(raw?.despillStrength, 0, 1, defaults.despillStrength),
 	};
+}
+
+export function sanitizeSoftAlphaConfig(
+	raw: Partial<SoftAlphaConfig> | undefined,
+	defaults: SoftAlphaConfig,
+): SoftAlphaConfig {
+	const bgMode: SoftAlphaBgMode =
+		raw?.bgMode === 0 || raw?.bgMode === 1 || raw?.bgMode === 2 ? raw.bgMode : defaults.bgMode;
+	return {
+		tolerance: clampFinite(raw?.tolerance, 0, 100, defaults.tolerance),
+		softness: clampFinite(raw?.softness, 0, 60, defaults.softness),
+		bgMode,
+	};
+}
+
+export function sanitizeBgModePrefs(raw: Partial<BgModePrefs>, defaults: BgModePrefs): BgModePrefs {
+	return {
+		mode: isRemovalMode(raw.mode) ? raw.mode : defaults.mode,
+		device: raw.device === 'cpu' || raw.device === 'gpu' ? raw.device : defaults.device,
+	};
+}
+
+export function parseBackdropAnalysis(raw: ArrayLike<number> | null | undefined): BackdropAnalysis {
+	if (!raw || raw.length < 6) {
+		return { mode: 2, whiteFraction: 0, borderMad: 0, bgColor: [0, 0, 0] };
+	}
+	const rawMode = raw[0];
+	const roundedMode =
+		typeof rawMode === 'number' && Number.isFinite(rawMode) ? Math.round(rawMode) : 2;
+	const mode = roundedMode === 0 || roundedMode === 1 ? roundedMode : 2;
+	const borderMad = raw[2];
+	return {
+		mode,
+		whiteFraction: clampFinite(raw[1], 0, 1, 0),
+		borderMad:
+			typeof borderMad === 'number' && Number.isFinite(borderMad)
+				? Math.max(0, borderMad)
+				: 0,
+		bgColor: [
+			clampInt(raw[3], 0, 255, 0),
+			clampInt(raw[4], 0, 255, 0),
+			clampInt(raw[5], 0, 255, 0),
+		],
+	};
+}
+
+export function pickPreferredAiModel(cachedModes: Partial<Record<ModelType, boolean>>): ModelType {
+	for (const candidate of AI_PREFERENCE_ORDER) {
+		if (cachedModes[candidate]) return candidate;
+	}
+	return 'isnet_quint8';
+}
+
+export function formatAutoDecision(resolvedMode: ResolvedRemovalMode): string {
+	if (resolvedMode === 'soft-alpha') {
+		return 'Auto → Soft Alpha (white/art backdrop · 0 MB)';
+	}
+	if (resolvedMode === 'instant') {
+		return 'Auto → Instant (studio/chroma backdrop · 0 MB)';
+	}
+	const meta = MODEL_INFO[resolvedMode];
+	return `Auto → ${meta.name} (photo backdrop · ${meta.size})`;
 }
 
 export function sanitizeRefinementConfig(
@@ -92,6 +168,7 @@ export function sanitizeBgProcessingPrefs(
 ): BgProcessingPrefs {
 	return {
 		classic: sanitizeClassicConfig(raw.classic, defaults.classic),
+		softAlpha: sanitizeSoftAlphaConfig(raw.softAlpha, defaults.softAlpha),
 		refinement: sanitizeRefinementConfig(raw.refinement, defaults.refinement),
 		wand: sanitizeWandConfig(raw.wand, defaults.wand),
 		previewBackdrop:
@@ -104,7 +181,7 @@ export function sanitizeBgProcessingPrefs(
 
 /**
  * Checks whether a removal mode's payload is cached in `model_meta` entries.
- * Instant mode requires zero downloads and is always ready.
+ * Local 0-MB modes require zero downloads and are always ready.
  * AI modes require both first and last sentinel chunks with positive byte size
  * so interrupted downloads are never misreported as cached.
  */
@@ -112,7 +189,7 @@ export function isModelCachedInMeta(
 	entries: readonly CacheMetaEntry[],
 	mode: RemovalMode,
 ): boolean {
-	if (mode === 'instant') return true;
+	if (mode === 'auto' || mode === 'soft-alpha' || mode === 'instant') return true;
 	const [firstHash, lastHash] = MODEL_INFO[mode].cacheSentinels;
 	let hasFirst = false;
 	let hasLast = false;
@@ -130,7 +207,8 @@ export function formatModeDownloadHint(
 	device: DeviceType,
 	cached: boolean,
 ): string {
-	if (mode === 'instant') return '0 MB · Instant local';
+	if (mode === 'auto') return '0 MB local (uses AI only for complex photos)';
+	if (mode === 'soft-alpha' || mode === 'instant') return '0 MB · Instant local';
 	if (cached) return 'Cached locally';
 	return `${MODE_INFO[mode].size} + ${ORT_RUNTIME_INFO[device].size} runtime`;
 }
@@ -292,6 +370,19 @@ export function shouldRefineClassicOutput(
 	return (
 		hasLocks ||
 		refinement.featherRadius > 0 ||
+		refinement.chokePx !== 0 ||
+		refinement.hardEdgeLogo ||
+		refinement.useSharedMatting
+	);
+}
+
+/** Returns true when `post_process_v2` adds work on top of `soft_alpha_remove_bg`. */
+export function shouldRefineSoftAlphaOutput(
+	refinement: RefinementConfig,
+	hasLocks: boolean,
+): boolean {
+	return (
+		hasLocks ||
 		refinement.chokePx !== 0 ||
 		refinement.hardEdgeLogo ||
 		refinement.useSharedMatting

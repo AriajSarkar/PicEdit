@@ -40,20 +40,36 @@ export const VisualCanvasLayers = memo(function VisualCanvasLayers({
 
 	return (
 		<>
-			<img
-				src={imageSrc}
-				alt=""
-				className="pointer-events-none absolute max-w-none"
-				style={{
-					left: ir.x,
-					top: ir.y,
-					width: ir.w,
-					height: ir.h,
-					opacity: cropModeActive || isResized ? 0.25 : 0,
-					filter: cropModeActive || isResized ? 'grayscale(0.35)' : undefined,
-				}}
-				draggable={false}
-			/>
+			{cropModeActive && (
+				<img
+					src={imageSrc}
+					alt=""
+					className="pointer-events-none absolute max-w-none"
+					style={{
+						left: ir.x,
+						top: ir.y,
+						width: ir.w,
+						height: ir.h,
+						opacity: 0.25,
+						filter: 'grayscale(0.35)',
+					}}
+					draggable={false}
+				/>
+			)}
+
+			{!cropModeActive && isResized && (
+				<div
+					className="pointer-events-none absolute"
+					style={{
+						left: ir.x,
+						top: ir.y,
+						width: ir.w,
+						height: ir.h,
+						border: '1px dashed rgba(255,255,255,0.18)',
+					}}
+					aria-hidden="true"
+				/>
+			)}
 
 			{cropModeActive && showHeatmap && <SaliencyOverlay heatmap={heatmap} imageRect={ir} />}
 

@@ -49,7 +49,7 @@ export const VisualResizerModal = memo(function VisualResizerModal({
 					animate={{ opacity: 1 }}
 					exit={{ opacity: 0 }}
 					transition={{ duration: 0.25 }}
-					className="fixed inset-0 z-50 flex items-center justify-center"
+					className="fixed inset-0 z-60 flex justify-center overflow-y-auto px-3 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-5"
 					style={{ backdropFilter: 'blur(12px)' }}
 					role="dialog"
 					aria-modal="true"
@@ -57,7 +57,7 @@ export const VisualResizerModal = memo(function VisualResizerModal({
 				>
 					{/* Backdrop */}
 					<motion.div
-						className="absolute inset-0 bg-black/70"
+						className="fixed inset-0 bg-black/70"
 						onClick={onClose}
 						initial={{ opacity: 0 }}
 						animate={{ opacity: 1 }}
@@ -71,7 +71,7 @@ export const VisualResizerModal = memo(function VisualResizerModal({
 						animate={{ opacity: 1, scale: 1, y: 0 }}
 						exit={{ opacity: 0, scale: 0.95, y: 16 }}
 						transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-						className="relative z-10 flex max-h-[94dvh] w-[96vw] max-w-5xl flex-col sm:w-[95vw]"
+						className="relative z-10 my-auto flex max-h-[92dvh] w-full max-w-5xl flex-col"
 					>
 						<h2 id={titleId} className="sr-only">
 							Visual Resizer
@@ -98,9 +98,7 @@ export const VisualResizerModal = memo(function VisualResizerModal({
 										d="M6 18L18 6M6 6l12 12"
 									/>
 								</svg>
-								<span className="hidden font-mono text-[10px] opacity-60 transition-opacity group-hover:opacity-100 sm:inline">
-									ESC
-								</span>
+								<span className="hidden font-mono text-[10px] sm:inline">ESC</span>
 							</button>
 						</div>
 

@@ -36,6 +36,12 @@ export interface MagicWandParams {
 	contiguous: boolean;
 }
 
+export interface SoftAlphaBgParams {
+	tolerance: number;
+	softness: number;
+	bgMode: 0 | 1 | 2;
+}
+
 export const DEFAULT_POST_PROCESSING_CONFIG: PostProcessingConfig = {
 	enabled: true,
 	guideRadius: 8,
@@ -100,6 +106,21 @@ export type PostProcessMessage =
 			width: number;
 			height: number;
 			params: MagicWandParams;
+	  }
+	| {
+			type: 'soft_alpha';
+			requestId: number;
+			rgba: ArrayBuffer;
+			width: number;
+			height: number;
+			params: SoftAlphaBgParams;
+	  }
+	| {
+			type: 'analyze_backdrop';
+			requestId: number;
+			rgba: ArrayBuffer;
+			width: number;
+			height: number;
 	  };
 
 export type PostProcessResult =
@@ -110,6 +131,11 @@ export type PostProcessResult =
 			rgba: ArrayBuffer;
 			width: number;
 			height: number;
+	  }
+	| {
+			type: 'analysis';
+			requestId: number;
+			stats: ArrayBuffer;
 	  }
 	| {
 			type: 'error';
