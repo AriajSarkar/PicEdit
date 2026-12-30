@@ -164,6 +164,7 @@ export function useBackgroundRemoval() {
 	const [lastResolvedMode, setLastResolvedMode] = useState<ResolvedRemovalMode | null>(null);
 	const [lastExecutionProvider, setLastExecutionProvider] =
 		useState<ModelExecutionProvider | null>(null);
+	const [lastWebGpuError, setLastWebGpuError] = useState<string | null>(null);
 	const [lastError, setLastError] = useState<string | null>(null);
 
 	const cachedModesRef = useRef<Record<RemovalMode, boolean>>(INITIAL_CACHE_MAP);
@@ -255,7 +256,11 @@ export function useBackgroundRemoval() {
 			myRunId: number,
 			signal: AbortSignal,
 			startedAt: number,
-		): Promise<{ maskRgba: RgbaBuffer; executionProvider: ModelExecutionProvider }> => {
+		): Promise<{
+			maskRgba: RgbaBuffer;
+			executionProvider: ModelExecutionProvider;
+			webGpuFallbackReason?: string;
+		}> => {
 			const alreadyCached = cachedModesRef.current[model];
 			const meta = MODEL_INFO[model];
 			const webGpuAvailable = device === 'gpu' ? await resolveWebGpuAvailable() : false;
@@ -336,6 +341,9 @@ export function useBackgroundRemoval() {
 			return {
 				maskRgba: { data: result.rgba, width: result.width, height: result.height },
 				executionProvider: result.executionProvider,
+				...(result.webGpuFallbackReason
+					? { webGpuFallbackReason: result.webGpuFallbackReason }
+					: {}),
 			};
 		},
 		[refreshCacheStatus, resolveWebGpuAvailable, updateProgress],
@@ -361,6 +369,8 @@ export function useBackgroundRemoval() {
 			const refinementCfg = options?.refinement ?? DEFAULT_REFINEMENT_CONFIG;
 			const lockMask = options?.lockMask ?? null;
 			setLastError(null);
+			setLastWebGpuError(null);
+			setLastExecutionProvider(null);
 			setIsProcessing(true);
 
 			try {
@@ -529,7 +539,11 @@ export function useBackgroundRemoval() {
 
 				if (cancelledRef.current || myRunId !== runIdRef.current) return null;
 
-				const { maskRgba: rawMask, executionProvider } = await runAiInference(
+				const {
+					maskRgba: rawMask,
+					executionProvider,
+					webGpuFallbackReason,
+				} = await runAiInference(
 					inputForAi,
 					device,
 					effectiveMode,
@@ -538,6 +552,7 @@ export function useBackgroundRemoval() {
 					t0,
 				);
 				setLastExecutionProvider(executionProvider);
+				setLastWebGpuError(webGpuFallbackReason ?? null);
 				if (cancelledRef.current || myRunId !== runIdRef.current) return null;
 
 				// ── Stage 3: Upsample mask to working resolution + post_process_v3 ─
@@ -721,6 +736,7 @@ export function useBackgroundRemoval() {
 		setLastAutoDecision(null);
 		setLastResolvedMode(null);
 		setLastExecutionProvider(null);
+		setLastWebGpuError(null);
 		setLastError(null);
 	}, []);
 
@@ -738,6 +754,7 @@ export function useBackgroundRemoval() {
 		lastAutoDecision,
 		lastResolvedMode,
 		lastExecutionProvider,
+		lastWebGpuError,
 		lastError,
 		clearAutoDecision,
 		progressStore,

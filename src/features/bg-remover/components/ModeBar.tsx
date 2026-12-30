@@ -18,6 +18,7 @@ interface ModeBarProps {
 	cachedModes: Record<RemovalMode, boolean>;
 	webGpuStatus: WebGpuStatus;
 	executionProvider?: ModelExecutionProvider | null;
+	webGpuFallbackReason?: string | null;
 	autoDecision?: string | null;
 	disabled?: boolean;
 }
@@ -30,16 +31,26 @@ export const ModeBar = memo(function ModeBar({
 	cachedModes,
 	webGpuStatus,
 	executionProvider = null,
+	webGpuFallbackReason = null,
 	autoDecision = null,
 	disabled = false,
 }: ModeBarProps) {
 	const isAi = MODE_INFO[mode].isAi;
 	const showDeviceControls = isAi || mode === 'auto';
-	const showCpuFallback =
+	const webGpuUnavailable =
+		showDeviceControls && device === 'gpu' && webGpuStatus === 'unavailable';
+	const runtimeFallback =
 		showDeviceControls &&
-		((device === 'gpu' && webGpuStatus === 'unavailable') ||
-			(device === 'gpu' && executionProvider === 'wasm'));
+		device === 'gpu' &&
+		webGpuStatus === 'available' &&
+		executionProvider === 'wasm';
+	const showCpuFallback = webGpuUnavailable || runtimeFallback;
 	const showCpuModelNotice = showCpuFallback || (showDeviceControls && device === 'cpu');
+	const cpuNoticeText = webGpuUnavailable
+		? 'WebGPU is unavailable in this browser — using CPU lite models. Open in a WebGPU-enabled browser (Chrome/Edge) for Ultra AI (BiRefNet-lite).'
+		: runtimeFallback
+			? 'WebGPU fell back to CPU WASM on the last run — check the console warning or click Re-process to retry.'
+			: 'CPU mode uses lite models. Switch to GPU for WebGPU-accelerated Ultra AI (BiRefNet-lite).';
 	const runtimeBadgeLabel =
 		executionProvider === 'webgpu'
 			? 'WebGPU'
@@ -116,7 +127,9 @@ export const ModeBar = memo(function ModeBar({
 								}`}
 								title={
 									showCpuFallback
-										? 'WebGPU unavailable or fell back — running on CPU WASM'
+										? webGpuFallbackReason
+											? `WebGPU fallback reason: ${webGpuFallbackReason}`
+											: 'WebGPU unavailable or fell back — running on CPU WASM'
 										: `Active compute backend: ${runtimeBadgeLabel}`
 								}
 							>
@@ -152,17 +165,16 @@ export const ModeBar = memo(function ModeBar({
 			{showCpuModelNotice && (
 				<p
 					role="note"
+					title={
+						runtimeFallback && webGpuFallbackReason ? webGpuFallbackReason : undefined
+					}
 					className="border-warning/30 bg-warning/10 text-warning inline-flex flex-wrap items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] leading-snug font-medium"
 				>
 					<span
 						className="bg-warning h-1.5 w-1.5 shrink-0 rounded-full"
 						aria-hidden="true"
 					/>
-					<span>
-						WebGPU is unavailable in this browser — using CPU lite models. Enable GPU /
-						WebGPU (Linux Chrome: chrome://flags/#enable-unsafe-webgpu) for Ultra AI
-						(BiRefNet-lite).
-					</span>
+					<span>{cpuNoticeText}</span>
 				</p>
 			)}
 

@@ -132,6 +132,7 @@ export function BgRemoverWorkspace() {
 		lastAutoDecision,
 		lastResolvedMode,
 		lastExecutionProvider,
+		lastWebGpuError,
 		lastError,
 		clearAutoDecision,
 		progressStore,
@@ -485,6 +486,7 @@ export function BgRemoverWorkspace() {
 							cachedModes={cachedModes}
 							webGpuStatus={webGpuStatus}
 							executionProvider={lastExecutionProvider}
+							webGpuFallbackReason={lastWebGpuError}
 							autoDecision={lastAutoDecision}
 							disabled={isProcessing}
 						/>

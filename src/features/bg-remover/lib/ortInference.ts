@@ -44,6 +44,26 @@ export interface OrtInferenceResult {
 	inputWidth: number;
 	inputHeight: number;
 	elapsedMs: number;
+	webGpuFallbackReason?: string;
+}
+
+export interface WebGpuAdapterLike {
+	features?: { has?: (feature: string) => boolean };
+	info?: { isFallbackAdapter?: boolean };
+	isFallbackAdapter?: boolean;
+	limits?: object;
+	requestDevice?: unknown;
+}
+
+export interface WebGpuApiLike {
+	requestAdapter?: (options?: {
+		powerPreference?: 'low-power' | 'high-performance';
+	}) => Promise<WebGpuAdapterLike | null>;
+}
+
+export interface WebGpuProbeResult {
+	adapter: WebGpuAdapterLike | null;
+	hasShaderF16: boolean;
 }
 
 type OrtModule = typeof OrtTypes;
@@ -56,6 +76,7 @@ interface ActiveSession {
 }
 
 let activeSession: ActiveSession | null = null;
+let cachedWebGpuProbe: WebGpuProbeResult | null = null;
 
 /**
  * Resolves `ort.env.wasm.wasmPaths` for both root `/` (Vercel/dev) and
@@ -89,17 +110,64 @@ function checkAborted(signal?: AbortSignal): void {
 	}
 }
 
-export async function detectWebGpuSupport(): Promise<boolean> {
-	if (typeof navigator === 'undefined') return false;
-	const gpu = (navigator as Navigator & { gpu?: { requestAdapter?: () => Promise<unknown> } })
-		.gpu;
-	if (!gpu || typeof gpu.requestAdapter !== 'function') return false;
-	try {
-		const adapter = await gpu.requestAdapter();
-		return adapter !== null;
-	} catch {
-		return false;
+function isFallbackAdapter(adapter: WebGpuAdapterLike): boolean {
+	return Boolean(adapter.isFallbackAdapter || adapter.info?.isFallbackAdapter);
+}
+
+/**
+ * Probes WebGPU power preferences and prefers a non-fallback adapter with `shader-f16`
+ * (critical on hybrid Optimus laptops where one GPU exposes `shader-f16` and the other does not).
+ */
+export async function selectWebGpuAdapter(gpu: WebGpuApiLike): Promise<WebGpuProbeResult> {
+	if (typeof gpu.requestAdapter !== 'function') {
+		return { adapter: null, hasShaderF16: false };
 	}
+	const attempts: Array<{ powerPreference?: 'low-power' | 'high-performance' } | undefined> = [
+		{ powerPreference: 'low-power' },
+		{ powerPreference: 'high-performance' },
+		undefined,
+	];
+	let firstHardware: WebGpuAdapterLike | null = null;
+	let firstAny: WebGpuAdapterLike | null = null;
+
+	for (const options of attempts) {
+		let adapter: WebGpuAdapterLike | null = null;
+		try {
+			adapter = await gpu.requestAdapter(options);
+		} catch {
+			continue;
+		}
+		if (!adapter) continue;
+		if (!firstAny) firstAny = adapter;
+		const fallback = isFallbackAdapter(adapter);
+		if (!fallback && !firstHardware) firstHardware = adapter;
+		if (!fallback && adapter.features?.has?.('shader-f16')) {
+			return { adapter, hasShaderF16: true };
+		}
+	}
+
+	const chosen = firstHardware ?? firstAny;
+	return {
+		adapter: chosen,
+		hasShaderF16: Boolean(chosen?.features?.has?.('shader-f16')),
+	};
+}
+
+async function probeWebGpuAdapter(): Promise<WebGpuProbeResult> {
+	if (cachedWebGpuProbe?.adapter) return cachedWebGpuProbe;
+	if (typeof navigator === 'undefined') return { adapter: null, hasShaderF16: false };
+	const gpu = (navigator as Navigator & { gpu?: WebGpuApiLike }).gpu;
+	if (!gpu || typeof gpu.requestAdapter !== 'function') {
+		return { adapter: null, hasShaderF16: false };
+	}
+	const probe = await selectWebGpuAdapter(gpu);
+	if (probe.adapter) cachedWebGpuProbe = probe;
+	return probe;
+}
+
+export async function detectWebGpuSupport(): Promise<boolean> {
+	const probe = await probeWebGpuAdapter();
+	return probe.adapter !== null;
 }
 
 function resizeRgbaWithCanvas(
@@ -191,6 +259,23 @@ export async function releaseOrtSessions(): Promise<void> {
 	}
 }
 
+function applyPreferredWebGpuAdapter(ort: OrtModule, adapter: WebGpuAdapterLike | null): void {
+	if (
+		!adapter ||
+		typeof adapter.limits !== 'object' ||
+		adapter.limits === null ||
+		typeof adapter.features !== 'object' ||
+		adapter.features === null ||
+		typeof adapter.requestDevice !== 'function'
+	) {
+		return;
+	}
+	// ORT locks `env.webgpu.adapter` non-writable after the first successful WebGPU init.
+	const desc = Object.getOwnPropertyDescriptor(ort.env.webgpu, 'adapter');
+	if (desc && desc.writable === false) return;
+	(ort.env.webgpu as unknown as { adapter: WebGpuAdapterLike }).adapter = adapter;
+}
+
 async function getOrCreateSession(
 	model: ModelType,
 	modelBytes: ArrayBuffer,
@@ -207,6 +292,10 @@ async function getOrCreateSession(
 	const spec = getModelSpec(model);
 	const isHeavyFp16OnCpu = provider === 'wasm' && spec.webGpuRecommended;
 	configureOrtEnv(ort, wasmBasePath, isHeavyFp16OnCpu);
+	if (provider === 'webgpu') {
+		const probe = await probeWebGpuAdapter();
+		applyPreferredWebGpuAdapter(ort, probe.adapter);
+	}
 
 	// Copy view avoids detaching caller's cached ArrayBuffer.
 	const bytes = new Uint8Array(modelBytes);
@@ -278,6 +367,7 @@ export async function runOrtBackgroundRemoval(
 	const providers: ModelExecutionProvider[] = wantWebGpu ? ['webgpu', 'wasm'] : ['wasm'];
 
 	let lastError: unknown = null;
+	let webGpuFallbackReason: string | undefined;
 	for (const provider of providers) {
 		checkAborted(signal);
 		let inputTensor: OrtTypes.Tensor | null = null;
@@ -336,18 +426,27 @@ export async function runOrtBackgroundRemoval(
 				inputWidth: inputDims.width,
 				inputHeight: inputDims.height,
 				elapsedMs: Date.now() - startedAt,
+				...(webGpuFallbackReason ? { webGpuFallbackReason } : {}),
 			};
 		} catch (err) {
 			if (signal?.aborted) throw err;
 			await releaseOrtSessions();
 			lastError = formatOrtError(err, spec.label, provider);
 			if (provider === 'webgpu') {
+				const detail = err instanceof Error ? err.message : String(err);
+				webGpuFallbackReason = detail;
+				console.warn(
+					`[ort-inference] WebGPU failed for ${model}, falling back to CPU WASM:`,
+					err,
+				);
 				recordDiagnostic(
 					'warn',
 					'ort-inference',
 					'WebGPU failed; falling back to WASM CPU',
 					{
 						model,
+						error: detail,
+						hasShaderF16: cachedWebGpuProbe?.hasShaderF16 ?? null,
 					},
 				);
 				onStatus?.('WebGPU failed — falling back to WASM CPU...');

@@ -6,7 +6,12 @@ import {
 	isPermissiveLicense,
 	MODEL_REGISTRY,
 } from '../modelRegistry';
-import { ORT_CDN_WASM_PATHS, resolveOrtWasmPaths } from '../ortInference';
+import {
+	ORT_CDN_WASM_PATHS,
+	resolveOrtWasmPaths,
+	selectWebGpuAdapter,
+	type WebGpuAdapterLike,
+} from '../ortInference';
 
 const SHA1_RE = /^[0-9a-f]{40}$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
@@ -77,5 +82,49 @@ describe('ORT wasmPaths resolution', () => {
 		expect(resolveOrtWasmPaths('/wasm/ort/', '/PicEdit')).toBe('/PicEdit/wasm/ort/');
 		expect(resolveOrtWasmPaths('wasm/ort', '/PicEdit/')).toBe('/PicEdit/wasm/ort/');
 		expect(resolveOrtWasmPaths('https://example.com/ort')).toBe('https://example.com/ort/');
+	});
+});
+
+describe('WebGPU adapter selection', () => {
+	function makeAdapter(opts: { f16?: boolean; fallback?: boolean }): WebGpuAdapterLike {
+		return {
+			features: { has: (feature) => feature === 'shader-f16' && Boolean(opts.f16) },
+			info: { isFallbackAdapter: Boolean(opts.fallback) },
+			limits: {},
+			requestDevice: () => Promise.resolve({}),
+		};
+	}
+
+	test('prefers low-power shader-f16 adapter on hybrid Optimus GPUs', async () => {
+		const intelF16 = makeAdapter({ f16: true });
+		const nvidiaNoF16 = makeAdapter({ f16: false });
+		const result = await selectWebGpuAdapter({
+			requestAdapter: async (options) =>
+				options?.powerPreference === 'low-power' ? intelF16 : nvidiaNoF16,
+		});
+		expect(result.adapter).toBe(intelF16);
+		expect(result.hasShaderF16).toBe(true);
+	});
+
+	test('picks high-performance shader-f16 adapter when low-power lacks shader-f16', async () => {
+		const igpuNoF16 = makeAdapter({ f16: false });
+		const dgpuF16 = makeAdapter({ f16: true });
+		const result = await selectWebGpuAdapter({
+			requestAdapter: async (options) =>
+				options?.powerPreference === 'low-power' ? igpuNoF16 : dgpuF16,
+		});
+		expect(result.adapter).toBe(dgpuF16);
+		expect(result.hasShaderF16).toBe(true);
+	});
+
+	test('falls back to hardware adapter without shader-f16 when none exposes f16', async () => {
+		const software = makeAdapter({ f16: true, fallback: true });
+		const hardware = makeAdapter({ f16: false, fallback: false });
+		const result = await selectWebGpuAdapter({
+			requestAdapter: async (options) =>
+				options?.powerPreference === 'low-power' ? software : hardware,
+		});
+		expect(result.adapter).toBe(hardware);
+		expect(result.hasShaderF16).toBe(false);
 	});
 });

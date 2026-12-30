@@ -166,9 +166,9 @@ export const ModePicker = memo(function ModePicker({
 						aria-hidden="true"
 					/>
 					<span>
-						WebGPU is unavailable in this browser — using CPU lite models. Enable GPU /
-						WebGPU (Linux Chrome: chrome://flags/#enable-unsafe-webgpu) for Ultra AI
-						(BiRefNet-lite).
+						{showCpuFallback
+							? 'WebGPU is unavailable in this browser — using CPU lite models. Open in a WebGPU-enabled browser (Chrome/Edge) for Ultra AI (BiRefNet-lite).'
+							: 'CPU mode uses lite models. Switch to GPU for WebGPU-accelerated Ultra AI (BiRefNet-lite).'}
 					</span>
 				</p>
 			)}
