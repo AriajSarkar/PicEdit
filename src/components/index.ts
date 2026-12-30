@@ -6,6 +6,7 @@ export { CancelButton } from './CancelButton';
 export { ComparisonResults } from './ComparisonResults';
 export { DiagnosticsDrawer } from './DiagnosticsDrawer';
 export type { DiagnosticsDrawerProps } from './DiagnosticsDrawer';
+export { DiagnosticsShortcut } from './DiagnosticsShortcut';
 export { DownloadButton } from './DownloadButton';
 export { ErrorBoundary } from './ErrorBoundary';
 export type { ErrorBoundaryProps } from './ErrorBoundary';

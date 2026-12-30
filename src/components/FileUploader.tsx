@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useRef, useState, memo } from 'react';
-import { motion } from 'motion/react';
 
 function matchesAcceptedFile(accept: string, file: File): boolean {
 	const rules = accept
@@ -109,21 +108,29 @@ export const FileUploader = memo(function FileUploader({
 	);
 
 	return (
-		<motion.div
+		<div
+			role="button"
+			aria-label={title}
+			aria-disabled={disabled || undefined}
 			onClick={() => !disabled && inputRef.current?.click()}
+			onKeyDown={(e) => {
+				if (disabled) return;
+				if (e.key === 'Enter' || e.key === ' ') {
+					e.preventDefault();
+					inputRef.current?.click();
+				}
+			}}
 			onDrop={handleDrop}
 			onDragOver={handleDragOver}
 			onDragLeave={() => setIsDragging(false)}
 			onPaste={handlePaste}
-			tabIndex={0}
+			tabIndex={disabled ? -1 : 0}
 			style={{ minHeight }}
 			className={`group focus:ring-accent/50 relative flex w-full cursor-pointer flex-col items-center justify-center overflow-hidden rounded-2xl border-2 border-dashed px-2 py-8 transition-all duration-200 focus:ring-2 focus:outline-none sm:px-4 sm:py-10 ${
 				isDragging
 					? `border-accent bg-accent/10 shadow-[0_0_30px_rgba(168,87,62,0.12)]`
 					: 'border-border hover:border-accent/40 bg-elevated/50'
 			} ${disabled ? 'pointer-events-none opacity-50' : ''} ${accentClass ?? ''} `}
-			initial={{ opacity: 0, y: 20 }}
-			animate={{ opacity: 1, y: 0 }}
 		>
 			<input
 				ref={inputRef}
@@ -200,6 +207,6 @@ export const FileUploader = memo(function FileUploader({
 					)}
 				</div>
 			)}
-		</motion.div>
+		</div>
 	);
 });

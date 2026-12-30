@@ -32,7 +32,7 @@ src/components/            -> shared UI components (no feature imports)
 src/hooks/                 -> shared React hooks only (useBatchProcessor, usePersistedConfig, useCanShareFiles)
 src/lib/                   -> shared pure utilities only (no React hooks or JSX)
 src/types/                 -> shared TypeScript contracts (batch.ts, comparison.ts, wasm.ts, ...)
-wasm/                      -> Rust workspace (5 active crates: pre-refinement, post-refinement, compressor, resizer, converter)
+wasm/                      -> Rust workspace (6 active crates: pre-refinement, post-refinement, compressor, resizer, converter, scanner)
 scripts/                   -> Bun/ESM scripts (wasm-hash, fetch-wasm, build-wasm, format, preview)
 ```
 
@@ -43,6 +43,7 @@ Strict dependency rules:
 - **No `lib/` -> `hooks/` inversion**: shared batch types live in `src/types/batch.ts`.
 - **File size target**: `<= 300` LOC per file; split before exceeding `500` LOC.
 - **Barrels**: prefer barrel exports (`index.ts`) across `src/lib/`, `src/hooks/`, `src/components/`, `src/types/`, and `src/features/<tool>/`.
+- **Unit tests**: place `*.test.ts` files inside a `tests/` subfolder (e.g., `src/lib/tests/*.test.ts`, `src/features/<tool>/lib/tests/*.test.ts`), never directly beside source modules.
 
 ## Framework & Styling Conventions
 
@@ -61,8 +62,8 @@ Strict dependency rules:
 
 ## Rust & WASM Pipeline
 
-Active crates in `wasm/Cargo.toml`: `pre-refinement`, `post-refinement`, `compressor`, `resizer`, `converter`.
-- `wasm/Cargo.toml` defines strict `[workspace.lints]` (`unsafe_code = "deny"`, `clippy::all = "deny"`, `clippy::pedantic = "warn"`). Opt crates in via `[lints] workspace = true` as pre-existing clippy warnings are cleaned up.
+Active crates in `wasm/Cargo.toml`: `pre-refinement`, `post-refinement`, `compressor`, `resizer`, `converter`, `scanner`.
+- `wasm/Cargo.toml` defines strict `[workspace.lints]` (`unsafe_code = "deny"`, `clippy::all = "deny"`, `clippy::pedantic = "warn"`). All 6 crates opt in via `[lints] workspace = true`.
 - `scripts/wasm-hash.mjs` computes a deterministic 12-char SHA-256 tag (`wasm-<hash12>`) over workspace manifests, lockfile, Rust sources, `scripts/build-wasm.mjs`, and pinned toolchain versions.
 - `scripts/build-wasm.mjs` compiles each crate into staging `wasm/<crate>/pkg` with `--no-gitignore --no-pack` and copies **only** `*.wasm`, `*.js`, and `*.d.ts` into `public/wasm/<crate>/` (never allow `.gitignore` inside `public/wasm/`).
 - `scripts/fetch-wasm.mjs` downloads and SHA-256 verifies `picedit-wasm-<hash12>.tar.gz` from GitHub Releases (falls back to local Rust build when installed; fails loudly when `CI=true` and missing).
@@ -80,7 +81,7 @@ PAGES_BASE_PATH=/PicEdit bun run build:next   # verify GH Pages subpath build
 bun run fetch:wasm          # download/verify hash-tagged WASM (or local Rust fallback)
 bun run build:wasm          # build active crates locally into public/wasm/
 bun run format              # auto-format web + Rust
-bun test --coverage         # TS/JS unit test coverage (pure src/lib/ suites)
+bun test --coverage         # TS/JS unit test coverage (all tests/ suites)
 
 # Rust / WASM checks & coverage (when touching wasm/)
 cargo fmt --manifest-path wasm/Cargo.toml --all -- --check

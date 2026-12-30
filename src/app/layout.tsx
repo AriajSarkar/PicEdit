@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { Outfit, Fira_Code } from 'next/font/google';
+import { DiagnosticsShortcut } from '@/components/DiagnosticsShortcut';
 import './globals.css';
 
 const outfit = Outfit({
@@ -170,6 +171,7 @@ export default function RootLayout({
 			</head>
 			<body className={`${outfit.variable} ${firaCode.variable} antialiased`}>
 				{children}
+				<DiagnosticsShortcut />
 			</body>
 		</html>
 	);

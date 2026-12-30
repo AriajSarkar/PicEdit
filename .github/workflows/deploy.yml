@@ -85,6 +85,7 @@ jobs:
             out/wasm/compressor/compressor_bg.wasm
             out/wasm/resizer/resizer_bg.wasm
             out/wasm/converter/converter_bg.wasm
+            out/wasm/scanner/scanner_bg.wasm
           "
           for file in $REQUIRED; do
             if [ ! -f "$file" ]; then

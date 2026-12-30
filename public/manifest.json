@@ -45,6 +45,22 @@
 			"purpose": "any"
 		}
 	],
+	"screenshots": [
+		{
+			"src": "screenshots/wide.png",
+			"sizes": "1280x720",
+			"type": "image/png",
+			"form_factor": "wide",
+			"label": "PicEdit landing studio with four browser-native image tools"
+		},
+		{
+			"src": "screenshots/narrow.png",
+			"sizes": "412x915",
+			"type": "image/png",
+			"form_factor": "narrow",
+			"label": "PicEdit Format Converter and PDF Creator on mobile"
+		}
+	],
 	"shortcuts": [
 		{
 			"name": "Images to PDF",

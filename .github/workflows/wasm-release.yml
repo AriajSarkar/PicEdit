@@ -92,7 +92,7 @@ jobs:
             exit 1
           fi
 
-          CRATES="pre-refinement post-refinement compressor resizer converter"
+          CRATES="pre-refinement post-refinement compressor resizer converter scanner"
           for crate in $CRATES; do
             mod="${crate//-/_}"
             test -f "public/wasm/${crate}/${mod}_bg.wasm"
@@ -108,7 +108,8 @@ jobs:
             post-refinement \
             compressor \
             resizer \
-            converter
+            converter \
+            scanner
 
           (cd dist-wasm && sha256sum "picedit-wasm-${WASM_HASH}.tar.gz" > "picedit-wasm-${WASM_HASH}.sha256")
 
@@ -116,7 +117,7 @@ jobs:
             import { createHash } from "crypto";
             import { readdirSync, readFileSync, writeFileSync } from "fs";
             import { resolve } from "path";
-            const crates = ["pre-refinement", "post-refinement", "compressor", "resizer", "converter"];
+            const crates = ["pre-refinement", "post-refinement", "compressor", "resizer", "converter", "scanner"];
             const entries = {};
             for (const crate of crates) {
               const dir = resolve("public/wasm", crate);
