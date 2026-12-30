@@ -39,6 +39,7 @@ export const ModeBar = memo(function ModeBar({
 		showDeviceControls &&
 		((device === 'gpu' && webGpuStatus === 'unavailable') ||
 			(device === 'gpu' && executionProvider === 'wasm'));
+	const showCpuModelNotice = showCpuFallback || (showDeviceControls && device === 'cpu');
 	const runtimeBadgeLabel =
 		executionProvider === 'webgpu'
 			? 'WebGPU'
@@ -140,6 +141,22 @@ export const ModeBar = memo(function ModeBar({
 					</div>
 				)}
 			</div>
+
+			{showCpuModelNotice && (
+				<p
+					role="note"
+					className="border-warning/30 bg-warning/10 text-warning inline-flex flex-wrap items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] leading-snug font-medium"
+				>
+					<span
+						className="bg-warning h-1.5 w-1.5 shrink-0 rounded-full"
+						aria-hidden="true"
+					/>
+					<span>
+						CPU mode uses lite models. Open in Chrome or Edge with WebGPU for Ultra AI
+						(BiRefNet-lite) and sharper cutouts.
+					</span>
+				</p>
+			)}
 
 			{autoDecision && (
 				<p className="text-accent-text flex items-center gap-1.5 px-1 text-[11px] font-medium">
