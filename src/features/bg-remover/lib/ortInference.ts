@@ -152,14 +152,24 @@ function resizeRgbaWithCanvas(
 	}
 }
 
-function configureOrtEnv(ort: OrtModule, wasmBasePath?: string): void {
+function configureOrtEnv(ort: OrtModule, wasmBasePath?: string, singleThreadSafe = false): void {
 	ort.env.wasm.wasmPaths = resolveOrtWasmPaths(wasmBasePath);
 	ort.env.wasm.proxy = false;
 	// Suppress benign `[W:onnxruntime:]` constant-folding warnings on CPU fallback.
 	ort.env.logLevel = 'error';
 	const isolated = typeof self !== 'undefined' && self.crossOriginIsolated;
 	const hw = typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 2 : 1;
-	ort.env.wasm.numThreads = isolated ? Math.min(Math.max(1, hw), 4) : 1;
+	ort.env.wasm.numThreads = !singleThreadSafe && isolated ? Math.min(Math.max(1, hw), 4) : 1;
+}
+
+function formatOrtError(err: unknown, modelLabel: string, provider: ModelExecutionProvider): Error {
+	const raw = err instanceof Error ? err.message : String(err);
+	if (/^\d{5,}$/.test(raw.trim())) {
+		return new Error(
+			`${modelLabel} hit a WASM runtime error on ${provider === 'webgpu' ? 'WebGPU' : 'CPU WASM'} (likely FP16 memory/kernel limit in this browser). Try Portrait AI (6.3 MiB) or Fast AI (4.4 MiB), or enable WebGPU in Chrome/Edge.`,
+		);
+	}
+	return err instanceof Error ? err : new Error(raw);
 }
 
 async function loadOrtBackend(provider: ModelExecutionProvider): Promise<OrtModule> {
@@ -194,13 +204,16 @@ async function getOrCreateSession(
 
 	await releaseOrtSessions();
 	const ort = await loadOrtBackend(provider);
-	configureOrtEnv(ort, wasmBasePath);
+	const spec = getModelSpec(model);
+	const isHeavyFp16OnCpu = provider === 'wasm' && spec.webGpuRecommended;
+	configureOrtEnv(ort, wasmBasePath, isHeavyFp16OnCpu);
 
 	// Copy view avoids detaching caller's cached ArrayBuffer.
 	const bytes = new Uint8Array(modelBytes);
 	const session = await ort.InferenceSession.create(bytes, {
 		executionProviders: [provider],
-		graphOptimizationLevel: 'all',
+		// Avoid aggressive constant-folding of FP16 WebGPU graphs on CPU WASM.
+		graphOptimizationLevel: isHeavyFp16OnCpu ? 'basic' : 'all',
 		logSeverityLevel: 3,
 	});
 
@@ -326,7 +339,8 @@ export async function runOrtBackgroundRemoval(
 			};
 		} catch (err) {
 			if (signal?.aborted) throw err;
-			lastError = err;
+			await releaseOrtSessions();
+			lastError = formatOrtError(err, spec.label, provider);
 			if (provider === 'webgpu') {
 				recordDiagnostic(
 					'warn',

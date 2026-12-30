@@ -142,9 +142,9 @@ export function pickAutoAiModel(
 ): ModelType {
 	if (webGpuAvailable && cachedModes.birefnet_lite) return 'birefnet_lite';
 	if (portraitHint && cachedModes.modnet) return 'modnet';
-	if (cachedModes.birefnet_lite) return 'birefnet_lite';
 	if (cachedModes.modnet) return 'modnet';
 	if (cachedModes.u2netp) return 'u2netp';
+	if (cachedModes.birefnet_lite) return 'birefnet_lite';
 	return portraitHint ? 'modnet' : 'u2netp';
 }
 
