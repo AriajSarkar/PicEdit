@@ -49,7 +49,7 @@ export const FloatingHUD = memo(function FloatingHUD({
 								</span>
 								<div className="h-3 w-px bg-white/10" />
 								<span
-									className={`font-mono text-[10px] ${isUpscale ? 'text-amber-400/80' : 'text-emerald-400/80'}`}
+									className={`font-mono text-[10px] ${isUpscale ? 'text-warning' : 'text-success'}`}
 								>
 									{pctW}&times;{pctH}%
 								</span>

@@ -1,57 +1,67 @@
 'use client';
 
-import { type ImageInfo, type EditorState } from '@/types';
+import { memo } from 'react';
 import { formatBytes } from '@/lib/imageUtils';
-// shared utility, now at @/lib/imageUtils
 
 interface ImageInfoBarProps {
-	imageInfo: ImageInfo;
-	state: EditorState;
+	outputWidth: number;
+	outputHeight: number;
+	fileSize: number;
+	fileName: string;
 	estimatedSize: number;
 	onNewImage: () => void;
 }
 
-export function ImageInfoBar({ imageInfo, state, estimatedSize, onNewImage }: ImageInfoBarProps) {
-	const outputWidth = state.compressionEnabled
-		? Math.round((state.width || state.originalWidth) * state.compressionScale)
-		: state.width || state.originalWidth;
-
-	const outputHeight = state.compressionEnabled
-		? Math.round((state.height || state.originalHeight) * state.compressionScale)
-		: state.height || state.originalHeight;
-
+export const ImageInfoBar = memo(function ImageInfoBar({
+	outputWidth,
+	outputHeight,
+	fileSize,
+	fileName,
+	estimatedSize,
+	onNewImage,
+}: ImageInfoBarProps) {
 	const compressionPercent =
-		imageInfo.fileSize > 0 && estimatedSize < imageInfo.fileSize
-			? Math.round((1 - estimatedSize / imageInfo.fileSize) * 100)
+		fileSize > 0 && estimatedSize < fileSize
+			? Math.round((1 - estimatedSize / fileSize) * 100)
 			: 0;
 
 	return (
-		<div className="bg-surface border-border flex items-center justify-between border-t px-4 py-3">
-			<div className="flex items-center gap-4 text-xs">
-				<span className="text-muted font-mono">
+		<div className="bg-surface border-border flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3">
+			<div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+				<span className="text-muted font-mono tabular-nums">
 					{outputWidth} × {outputHeight}
 				</span>
-				<span className="h-3 w-px bg-white/10" />
-				<span className="text-secondary font-mono font-medium">
+				<span className="h-3 w-px bg-white/10" aria-hidden="true" />
+				<span className="text-secondary font-mono font-medium tabular-nums">
 					{formatBytes(estimatedSize)}
 				</span>
 				{compressionPercent > 0 && (
-					<span className="font-medium text-emerald-400">-{compressionPercent}%</span>
+					<span className="text-success font-medium tabular-nums">
+						-{compressionPercent}%
+					</span>
 				)}
-				{imageInfo.fileName && (
+				{fileName && (
 					<>
-						<span className="h-3 w-px bg-white/10" />
-						<span className="text-muted max-w-37.5 truncate">{imageInfo.fileName}</span>
+						<span className="h-3 w-px bg-white/10" aria-hidden="true" />
+						<span className="text-muted max-w-37.5 truncate" title={fileName}>
+							{fileName}
+						</span>
 					</>
 				)}
 			</div>
 
-			{/* Prominent New Image Button */}
 			<button
+				type="button"
 				onClick={onNewImage}
-				className="flex items-center gap-2 rounded-lg border border-white/10 bg-white/10 px-4 py-2 text-sm font-medium text-white transition-all hover:bg-white/20"
+				className="bg-elevated border-border hover:border-border-light hover:bg-surface-hover text-foreground inline-flex min-h-10 shrink-0 items-center gap-2 rounded-lg border px-3.5 py-1.5 text-xs font-medium transition-colors sm:min-h-9"
 			>
-				<svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+				<svg
+					className="h-3.5 w-3.5"
+					fill="none"
+					stroke="currentColor"
+					viewBox="0 0 24 24"
+					aria-hidden="true"
+				>
 					<path
 						strokeLinecap="round"
 						strokeLinejoin="round"
@@ -63,4 +73,4 @@ export function ImageInfoBar({ imageInfo, state, estimatedSize, onNewImage }: Im
 			</button>
 		</div>
 	);
-}
+});

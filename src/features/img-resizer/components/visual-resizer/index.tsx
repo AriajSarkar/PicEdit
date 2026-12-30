@@ -18,6 +18,8 @@ export const VisualResizer = memo(function VisualResizer({
 	disabled = false,
 	perImageDims,
 	viewStateCache,
+	onClose,
+	fillHeight = false,
 }: VisualResizerProps) {
 	const item = items[selectedIndex];
 	if (!item) return null;
@@ -50,6 +52,8 @@ export const VisualResizer = memo(function VisualResizer({
 			selectedIndex={selectedIndex}
 			onSelectIndex={onSelectIndex}
 			viewStateCache={viewStateCache}
+			onClose={onClose}
+			fillHeight={fillHeight}
 		/>
 	);
 });

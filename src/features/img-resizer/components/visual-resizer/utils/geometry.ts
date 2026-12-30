@@ -179,3 +179,77 @@ export function boxRect(
 }
 
 export const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+
+const EDGE_LABEL_MARGIN = 4;
+const EDGE_LABEL_TOP_OFFSET = 28;
+const EDGE_LABEL_BOTTOM_OFFSET = 12;
+const EDGE_LABEL_TOP_INSIDE_OFFSET = 12;
+const EDGE_LABEL_RIGHT_OFFSET = 18;
+const EDGE_LABEL_INSIDE_RIGHT_OFFSET = 14;
+const EDGE_LABEL_CHAR_PX = 6;
+const EDGE_LABEL_PAD_PX = 16;
+const EDGE_LABEL_HEIGHT_PX = 16;
+const SHORT_BOX_FLIP_PX = 72;
+
+export interface EdgeLabelLayout {
+	widthX: number;
+	widthY: number;
+	heightX: number;
+	heightY: number;
+	heightAlign: 'start' | 'end';
+}
+
+/**
+ * Compute clamped canvas positions for width/height edge labels so they never
+ * clip off-canvas or collide with handles or each other on tight frames.
+ */
+export function computeEdgeLabels(
+	br: Rect,
+	canvasW: number,
+	canvasH: number,
+	widthLabel: string,
+	heightLabel: string,
+): EdgeLabelLayout {
+	const widthHalfEst = Math.ceil(
+		(widthLabel.length * EDGE_LABEL_CHAR_PX + EDGE_LABEL_PAD_PX) / 2,
+	);
+	const widthX = clamp(
+		br.x + br.w / 2,
+		EDGE_LABEL_MARGIN + widthHalfEst,
+		Math.max(EDGE_LABEL_MARGIN + widthHalfEst, canvasW - EDGE_LABEL_MARGIN - widthHalfEst),
+	);
+	const widthMaxY = Math.max(
+		EDGE_LABEL_MARGIN,
+		canvasH - EDGE_LABEL_MARGIN - EDGE_LABEL_HEIGHT_PX,
+	);
+	const belowY = br.y + br.h + EDGE_LABEL_BOTTOM_OFFSET;
+	let widthY: number;
+	if (br.y >= EDGE_LABEL_TOP_OFFSET + EDGE_LABEL_MARGIN) {
+		widthY = clamp(br.y - EDGE_LABEL_TOP_OFFSET, EDGE_LABEL_MARGIN, widthMaxY);
+	} else if (br.h < SHORT_BOX_FLIP_PX && belowY <= widthMaxY) {
+		widthY = Math.max(EDGE_LABEL_MARGIN, belowY);
+	} else {
+		widthY = clamp(br.y + EDGE_LABEL_TOP_INSIDE_OFFSET, EDGE_LABEL_MARGIN, widthMaxY);
+	}
+
+	const heightLabelEst = heightLabel.length * EDGE_LABEL_CHAR_PX + EDGE_LABEL_PAD_PX;
+	const heightOutsideX = br.x + br.w + EDGE_LABEL_RIGHT_OFFSET;
+	const heightAlign =
+		heightOutsideX + heightLabelEst <= canvasW - EDGE_LABEL_MARGIN ? 'start' : 'end';
+	const heightX =
+		heightAlign === 'start'
+			? Math.max(EDGE_LABEL_MARGIN, heightOutsideX)
+			: clamp(
+					br.x + br.w - EDGE_LABEL_INSIDE_RIGHT_OFFSET,
+					EDGE_LABEL_MARGIN + heightLabelEst,
+					Math.max(EDGE_LABEL_MARGIN + heightLabelEst, canvasW - EDGE_LABEL_MARGIN),
+				);
+	const heightHalfH = EDGE_LABEL_HEIGHT_PX / 2;
+	const heightY = clamp(
+		br.y + br.h / 2,
+		EDGE_LABEL_MARGIN + heightHalfH,
+		Math.max(EDGE_LABEL_MARGIN + heightHalfH, canvasH - EDGE_LABEL_MARGIN - heightHalfH),
+	);
+
+	return { widthX, widthY, heightX, heightY, heightAlign };
+}

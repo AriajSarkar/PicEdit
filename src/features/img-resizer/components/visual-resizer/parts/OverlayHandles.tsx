@@ -106,7 +106,7 @@ export const OverlayHandles = memo(function OverlayHandles({
 								background: isActive ? 'var(--accent)' : '#fff',
 								border: '1px solid var(--accent)',
 								boxShadow: isActive
-									? '0 0 8px rgba(224,122,95,0.45)'
+									? '0 0 8px color-mix(in srgb, var(--accent) 45%, transparent)'
 									: '0 1px 3px rgba(0,0,0,0.5)',
 								transform: isActive ? 'scale(1.3)' : 'scale(1)',
 							}}
@@ -145,7 +145,7 @@ export const OverlayHandles = memo(function OverlayHandles({
 								background: color,
 								borderRadius: 1,
 								boxShadow: isActive
-									? '0 0 8px rgba(224,122,95,0.5)'
+									? '0 0 8px color-mix(in srgb, var(--accent) 50%, transparent)'
 									: '0 1px 3px rgba(0,0,0,0.6)',
 								transition: 'background 0.1s, box-shadow 0.1s',
 							}}
@@ -161,7 +161,7 @@ export const OverlayHandles = memo(function OverlayHandles({
 								background: color,
 								borderRadius: 1,
 								boxShadow: isActive
-									? '0 0 8px rgba(224,122,95,0.5)'
+									? '0 0 8px color-mix(in srgb, var(--accent) 50%, transparent)'
 									: '0 1px 3px rgba(0,0,0,0.6)',
 								transition: 'background 0.1s, box-shadow 0.1s',
 							}}

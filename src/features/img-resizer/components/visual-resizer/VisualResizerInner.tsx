@@ -4,7 +4,14 @@ import { memo, useRef, useState, useEffect, useMemo, useCallback } from 'react';
 import { motion } from 'motion/react';
 import type { FocalPoint } from '@/features/img-resizer/types';
 import { computeCropRectFromFocus, isCropFrameMode } from '@/features/img-resizer/lib/dimensions';
-import { fitScale, imgRect, cropToCanvasRect, resizeBoxRect, clamp } from './utils/geometry';
+import {
+	fitScale,
+	imgRect,
+	cropToCanvasRect,
+	resizeBoxRect,
+	clamp,
+	computeEdgeLabels,
+} from './utils/geometry';
 import { Toolbar } from './parts/Toolbar';
 import { OverlayControlsBar } from './parts/OverlayControlsBar';
 import { VisualCanvasLayers } from './parts/VisualCanvasLayers';
@@ -26,15 +33,6 @@ import {
 	type ViewState,
 } from './utils/types';
 
-const EDGE_LABEL_MARGIN = 4;
-const EDGE_LABEL_TOP_OFFSET = 28;
-const EDGE_LABEL_TOP_INSIDE_OFFSET = 12;
-const EDGE_LABEL_RIGHT_OFFSET = 18;
-const EDGE_LABEL_INSIDE_RIGHT_OFFSET = 14;
-const EDGE_LABEL_CHAR_PX = 6;
-const EDGE_LABEL_PAD_PX = 16;
-const EDGE_LABEL_HEIGHT_PX = 16;
-
 export const VisualResizerInner = memo(function VisualResizerInner({
 	imageId,
 	file,
@@ -54,6 +52,8 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 	selectedIndex,
 	onSelectIndex,
 	viewStateCache,
+	onClose,
+	fillHeight = false,
 }: InnerProps) {
 	const containerRef = useRef<HTMLDivElement>(null);
 	const cached = viewStateCache?.get(imageId);
@@ -319,45 +319,8 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 		: liveW > originalWidth || liveH > originalHeight;
 
 	const widthLabel = cropModeActive ? `${liveCrop.w}px src` : `${liveW}px`;
-	const widthHalfEst = Math.ceil(
-		(widthLabel.length * EDGE_LABEL_CHAR_PX + EDGE_LABEL_PAD_PX) / 2,
-	);
-	const widthLabelX = clamp(
-		br.x + br.w / 2,
-		EDGE_LABEL_MARGIN + widthHalfEst,
-		Math.max(EDGE_LABEL_MARGIN + widthHalfEst, cSize.w - EDGE_LABEL_MARGIN - widthHalfEst),
-	);
-	const widthLabelMaxY = Math.max(
-		EDGE_LABEL_MARGIN,
-		cSize.h - EDGE_LABEL_MARGIN - EDGE_LABEL_HEIGHT_PX,
-	);
-	const widthLabelY =
-		br.y >= EDGE_LABEL_TOP_OFFSET + EDGE_LABEL_MARGIN
-			? clamp(br.y - EDGE_LABEL_TOP_OFFSET, EDGE_LABEL_MARGIN, widthLabelMaxY)
-			: clamp(br.y + EDGE_LABEL_TOP_INSIDE_OFFSET, EDGE_LABEL_MARGIN, widthLabelMaxY);
-
 	const heightLabel = cropModeActive ? `${liveCrop.h}px src` : `${liveH}px`;
-	const heightLabelEst = heightLabel.length * EDGE_LABEL_CHAR_PX + EDGE_LABEL_PAD_PX;
-	const heightLabelOutsideX = br.x + br.w + EDGE_LABEL_RIGHT_OFFSET;
-	const heightLabelAlign =
-		heightLabelOutsideX + heightLabelEst <= cSize.w - EDGE_LABEL_MARGIN ? 'start' : 'end';
-	const heightLabelX =
-		heightLabelAlign === 'start'
-			? Math.max(EDGE_LABEL_MARGIN, heightLabelOutsideX)
-			: clamp(
-					br.x + br.w - EDGE_LABEL_INSIDE_RIGHT_OFFSET,
-					EDGE_LABEL_MARGIN + heightLabelEst,
-					Math.max(EDGE_LABEL_MARGIN + heightLabelEst, cSize.w - EDGE_LABEL_MARGIN),
-				);
-	const heightLabelHalfH = EDGE_LABEL_HEIGHT_PX / 2;
-	const heightLabelY = clamp(
-		br.y + br.h / 2,
-		EDGE_LABEL_MARGIN + heightLabelHalfH,
-		Math.max(
-			EDGE_LABEL_MARGIN + heightLabelHalfH,
-			cSize.h - EDGE_LABEL_MARGIN - heightLabelHalfH,
-		),
-	);
+	const edgeLabels = computeEdgeLabels(br, cSize.w, cSize.h, widthLabel, heightLabel);
 
 	let canvasCursor = 'default';
 	if (pinMode) canvasCursor = 'crosshair';
@@ -365,26 +328,24 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 	else if (isDragging && activeHandle) canvasCursor = CURSOR[activeHandle];
 	else if (isDragging && interactionMode === 'move-frame') canvasCursor = 'move';
 
-	return (
-		<motion.div
-			initial={{ opacity: 0, y: 16 }}
-			animate={{ opacity: 1, y: 0 }}
-			transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-			className="border-border bg-surface overflow-hidden rounded-2xl border"
-		>
-			<Toolbar
-				config={config}
-				liveW={liveW}
-				liveH={liveH}
-				originalWidth={originalWidth}
-				originalHeight={originalHeight}
-				cropRect={cropModeActive ? liveCrop : undefined}
-				pctW={pctW}
-				isUpscale={isUpscale}
-				itemCount={items.length}
-				selectedIndex={selectedIndex}
-			/>
+	const toolbarEl = (
+		<Toolbar
+			config={config}
+			liveW={liveW}
+			liveH={liveH}
+			originalWidth={originalWidth}
+			originalHeight={originalHeight}
+			cropRect={cropModeActive ? liveCrop : undefined}
+			pctW={pctW}
+			isUpscale={isUpscale}
+			itemCount={items.length}
+			selectedIndex={selectedIndex}
+			onClose={onClose}
+		/>
+	);
 
+	const bodyEl = (
+		<>
 			<OverlayControlsBar
 				guideMode={guideMode}
 				onCycleGuides={cycleGuides}
@@ -402,9 +363,13 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 				ref={containerRef}
 				role="application"
 				aria-label="Visual resize canvas"
-				className="relative overflow-hidden outline-none select-none"
+				className={
+					fillHeight
+						? 'relative min-h-[260px] flex-1 overflow-hidden outline-none select-none'
+						: 'relative overflow-hidden outline-none select-none'
+				}
 				style={{
-					height: 'clamp(260px, 52dvh, 460px)',
+					...(fillHeight ? undefined : { height: 'clamp(260px, 52dvh, 460px)' }),
 					touchAction: 'none',
 					cursor: canvasCursor,
 					background:
@@ -445,13 +410,18 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 					/>
 				)}
 
-				<EdgeLabel value={widthLabel} axis="x" x={widthLabelX} y={widthLabelY} />
+				<EdgeLabel
+					value={widthLabel}
+					axis="x"
+					x={edgeLabels.widthX}
+					y={edgeLabels.widthY}
+				/>
 				<EdgeLabel
 					value={heightLabel}
 					axis="y"
-					x={heightLabelX}
-					y={heightLabelY}
-					align={heightLabelAlign}
+					x={edgeLabels.heightX}
+					y={edgeLabels.heightY}
+					align={edgeLabels.heightAlign}
 				/>
 
 				{!pinMode && (
@@ -487,6 +457,27 @@ export const VisualResizerInner = memo(function VisualResizerInner({
 					disabled={isDragging}
 				/>
 			)}
+		</>
+	);
+
+	if (fillHeight) {
+		return (
+			<div className="bg-surface flex h-full min-h-0 flex-1 flex-col">
+				{toolbarEl}
+				<div className="flex min-h-0 flex-1 flex-col overflow-y-auto">{bodyEl}</div>
+			</div>
+		);
+	}
+
+	return (
+		<motion.div
+			initial={{ opacity: 0, y: 16 }}
+			animate={{ opacity: 1, y: 0 }}
+			transition={{ duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+			className="border-border bg-surface overflow-hidden rounded-2xl border"
+		>
+			{toolbarEl}
+			{bodyEl}
 		</motion.div>
 	);
 });

@@ -1,6 +1,6 @@
 'use client';
 
-import { memo, useRef, useCallback, useEffect, useState } from 'react';
+import { memo, useRef, useCallback, useEffect } from 'react';
 import type { PreviewBackdrop, TouchUpTool } from '@/features/bg-remover/types';
 import { mapContainedPointToImage } from '@/features/bg-remover/lib/bgRemoverUtils';
 
@@ -43,11 +43,11 @@ export const CompareSlider = memo(function CompareSlider({
 	const containerRef = useRef<HTMLDivElement>(null);
 	const canvasRef = useRef<HTMLCanvasElement>(null);
 	const handleRef = useRef<HTMLDivElement>(null);
+	const cursorRef = useRef<HTMLDivElement>(null);
 	const isDragging = useRef(false);
 	const posRef = useRef(0.5);
 	const rafRef = useRef(0);
 	const activeToolRef = useRef<TouchUpTool>(activeTool);
-	const [cursor, setCursor] = useState<{ x: number; y: number; size: number } | null>(null);
 
 	const originalBmpRef = useRef<ImageBitmap | null>(null);
 	const processedBmpRef = useRef<ImageBitmap | null>(null);
@@ -56,6 +56,7 @@ export const CompareSlider = memo(function CompareSlider({
 
 	useEffect(() => {
 		activeToolRef.current = activeTool;
+		if (cursorRef.current) cursorRef.current.style.opacity = '0';
 	}, [activeTool]);
 
 	const draw = useCallback(() => {
@@ -107,7 +108,7 @@ export const CompareSlider = memo(function CompareSlider({
 		ctx.restore();
 
 		if (handleRef.current) {
-			handleRef.current.style.left = `${(splitX / cw) * 100}%`;
+			handleRef.current.style.transform = `translate3d(${(splitX / cw) * 100}%, 0, 0)`;
 		}
 	}, []);
 
@@ -200,13 +201,22 @@ export const CompareSlider = memo(function CompareSlider({
 		[draw],
 	);
 
+	const hideCursorPreview = useCallback(() => {
+		if (cursorRef.current) cursorRef.current.style.opacity = '0';
+	}, []);
+
 	const updateCursorPreview = useCallback(
 		(localX: number, localY: number, boxW: number, boxH: number) => {
+			const el = cursorRef.current;
 			const nw = naturalW.current;
 			const nh = naturalH.current;
-			if (nw <= 0 || nh <= 0) return;
+			if (!el || nw <= 0 || nh <= 0) return;
 			const displayScale = Math.min(boxW / nw, boxH / nh);
-			setCursor({ x: localX, y: localY, size: Math.max(8, brushSize * displayScale * 2) });
+			const size = Math.max(8, brushSize * displayScale * 2);
+			el.style.width = `${size}px`;
+			el.style.height = `${size}px`;
+			el.style.transform = `translate3d(${localX}px, ${localY}px, 0) translate(-50%, -50%)`;
+			el.style.opacity = '1';
 		},
 		[brushSize],
 	);
@@ -309,7 +319,7 @@ export const CompareSlider = memo(function CompareSlider({
 	return (
 		<div
 			ref={containerRef}
-			className={`${backdrop === 'checker' ? 'checkerboard' : ''} ${cursorClass} relative aspect-video w-full overflow-hidden rounded-t-2xl select-none`}
+			className={`${backdrop === 'checker' ? 'checkerboard' : ''} ${cursorClass} relative aspect-4/3 w-full overflow-hidden rounded-t-2xl select-none sm:aspect-video lg:aspect-auto lg:h-[clamp(360px,calc(100dvh-17rem),720px)] lg:max-h-[72dvh]`}
 			style={{
 				touchAction: 'none',
 				backgroundColor: activeBgStyle || undefined,
@@ -318,17 +328,17 @@ export const CompareSlider = memo(function CompareSlider({
 			onPointerMove={onPointerMove}
 			onPointerUp={onPointerUp}
 			onPointerCancel={onPointerUp}
-			onPointerLeave={() => setCursor(null)}
+			onPointerLeave={hideCursorPreview}
 		>
 			<canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
 
 			{activeTool === 'none' && (
 				<div
 					ref={handleRef}
-					className="pointer-events-none absolute top-0 bottom-0"
-					style={{ left: '50%', transform: 'translateX(-50%)', width: 0 }}
+					className="pointer-events-none absolute inset-0"
+					style={{ transform: 'translate3d(50%, 0, 0)' }}
 				>
-					<div className="bg-foreground/95 border-border/40 pointer-events-auto absolute top-1/2 left-1/2 flex h-11 w-11 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize items-center justify-center rounded-full border shadow-lg sm:h-9 sm:w-9">
+					<div className="bg-foreground/95 border-border/40 pointer-events-auto absolute top-1/2 left-0 flex h-11 w-11 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize items-center justify-center rounded-full border shadow-lg sm:h-9 sm:w-9">
 						<svg
 							className="text-background h-4 w-4"
 							viewBox="0 0 24 24"
@@ -345,19 +355,15 @@ export const CompareSlider = memo(function CompareSlider({
 				</div>
 			)}
 
-			{(activeTool === 'keep' || activeTool === 'erase') && cursor && (
+			{(activeTool === 'keep' || activeTool === 'erase') && (
 				<div
-					className={`pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 rounded-full border-2 ${
+					ref={cursorRef}
+					className={`pointer-events-none absolute top-0 left-0 rounded-full border-2 ${
 						activeTool === 'keep'
 							? 'border-emerald-400 bg-emerald-400/15'
 							: 'border-red-400 bg-red-400/15'
 					}`}
-					style={{
-						left: cursor.x,
-						top: cursor.y,
-						width: cursor.size,
-						height: cursor.size,
-					}}
+					style={{ opacity: 0 }}
 				/>
 			)}
 

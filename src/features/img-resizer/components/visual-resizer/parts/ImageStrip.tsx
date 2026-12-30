@@ -23,12 +23,13 @@ export const ImageStrip = memo(function ImageStrip({
 	}, [selectedIndex]);
 
 	return (
-		<div className="border-border bg-elevated/40 border-t">
+		<div className="border-border bg-elevated/40 shrink-0 border-t">
 			<div className="flex items-center gap-2 px-3 py-2">
 				<button
+					type="button"
 					onClick={() => onSelect(Math.max(0, selectedIndex - 1))}
 					disabled={!hasItems || selectedIndex === 0 || disabled}
-					className="text-muted hover:text-foreground shrink-0 rounded p-1 transition-colors disabled:opacity-30"
+					className="text-muted hover:text-foreground flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-white/5 disabled:opacity-30 sm:h-7 sm:w-7"
 					aria-label="Previous image"
 				>
 					<svg
@@ -51,15 +52,16 @@ export const ImageStrip = memo(function ImageStrip({
 						const sel = i === selectedIndex;
 						const statusBorder =
 							it.status === 'done'
-								? 'border-emerald-400/60'
+								? 'border-success/60'
 								: it.status === 'error'
-									? 'border-red-400/60'
+									? 'border-error/60'
 									: it.status === 'processing'
 										? 'border-accent/60'
 										: 'border-transparent';
 
 						return (
 							<button
+								type="button"
 								key={it.id}
 								onClick={() => onSelect(i)}
 								disabled={disabled}
@@ -84,9 +86,9 @@ export const ImageStrip = memo(function ImageStrip({
 									</div>
 								)}
 								{it.status === 'done' && (
-									<div className="absolute top-0.5 right-0.5 flex h-3 w-3 items-center justify-center rounded-full bg-emerald-500">
+									<div className="bg-success absolute top-0.5 right-0.5 flex h-3 w-3 items-center justify-center rounded-full">
 										<svg
-											className="h-2 w-2 text-white"
+											className="text-background h-2 w-2"
 											fill="none"
 											viewBox="0 0 24 24"
 											stroke="currentColor"
@@ -101,8 +103,10 @@ export const ImageStrip = memo(function ImageStrip({
 									</div>
 								)}
 								{it.status === 'error' && (
-									<div className="absolute top-0.5 right-0.5 flex h-3 w-3 items-center justify-center rounded-full bg-red-500">
-										<span className="text-[7px] font-bold text-white">!</span>
+									<div className="bg-error absolute top-0.5 right-0.5 flex h-3 w-3 items-center justify-center rounded-full">
+										<span className="text-background text-[7px] font-bold">
+											!
+										</span>
 									</div>
 								)}
 							</button>
@@ -111,12 +115,13 @@ export const ImageStrip = memo(function ImageStrip({
 				</div>
 
 				<button
+					type="button"
 					onClick={() => {
 						if (!hasItems) return;
 						onSelect(Math.min(maxIndex, selectedIndex + 1));
 					}}
 					disabled={!hasItems || selectedIndex === maxIndex || disabled}
-					className="text-muted hover:text-foreground shrink-0 rounded p-1 transition-colors disabled:opacity-30"
+					className="text-muted hover:text-foreground flex h-10 w-10 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-white/5 disabled:opacity-30 sm:h-7 sm:w-7"
 					aria-label="Next image"
 				>
 					<svg

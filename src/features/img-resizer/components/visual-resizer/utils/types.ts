@@ -51,6 +51,8 @@ export interface VisualResizerProps {
 	disabled?: boolean;
 	perImageDims?: PerImageDims;
 	viewStateCache?: ViewStateCache;
+	onClose?: () => void;
+	fillHeight?: boolean;
 }
 
 export interface InnerProps {
@@ -72,6 +74,8 @@ export interface InnerProps {
 	selectedIndex: number;
 	onSelectIndex: (i: number) => void;
 	viewStateCache?: ViewStateCache | undefined;
+	onClose?: (() => void) | undefined;
+	fillHeight?: boolean | undefined;
 }
 
 export interface ToolbarProps {
@@ -85,6 +89,7 @@ export interface ToolbarProps {
 	isUpscale: boolean;
 	itemCount: number;
 	selectedIndex: number;
+	onClose?: (() => void) | undefined;
 }
 
 export interface EdgeLabelProps {

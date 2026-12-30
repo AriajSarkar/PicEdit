@@ -13,7 +13,6 @@ import { ImageInfoBar } from '@/features/bg-remover/components/ImageInfoBar';
 import { EdgeRefinementPanel } from '@/features/bg-remover/components/EdgeRefinementPanel';
 import { EditorToolbar } from '@/features/bg-remover/components/EditorToolbar';
 import { HistoryPanel } from '@/features/bg-remover/components/HistoryPanel';
-import { RetryButton } from '@/components/RetryButton';
 import { CancelButton } from '@/components/CancelButton';
 import { FeedbackBanner } from '@/components';
 
@@ -42,6 +41,7 @@ import {
 	type EditorState,
 	type HistoryItem,
 	type ImageInfo,
+	type PreviewBackdrop,
 	type RemovalMode,
 	type RgbaBuffer,
 } from '@/features/bg-remover/types';
@@ -159,9 +159,20 @@ export function BgRemoverWorkspace() {
 	const { saveSession, isLoaded: sessionLoaded } = useSession();
 
 	const hasImage = Boolean(originalImage && processedImage);
+	const outputWidth = state.compressionEnabled
+		? Math.round((state.width || state.originalWidth) * state.compressionScale)
+		: state.width || state.originalWidth;
+	const outputHeight = state.compressionEnabled
+		? Math.round((state.height || state.originalHeight) * state.compressionScale)
+		: state.height || state.originalHeight;
 	const estimatedSize = useMemo(
 		() => (finalImage ? estimateDataUrlSize(finalImage) : 0),
 		[finalImage],
+	);
+	const handleBackdropChange = useCallback(
+		(previewBackdrop: PreviewBackdrop) =>
+			setProcessingPrefs((prev) => ({ ...prev, previewBackdrop })),
+		[setProcessingPrefs],
 	);
 
 	const exportPrefsRestoredRef = useRef(false);
@@ -466,8 +477,8 @@ export function BgRemoverWorkspace() {
 							autoDecision={model === 'auto' ? lastAutoDecision : null}
 							disabled={isProcessing}
 						/>
-						<div className="grid gap-6 lg:grid-cols-[1fr_340px]">
-							<div className="bg-surface border-border relative overflow-hidden rounded-2xl border">
+						<div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
+							<div className="bg-surface border-border relative overflow-hidden rounded-2xl border lg:sticky lg:top-20">
 								<AnimatePresence>
 									{isProcessing && (
 										<ProcessingOverlay progress={progress} onCancel={cancel} />
@@ -478,9 +489,7 @@ export function BgRemoverWorkspace() {
 									originalImage={originalImage!}
 									processedImage={finalImage || processedImage!}
 									backdrop={processingPrefs.previewBackdrop}
-									onBackdropChange={(previewBackdrop) =>
-										setProcessingPrefs((prev) => ({ ...prev, previewBackdrop }))
-									}
+									onBackdropChange={handleBackdropChange}
 									activeTool={refinement.activeTool}
 									brushSize={refinement.brushSize}
 									onBrushStart={refinement.startStroke}
@@ -490,35 +499,53 @@ export function BgRemoverWorkspace() {
 								/>
 
 								<ImageInfoBar
-									imageInfo={imageInfo}
-									state={state}
+									outputWidth={outputWidth}
+									outputHeight={outputHeight}
+									fileSize={imageInfo.fileSize}
+									fileName={imageInfo.fileName}
 									estimatedSize={estimatedSize}
 									onNewImage={handleNewImage}
 								/>
 
 								{!isProcessing ? (
-									<div className="bg-elevated border-border flex flex-wrap items-center gap-2 border-t px-4 py-2">
-										<RetryButton
+									<div className="bg-elevated border-border flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2.5">
+										<button
+											type="button"
 											onClick={handleRetry}
-											label="Re-process"
 											disabled={isProcessing}
-											size="md"
-										/>
-										<span className="text-muted ml-auto text-xs">
+											className="border-accent/30 bg-accent-soft text-accent-text hover:bg-accent/20 inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border px-3.5 py-1.5 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9"
+										>
+											<svg
+												className="h-3.5 w-3.5 shrink-0"
+												fill="none"
+												stroke="currentColor"
+												viewBox="0 0 24 24"
+												aria-hidden="true"
+											>
+												<path
+													strokeLinecap="round"
+													strokeLinejoin="round"
+													strokeWidth={2}
+													d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+												/>
+											</svg>
+											<span>Re-process</span>
+										</button>
+										<span className="text-muted text-xs">
 											Re-run with current mode & settings
 										</span>
 									</div>
 								) : (
-									<div className="bg-elevated border-border flex items-center gap-2 border-t px-4 py-2">
+									<div className="bg-elevated border-border flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2.5">
 										<CancelButton onClick={cancel} label="Cancel" size="md" />
-										<span className="text-muted ml-auto text-xs">
+										<span className="text-muted text-xs">
 											Stop current processing
 										</span>
 									</div>
 								)}
 							</div>
 
-							<div className="space-y-4">
+							<div className="space-y-4 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto lg:pr-1">
 								<EdgeRefinementPanel
 									mode={model}
 									resolvedMode={lastResolvedMode}

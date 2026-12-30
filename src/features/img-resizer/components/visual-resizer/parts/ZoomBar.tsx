@@ -8,7 +8,7 @@ import type { ZoomBarProps } from '../utils/types';
 const QUICK_ZOOM = [
 	{ label: 'Fit', value: DEFAULT_ZOOM },
 	{ label: '50%', value: 0.5 },
-	{ label: '100%', value: 1.0 },
+	{ label: '150%', value: 1.5 },
 	{ label: '200%', value: 2.0 },
 ] as const;
 
@@ -21,7 +21,7 @@ export const ZoomBar = memo(function ZoomBar({ zoom, onZoom, onReset }: ZoomBarP
 	);
 
 	return (
-		<div className="border-border bg-elevated/40 flex flex-wrap items-center justify-between gap-2 border-t px-3 py-2 sm:px-4 sm:py-1.5">
+		<div className="border-border bg-elevated/40 flex shrink-0 flex-wrap items-center justify-between gap-2 border-t px-3 py-2 sm:px-4 sm:py-1.5">
 			{/* Zoom slider group */}
 			<div className="flex min-w-0 items-center gap-1.5">
 				<span className="text-muted text-[10px] select-none">Zoom</span>
@@ -29,7 +29,7 @@ export const ZoomBar = memo(function ZoomBar({ zoom, onZoom, onReset }: ZoomBarP
 					type="button"
 					aria-label="Zoom out"
 					onClick={() => step(-0.1)}
-					className="text-muted hover:text-foreground flex h-9 w-9 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-white/5 sm:h-6 sm:w-6 sm:rounded"
+					className="text-muted hover:text-foreground flex h-10 w-10 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-white/5 sm:h-6 sm:w-6 sm:rounded"
 					title="Zoom out (Ctrl+−)"
 				>
 					<svg
@@ -56,7 +56,7 @@ export const ZoomBar = memo(function ZoomBar({ zoom, onZoom, onReset }: ZoomBarP
 					type="button"
 					aria-label="Zoom in"
 					onClick={() => step(0.1)}
-					className="text-muted hover:text-foreground flex h-9 w-9 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-white/5 sm:h-6 sm:w-6 sm:rounded"
+					className="text-muted hover:text-foreground flex h-10 w-10 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-white/5 sm:h-6 sm:w-6 sm:rounded"
 					title="Zoom in (Ctrl+=)"
 				>
 					<svg
@@ -84,7 +84,7 @@ export const ZoomBar = memo(function ZoomBar({ zoom, onZoom, onReset }: ZoomBarP
 							type="button"
 							key={q.label}
 							onClick={() => (q.label === 'Fit' ? onReset() : onZoom(q.value))}
-							className={`min-h-9 rounded-md px-2.5 py-1.5 text-[11px] transition-colors sm:min-h-0 sm:rounded sm:px-1.5 sm:py-0.5 sm:text-[10px] ${
+							className={`min-h-10 rounded-md px-2.5 py-1.5 text-[11px] transition-colors sm:min-h-0 sm:rounded sm:px-1.5 sm:py-0.5 sm:text-[10px] ${
 								active
 									? 'text-accent-text bg-accent/10 font-medium'
 									: 'text-muted hover:text-foreground hover:bg-white/5'
@@ -100,7 +100,7 @@ export const ZoomBar = memo(function ZoomBar({ zoom, onZoom, onReset }: ZoomBarP
 			</div>
 
 			{/* Shortcut hints */}
-			<span className="text-muted/50 hidden text-[9px] select-none lg:inline">
+			<span className="text-muted hidden text-[9px] select-none lg:inline">
 				Scroll=zoom · Space+drag=pan · Dbl-click=toggle · Pinch=zoom
 			</span>
 		</div>

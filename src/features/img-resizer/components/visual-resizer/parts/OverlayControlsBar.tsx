@@ -31,12 +31,12 @@ export const OverlayControlsBar = memo(function OverlayControlsBar({
 		guideMode === 'safe-zone' ? 'Safe Zone' : guideMode === 'thirds' ? 'Thirds' : 'Off';
 
 	return (
-		<div className="border-border bg-elevated/40 flex flex-wrap items-center gap-1.5 border-b px-3 py-1.5">
+		<div className="border-border bg-elevated/40 flex shrink-0 flex-wrap items-center gap-1.5 border-b px-3 py-1.5">
 			<button
 				type="button"
 				onClick={onCycleGuides}
 				aria-pressed={guideMode !== 'off'}
-				className={`min-h-9 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors sm:min-h-0 ${
+				className={`min-h-10 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors sm:min-h-7 ${
 					guideMode !== 'off'
 						? 'bg-accent/10 border-accent/30 text-accent-text'
 						: 'bg-background border-border text-muted hover:text-foreground'
@@ -50,7 +50,7 @@ export const OverlayControlsBar = memo(function OverlayControlsBar({
 				type="button"
 				onClick={onTogglePinMode}
 				aria-pressed={pinMode}
-				className={`min-h-9 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors sm:min-h-0 ${
+				className={`min-h-10 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors sm:min-h-7 ${
 					pinMode
 						? 'bg-accent border-accent text-white'
 						: 'bg-background border-border text-muted hover:text-foreground'
@@ -64,10 +64,11 @@ export const OverlayControlsBar = memo(function OverlayControlsBar({
 				<button
 					type="button"
 					onClick={onClearFocal}
-					className="bg-background border-border text-muted hover:text-foreground min-h-9 rounded-lg border px-2 py-1 text-[11px] transition-colors sm:min-h-0"
+					aria-label="Reset focal point to auto"
+					className="bg-background border-border text-secondary hover:text-foreground min-h-10 rounded-lg border px-2.5 py-1 text-[11px] transition-colors sm:min-h-7"
 					title="Reset focal point to auto"
 				>
-					Auto ({Math.round(focalPoint.x * 100)}%, {Math.round(focalPoint.y * 100)}%)
+					Pin {Math.round(focalPoint.x * 100)}%,{Math.round(focalPoint.y * 100)}% ×
 				</button>
 			)}
 
@@ -76,7 +77,7 @@ export const OverlayControlsBar = memo(function OverlayControlsBar({
 				onClick={onToggleHeatmap}
 				aria-pressed={showHeatmap}
 				disabled={heatmapLoading}
-				className={`min-h-9 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors disabled:opacity-50 sm:min-h-0 ${
+				className={`min-h-10 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors disabled:opacity-50 sm:min-h-7 ${
 					showHeatmap
 						? 'bg-accent/10 border-accent/30 text-accent-text'
 						: 'bg-background border-border text-muted hover:text-foreground'
