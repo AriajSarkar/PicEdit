@@ -258,8 +258,8 @@ pub fn fast_color_guided_filter(
         return input.iter().map(|&v| v.clamp(0.0, 1.0)).collect();
     }
 
-    let eps_safe = if eps.is_finite() { eps.max(1e-6) } else { 1e-3 };
-    let s = subsample.max(1);
+    let eps_safe = if eps.is_finite() { eps.max(1e-6) } else { 1e-6 };
+    let s = if radius < 4 { 1 } else { subsample.max(1) };
 
     let (mean_coefs, sw, sh) = if s == 1 {
         let ([ar, ag, ab, bias], mut temp) =
@@ -280,7 +280,7 @@ pub fn fast_color_guided_filter(
         let (sub_g, _, _) = downsample(guide_g, w, h, s);
         let (sub_b, _, _) = downsample(guide_b, w, h, s);
         let (sub_in, _, _) = downsample(input, w, h, s);
-        let r_s = (radius / s).max(1);
+        let r_s = ((radius + s / 2) / s).max(1);
 
         let ([ar, ag, ab, bias], mut temp) =
             compute_rgb_coefficients(&sub_r, &sub_g, &sub_b, &sub_in, sw, sh, r_s, eps_safe);

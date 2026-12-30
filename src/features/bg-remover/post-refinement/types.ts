@@ -1,3 +1,34 @@
+import type { PostRefinementWasmModule } from '@/types/wasm';
+
+export interface PostRefinementWasmV3Module extends PostRefinementWasmModule {
+	post_process_v3: (
+		mask_rgba: Uint8Array,
+		original_rgba: Uint8Array,
+		lock_mask: Uint8Array,
+		width: number,
+		height: number,
+		guide_radius: number,
+		guide_eps: number,
+		feather_radius: number,
+		choke_px: number,
+		decontam_strength: number,
+		hard_edge_logo: boolean,
+		edge_threshold: number,
+		use_shared_matting: boolean,
+		preserve_rgb: boolean,
+	) => Uint8Array;
+	soft_alpha_remove_bg_v2: (
+		rgba: Uint8Array,
+		width: number,
+		height: number,
+		tolerance: number,
+		softness: number,
+		bg_mode: number,
+		protect_interior_whites: boolean,
+		despill_strength: number,
+	) => Uint8Array;
+}
+
 export interface PostProcessingConfig {
 	enabled: boolean;
 	/** Guided filter window radius (default 8) */
@@ -19,6 +50,8 @@ export interface PostProcessV2Config extends PostProcessingConfig {
 	hardEdgeLogo: boolean;
 	/** Opt-in upgraded Shared Matting inside unknown band (default false) */
 	useSharedMatting: boolean;
+	/** Preserve unmixed/despilled RGB from `maskRgba` and skip Germer decontamination (default false). */
+	preserveRgb?: boolean;
 }
 
 export interface ClassicBgParams {
@@ -40,6 +73,10 @@ export interface SoftAlphaBgParams {
 	tolerance: number;
 	softness: number;
 	bgMode: 0 | 1 | 2;
+	/** Preserve enclosed white regions via border-connected flood fill (default true). */
+	protectInteriorWhites?: boolean;
+	/** Chroma/color despill strength in `[0, 1]` (default 0.5). */
+	despillStrength?: number;
 }
 
 export const DEFAULT_POST_PROCESSING_CONFIG: PostProcessingConfig = {
@@ -53,9 +90,10 @@ export const DEFAULT_POST_PROCESSING_CONFIG: PostProcessingConfig = {
 export const DEFAULT_POST_PROCESS_V2_CONFIG: PostProcessV2Config = {
 	...DEFAULT_POST_PROCESSING_CONFIG,
 	chokePx: 0,
-	decontamStrength: 0.85,
+	decontamStrength: 0.9,
 	hardEdgeLogo: false,
 	useSharedMatting: false,
+	preserveRgb: false,
 };
 
 export type PostProcessMessage =

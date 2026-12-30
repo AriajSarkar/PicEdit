@@ -1,7 +1,7 @@
 /// CLAHE — Contrast Limited Adaptive Histogram Equalization.
 ///
 /// Optimizations:
-/// - Single luminance extraction pass (BT.709 fixed-point: `77R+150G+29B >> 8`)
+/// - Single luminance extraction pass (BT.709 fixed-point: `54R+183G+19B >> 8`)
 /// - Per-tile histogram build with clip & redistribute
 /// - CDF stored as u8 LUT (no `f32` during LUT lookup)
 /// - Bilinear interpolation between tile CDFs using precomputed reciprocals
@@ -9,8 +9,9 @@
 #[inline]
 #[allow(clippy::cast_possible_truncation)]
 fn rgb_to_lum(r: u8, g: u8, b: u8) -> u8 {
-    // Max: (255*77 + 255*150 + 255*29) >> 8 == 255.
-    ((u32::from(r) * 77 + u32::from(g) * 150 + u32::from(b) * 29) >> 8) as u8
+    // BT.709 weights (0.2126, 0.7152, 0.0722) scaled to sum to 256.
+    // Max: (255*54 + 255*183 + 255*19) >> 8 == 255.
+    ((u32::from(r) * 54 + u32::from(g) * 183 + u32::from(b) * 19) >> 8) as u8
 }
 
 #[allow(

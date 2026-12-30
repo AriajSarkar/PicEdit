@@ -1,6 +1,7 @@
 export type DeviceType = 'cpu' | 'gpu';
 export type WebGpuStatus = 'checking' | 'available' | 'unavailable';
-export type ModelType = 'isnet' | 'isnet_fp16' | 'isnet_quint8';
+export type ModelLicense = 'Apache-2.0' | 'MIT';
+export type ModelType = 'u2netp' | 'modnet' | 'birefnet_lite';
 export type RemovalMode = 'auto' | 'soft-alpha' | 'instant' | ModelType;
 export type ResolvedRemovalMode = Exclude<RemovalMode, 'auto'>;
 export type SoftAlphaBgMode = 0 | 1 | 2;
@@ -29,6 +30,8 @@ export interface SoftAlphaConfig {
 	tolerance: number;
 	softness: number;
 	bgMode: SoftAlphaBgMode;
+	/** Preserve enclosed white regions (e.g. flag stripes, eyes, shirts) via border flood-fill. */
+	protectInteriorWhites: boolean;
 }
 
 export interface BackdropAnalysis {
@@ -81,14 +84,18 @@ export const DEFAULT_SOFT_ALPHA_CONFIG: SoftAlphaConfig = {
 	tolerance: 4,
 	softness: 8,
 	bgMode: 0,
+	protectInteriorWhites: true,
 };
 
 export const DEFAULT_REFINEMENT_CONFIG: RefinementConfig = {
+	/** Adaptive guided-filter radius (scales down with min(w,h); subsample=1 when eff_radius < 4). */
 	guideRadius: 8,
-	guideEps: 0.01,
-	featherRadius: 1,
+	/** Tight regularization keeps crisp hair/product edges without smearing across color boundaries. */
+	guideEps: 0.0005,
+	/** Zero default blur avoids softening sharp edges; users can dial up feathering when desired. */
+	featherRadius: 0,
 	chokePx: 0,
-	decontamStrength: 0.85,
+	decontamStrength: 0.9,
 	hardEdgeLogo: false,
 	edgeThreshold: 12,
 	useSharedMatting: false,
@@ -142,9 +149,8 @@ export interface EditorState {
 	cropHeight: number;
 	outputFormat: OutputFormat;
 	outputQuality: number;
-	// New compression fields
 	compressionEnabled: boolean;
-	compressionScale: number; // 0.1 to 1.0
+	compressionScale: number;
 }
 
 export interface ImageInfo {
@@ -204,54 +210,50 @@ export interface ModelMetadata {
 	sizeBytes: number;
 	precision: string;
 	description: string;
-	/** Exact first/last chunk hashes from @imgly/background-removal-data 1.7.0 resources.json */
-	cacheSentinels: readonly [string, string];
+	license: ModelLicense;
+	webGpuRecommended: boolean;
 }
 
+/** Exact `onnxruntime-web@1.22.0` (MIT) WASM payload sizes (uncompressed). */
 export const ORT_RUNTIME_INFO: Record<DeviceType, { size: string; sizeBytes: number }> = {
-	cpu: { size: '11.3 MiB', sizeBytes: 11_845_354 },
-	gpu: { size: '22.0 MiB', sizeBytes: 23_062_350 },
+	cpu: { size: '10.7 MiB', sizeBytes: 11_210_254 },
+	gpu: { size: '20.9 MiB', sizeBytes: 21_872_216 },
 };
 
-export const ORT_RUNTIME_NOTE = 'Plus one-time ORT runtime: 11.3 MiB (CPU) or 22.0 MiB (WebGPU)';
+export const ORT_RUNTIME_NOTE =
+	'Plus one-time MIT ORT runtime: 10.7 MiB (CPU) or 20.9 MiB (WebGPU)';
 
-/** Honest @imgly/background-removal-data 1.7.0 payload sizes (excluding ORT runtime). */
+/** Honest verified Hugging Face LFS payload sizes & permissive licenses. */
 export const MODEL_INFO: Record<ModelType, ModelMetadata> = {
-	isnet_quint8: {
+	u2netp: {
 		name: 'Fast AI',
 		shortName: 'Fast',
-		size: '42.3 MiB',
-		sizeBytes: 44_348_940,
-		precision: 'Good',
-		description: 'IS-Net quantized (one-time download)',
-		cacheSentinels: [
-			'f27ae13d9f59f61a6a1b5d9a91c203f2c613346083f02072c27c91672ccda8cf',
-			'b275d60a2e1790daff7c9040fd99a3897bfdf7d1550da1ccf8bea60902e9c585',
-		],
+		size: '4.4 MiB',
+		sizeBytes: 4_574_861,
+		precision: 'Fast',
+		description: 'U²-Net-p salient segmentation · Apache-2.0 (one-time download)',
+		license: 'Apache-2.0',
+		webGpuRecommended: false,
 	},
-	isnet_fp16: {
-		name: 'Balanced AI',
-		shortName: 'Balanced',
-		size: '84.1 MiB',
-		sizeBytes: 88_152_708,
-		precision: 'Better',
-		description: 'IS-Net FP16 (one-time download)',
-		cacheSentinels: [
-			'a2a1f2d68cd58b5a6262755e434dee496fc0f27c0ba8fcbb5d57c56ffa1bb15f',
-			'af8fb2b72ffb03ed999778c4de73fd4ade196890be6e0253230b198dd11e9db0',
-		],
+	modnet: {
+		name: 'Portrait AI',
+		shortName: 'Portrait',
+		size: '6.3 MiB',
+		sizeBytes: 6_632_188,
+		precision: 'Hair / People',
+		description: 'MODNet INT8 trimap-free portrait matting · Apache-2.0 (one-time download)',
+		license: 'Apache-2.0',
+		webGpuRecommended: false,
 	},
-	isnet: {
-		name: 'Precise AI',
-		shortName: 'Precise',
-		size: '168.0 MiB',
-		sizeBytes: 176_149_806,
-		precision: 'Best',
-		description: 'IS-Net FP32 (one-time download)',
-		cacheSentinels: [
-			'2a9f2f43b3c0b04201eebe1106da3d6871c1ea2c1eb9e55ee6b697a3f4708e2b',
-			'42d63b4a2ea543a5886321042be8d3cf390412ed4daea8a972dd76e745956717',
-		],
+	birefnet_lite: {
+		name: 'Ultra AI',
+		shortName: 'Ultra',
+		size: '108.5 MiB',
+		sizeBytes: 113_778_088,
+		precision: 'Best (WebGPU)',
+		description: 'BiRefNet-lite FP16 WebGPU matting · MIT (one-time download)',
+		license: 'MIT',
+		webGpuRecommended: true,
 	},
 };
 
@@ -263,6 +265,8 @@ export interface ModeMetadata {
 	precision: string;
 	description: string;
 	isAi: boolean;
+	license?: ModelLicense;
+	webGpuRecommended?: boolean;
 }
 
 export const MODE_INFO: Record<RemovalMode, ModeMetadata> = {
@@ -282,7 +286,7 @@ export const MODE_INFO: Record<RemovalMode, ModeMetadata> = {
 		size: '0 MB',
 		sizeBytes: 0,
 		precision: 'White / Art',
-		description: 'Color-to-Alpha for watercolor, smoke, splatter art & logos on white',
+		description: 'Linear Color-to-Alpha for watercolor, smoke, splatter art & logos on white',
 		isAi: false,
 	},
 	instant: {
@@ -294,19 +298,19 @@ export const MODE_INFO: Record<RemovalMode, ModeMetadata> = {
 		description: 'Local LAB flood-fill for white sweeps, logos, screenshots & chroma screens',
 		isAi: false,
 	},
-	isnet_quint8: { ...MODEL_INFO.isnet_quint8, isAi: true },
-	isnet_fp16: { ...MODEL_INFO.isnet_fp16, isAi: true },
-	isnet: { ...MODEL_INFO.isnet, isAi: true },
+	u2netp: { ...MODEL_INFO.u2netp, isAi: true },
+	modnet: { ...MODEL_INFO.modnet, isAi: true },
+	birefnet_lite: { ...MODEL_INFO.birefnet_lite, isAi: true },
 };
 
-export const MODEL_HIERARCHY: ModelType[] = ['isnet_quint8', 'isnet_fp16', 'isnet'];
+export const MODEL_HIERARCHY: ModelType[] = ['u2netp', 'modnet', 'birefnet_lite'];
 export const MODE_HIERARCHY: RemovalMode[] = [
 	'auto',
 	'soft-alpha',
 	'instant',
-	'isnet_quint8',
-	'isnet_fp16',
-	'isnet',
+	'u2netp',
+	'modnet',
+	'birefnet_lite',
 ];
 
 export const DEFAULT_EDITOR_STATE: EditorState = {

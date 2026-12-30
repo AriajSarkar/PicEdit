@@ -48,12 +48,26 @@ export const ModePicker = memo(function ModePicker({
 				<span className="text-secondary text-xs font-medium">Removal Mode</span>
 				{showDeviceControls && (
 					<div className="flex flex-wrap items-center gap-2">
-						{showCpuFallback && (
+						{showCpuFallback ? (
 							<span
 								className="border-warning/30 bg-warning/10 text-warning rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
-								title="WebGPU unavailable in this browser — runs on WASM CPU"
+								title="WebGPU unavailable in this browser — runs on CPU WASM"
 							>
-								CPU fallback
+								CPU WASM fallback
+							</span>
+						) : (
+							<span
+								className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
+									device === 'gpu' && webGpuStatus === 'available'
+										? 'border-success/30 bg-success-soft text-success'
+										: 'border-border bg-elevated text-secondary'
+								}`}
+							>
+								{device === 'cpu'
+									? 'CPU WASM'
+									: webGpuStatus === 'available'
+										? 'WebGPU'
+										: 'Checking GPU'}
 							</span>
 						)}
 						<div
@@ -68,7 +82,7 @@ export const ModePicker = memo(function ModePicker({
 									disabled={disabled}
 									onClick={() => onDeviceChange(d)}
 									aria-pressed={device === d}
-									className={`min-h-8 rounded-full px-3 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50 ${
+									className={`min-h-10 rounded-full px-3 py-1 text-[11px] font-semibold transition-colors disabled:opacity-50 sm:min-h-8 ${
 										device === d
 											? 'bg-foreground text-background'
 											: 'text-muted hover:text-foreground'
@@ -123,7 +137,9 @@ export const ModePicker = memo(function ModePicker({
 							<span className="text-muted font-mono text-[11px]">
 								{id === 'auto'
 									? '0 MB → AI'
-									: `${meta.size}${!meta.isAi ? ' · Local' : ''}`}
+									: meta.isAi
+										? `${meta.size}${meta.license ? ` · ${meta.license}` : ''}`
+										: `${meta.size} · Local`}
 							</span>
 						</button>
 					);

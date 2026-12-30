@@ -5,9 +5,11 @@ import { motion } from 'motion/react';
 import { formatBytes, formatSpeed } from '@/lib/imageUtils';
 import { formatDownloadEta } from '@/features/bg-remover/lib/bgRemoverUtils';
 import type { ProcessingProgress } from '@/features/bg-remover/types';
+import type { ModelExecutionProvider } from '@/features/bg-remover/lib/modelRegistry';
 
 interface ProcessingOverlayProps {
 	progress: ProcessingProgress;
+	executionProvider?: ModelExecutionProvider | null;
 	onCancel?: () => void;
 }
 
@@ -48,6 +50,7 @@ function formatElapsed(ms: number | undefined): string {
 
 export const ProcessingOverlay = memo(function ProcessingOverlay({
 	progress,
+	executionProvider = null,
 	onCancel,
 }: ProcessingOverlayProps) {
 	const stageIdx = PIPELINE_STAGES.findIndex((s) => s.key === progress.stage);
@@ -128,8 +131,23 @@ export const ProcessingOverlay = memo(function ProcessingOverlay({
 				</div>
 
 				{/* Active stage header */}
-				<div className="mb-2 flex items-baseline justify-between gap-2">
-					<span className="text-foreground text-sm font-semibold">{stageLabel}</span>
+				<div className="mb-2 flex items-center justify-between gap-2">
+					<div className="flex items-center gap-2">
+						<span className="text-foreground text-sm font-semibold">{stageLabel}</span>
+						{executionProvider &&
+							(progress.stage === 'processing' ||
+								progress.stage === 'postprocessing') && (
+								<span
+									className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${
+										executionProvider === 'webgpu'
+											? 'border-success/30 bg-success-soft text-success'
+											: 'border-border bg-elevated text-secondary'
+									}`}
+								>
+									{executionProvider === 'webgpu' ? 'WebGPU' : 'CPU WASM'}
+								</span>
+							)}
+					</div>
 					<span className="text-accent-text font-mono text-sm font-semibold tabular-nums">
 						{stagePct}%
 					</span>

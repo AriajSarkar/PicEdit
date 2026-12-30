@@ -70,6 +70,30 @@ pub fn box_blur_separable(alpha: &[f32], w: usize, h: usize, radius: usize) -> V
     output
 }
 
+/// Three-pass separable box blur approximating a Gaussian kernel without single-pass box ringing.
+#[must_use]
+#[allow(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss
+)]
+pub fn gaussian_blur_3pass(alpha: &[f32], w: usize, h: usize, radius: usize) -> Vec<f32> {
+    let Some(npx) = w.checked_mul(h) else {
+        return Vec::new();
+    };
+    if w == 0 || h == 0 || alpha.len() != npx {
+        return alpha.to_vec();
+    }
+    if radius == 0 {
+        return alpha.iter().map(|&v| v.clamp(0.0, 1.0)).collect();
+    }
+
+    let pass_r = (radius as f32 * 0.58).round().max(1.0) as usize;
+    let mut cur = box_blur_separable(alpha, w, h, pass_r);
+    cur = box_blur_separable(&cur, w, h, pass_r);
+    box_blur_separable(&cur, w, h, pass_r)
+}
+
 /// Feathers `alpha` strictly inside the unknown trimap band (`trimap[i] == 128`),
 /// leaving definite foreground (`255`) and background (`0`) pixels untouched.
 pub fn feather_unknown_band(alpha: &mut [f32], trimap: &[u8], w: usize, h: usize, radius: usize) {
@@ -80,7 +104,7 @@ pub fn feather_unknown_band(alpha: &mut [f32], trimap: &[u8], w: usize, h: usize
         return;
     }
 
-    let blurred = box_blur_separable(alpha, w, h, radius);
+    let blurred = gaussian_blur_3pass(alpha, w, h, radius);
     for (i, &t) in trimap.iter().enumerate() {
         if t == 128 {
             alpha[i] = blurred[i];

@@ -29,15 +29,27 @@ respective upstream licenses:
 - `public/coi-serviceworker.js` — based on coi-serviceworker v0.1.7 by
   Guido Zuidhof (MIT License).
 - Frontend & runtime dependencies — see `package.json` / `bun.lock` (Next.js,
-  React, Tailwind CSS, Motion, and others under MIT / Apache-2.0 / BSD licenses).
+  React, Tailwind CSS, Motion, ONNX Runtime Web, and others under
+  MIT / Apache-2.0 / BSD licenses).
+- `onnxruntime-web` — Microsoft ONNX Runtime Web (MIT License).
 - Rust/WASM dependencies — see `wasm/Cargo.toml` and `wasm/Cargo.lock`
   (`wasm-bindgen`, `tiff`, `ravif`, `rgb`, `vtracer`, and their transitive
   dependencies under their respective MIT / Apache-2.0 / BSD / ISC licenses).
 
-Known Transitional Dependency (AGPL-3.0)
-----------------------------------------
-`@imgly/background-removal` (currently listed in `package.json`) is licensed
-under AGPL-3.0. It is a transitional dependency scheduled to be replaced in
-Sprint 4 by MIT-licensed `onnxruntime-web` with permissive Apache-2.0/MIT
-segmentation models so that all PicEdit runtime dependencies are compatible
-with PolyForm Noncommercial 1.0.0 without copyleft license conflicts.
+Optional Client-Side AI Models (Fetched On Demand)
+--------------------------------------------------
+PicEdit does not bundle AI model weights in this repository or deploy them to
+its static host. When a user explicitly selects an AI mode (or Auto falls back
+to AI for complex photos), the browser downloads the chosen model directly from
+Hugging Face using pinned commit revisions and SHA-256 verification:
+
+- `u2netp` (`edgetools/u2netp`, verbatim mirror of `danielgatis/rembg` /
+  `xuebinqin/U-2-Net`) — Apache-2.0 License.
+- `MODNet` (`Xenova/modnet`, quantized portrait matting export of
+  `ZHKKKe/MODNet`) — Apache-2.0 License.
+- `BiRefNet_lite` (`jessolmstead/BiRefNet_lite-ONNX-webgpu`, WebGPU-rewritten
+  FP16 export of `ZhengPeng7/BiRefNet_lite`) — MIT License.
+
+All prior AGPL-3.0 runtime code (`@imgly/background-removal`) and unused
+`@huggingface/transformers` (which pulled in `onnxruntime-node`) have been
+removed.

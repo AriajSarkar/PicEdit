@@ -46,7 +46,7 @@ import {
 	type RgbaBuffer,
 } from '@/features/bg-remover/types';
 import {
-	isRemovalMode,
+	migrateLegacyMode,
 	sanitizeBgModePrefs,
 	sanitizeBgProcessingPrefs,
 } from '@/features/bg-remover/lib/bgRemoverUtils';
@@ -131,6 +131,7 @@ export function BgRemoverWorkspace() {
 		webGpuStatus,
 		lastAutoDecision,
 		lastResolvedMode,
+		lastExecutionProvider,
 		clearAutoDecision,
 		progress,
 		isProcessing,
@@ -387,8 +388,9 @@ export function BgRemoverWorkspace() {
 			setOriginalImage(item.originalImage);
 			setProcessedImage(item.processedImage);
 			setFinalImage(item.processedImage);
+			const nextModel = migrateLegacyMode(item.model) ?? 'auto';
 			setDevice(item.device);
-			setModel(isRemovalMode(item.model) ? item.model : 'auto');
+			setModel(nextModel);
 			setImageInfo(item.imageInfo);
 			updateState(item.editorState);
 			void saveSession({
@@ -396,7 +398,7 @@ export function BgRemoverWorkspace() {
 				processedImage: item.processedImage,
 				finalImage: item.processedImage,
 				device: item.device,
-				model: item.model,
+				model: nextModel,
 				imageInfo: item.imageInfo,
 				editorState: item.editorState,
 			});
@@ -451,6 +453,7 @@ export function BgRemoverWorkspace() {
 						/>
 						<ImageUploader
 							onImageSelect={handleImageSelect}
+							onCancel={cancel}
 							disabled={isProcessing}
 							isProcessing={isProcessing}
 							progress={progress}
@@ -474,6 +477,7 @@ export function BgRemoverWorkspace() {
 							onDeviceChange={setDevice}
 							cachedModes={cachedModes}
 							webGpuStatus={webGpuStatus}
+							executionProvider={lastExecutionProvider}
 							autoDecision={model === 'auto' ? lastAutoDecision : null}
 							disabled={isProcessing}
 						/>
@@ -481,7 +485,11 @@ export function BgRemoverWorkspace() {
 							<div className="bg-surface border-border relative overflow-hidden rounded-2xl border lg:sticky lg:top-20">
 								<AnimatePresence>
 									{isProcessing && (
-										<ProcessingOverlay progress={progress} onCancel={cancel} />
+										<ProcessingOverlay
+											progress={progress}
+											executionProvider={lastExecutionProvider}
+											onCancel={cancel}
+										/>
 									)}
 								</AnimatePresence>
 

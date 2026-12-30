@@ -1,9 +1,20 @@
 'use client';
 
-import { memo, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { memo, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import type { CompressionItem } from '@/features/img-compressor/hooks/useCompression';
+import {
+	DIFF_GAINS,
+	PIXELATED_ZOOM_THRESHOLD,
+	loadDiffPixelCache,
+	renderDiffCacheToCanvas,
+	type CompareViewMode,
+	type DiffGain,
+	type DiffPixelCache,
+} from '@/features/img-compressor/lib/compareUtils';
+import { CompareToolbar } from '@/features/img-compressor/components/CompareToolbar';
+import { useCompareStage } from '@/features/img-compressor/components/useCompareStage';
 import { formatBytes } from '@/lib/imageUtils';
 
 interface CompressionCompareModalProps {
@@ -12,11 +23,6 @@ interface CompressionCompareModalProps {
 }
 
 const subscribeNoop = () => () => {};
-
-function clampPercent(value: number): number {
-	if (!Number.isFinite(value)) return 50;
-	return Math.max(0, Math.min(100, value));
-}
 
 function CompareDialogBody({
 	item,
@@ -28,50 +34,66 @@ function CompareDialogBody({
 	onClose: () => void;
 }) {
 	const result = item.result!;
-	const [split, setSplit] = useState(50);
-	const stageRef = useRef<HTMLDivElement>(null);
-	const draggingRef = useRef(false);
-
-	const updateFromClientX = useCallback((clientX: number) => {
-		const rect = stageRef.current?.getBoundingClientRect();
-		if (!rect || rect.width <= 0) return;
-		setSplit(clampPercent(((clientX - rect.left) / rect.width) * 100));
-	}, []);
-
-	const handlePointerDown = useCallback(
-		(e: React.PointerEvent<HTMLDivElement>) => {
-			if (e.button !== 0 && e.pointerType === 'mouse') return;
-			draggingRef.current = true;
-			e.currentTarget.setPointerCapture(e.pointerId);
-			updateFromClientX(e.clientX);
-		},
-		[updateFromClientX],
+	const [viewMode, setViewMode] = useState<CompareViewMode>('split');
+	const [diffGain, setDiffGain] = useState<DiffGain>(4);
+	const [diffState, setDiffState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
+	const [diffMetrics, setDiffMetrics] = useState<{ mae: number; psnr: number | null } | null>(
+		null,
 	);
+	const diffCacheRef = useRef<DiffPixelCache | null>(null);
+	const diffGainRef = useRef<DiffGain>(diffGain);
 
-	const handlePointerMove = useCallback(
-		(e: React.PointerEvent<HTMLDivElement>) => {
-			if (!draggingRef.current) return;
-			updateFromClientX(e.clientX);
-		},
-		[updateFromClientX],
-	);
+	const { refs, handlers, transformRef, natSize, committedZoom, isFitActive } = useCompareStage({
+		initialWidth: result.width,
+		initialHeight: result.height,
+		viewMode,
+	});
 
-	const handlePointerEnd = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
-		if (!draggingRef.current) return;
-		draggingRef.current = false;
-		if (e.currentTarget.hasPointerCapture(e.pointerId))
-			e.currentTarget.releasePointerCapture(e.pointerId);
-	}, []);
+	useEffect(() => {
+		diffGainRef.current = diffGain;
+	}, [diffGain]);
 
-	const handleSliderKeyDown = useCallback((e: React.KeyboardEvent<HTMLDivElement>) => {
-		const step = e.shiftKey ? 10 : 2;
-		if (e.key === 'ArrowLeft') setSplit((p) => clampPercent(p - step));
-		else if (e.key === 'ArrowRight') setSplit((p) => clampPercent(p + step));
-		else if (e.key === 'Home') setSplit(0);
-		else if (e.key === 'End') setSplit(100);
-		else return;
-		e.preventDefault();
-	}, []);
+	useEffect(() => {
+		if (viewMode !== 'diff') {
+			diffCacheRef.current = null;
+			setDiffState('idle');
+			setDiffMetrics(null);
+			return;
+		}
+		let cancelled = false;
+		setDiffState('loading');
+		const canvas = refs.diffCanvasRef.current;
+		loadDiffPixelCache(item.file, result.blob, () => cancelled)
+			.then((cache) => {
+				const target = refs.diffCanvasRef.current;
+				if (cancelled || !cache || !target) return;
+				diffCacheRef.current = cache;
+				const res = renderDiffCacheToCanvas(target, cache, diffGainRef.current);
+				target.style.imageRendering =
+					transformRef.current.scale >= PIXELATED_ZOOM_THRESHOLD ? 'pixelated' : 'auto';
+				setDiffMetrics({ mae: res.mae, psnr: res.psnr });
+				setDiffState('ready');
+			})
+			.catch(() => {
+				if (!cancelled) setDiffState('error');
+			});
+		return () => {
+			cancelled = true;
+			diffCacheRef.current = null;
+			if (canvas) {
+				canvas.width = 0;
+				canvas.height = 0;
+			}
+		};
+	}, [viewMode, item.file, result.blob, refs.diffCanvasRef, transformRef]);
+
+	useEffect(() => {
+		const cache = diffCacheRef.current;
+		const target = refs.diffCanvasRef.current;
+		if (viewMode !== 'diff' || !cache || !target) return;
+		const res = renderDiffCacheToCanvas(target, cache, diffGain);
+		setDiffMetrics({ mae: res.mae, psnr: res.psnr });
+	}, [diffGain, viewMode, refs.diffCanvasRef]);
 
 	const metricLabel =
 		result.msSsim && result.msSsim > 0
@@ -79,7 +101,6 @@ function CompareDialogBody({
 			: result.ssim && result.ssim > 0
 				? `SSIM ${result.ssim.toFixed(4)}`
 				: null;
-
 	const ratioPositive = result.compressionRatio >= 0;
 
 	return (
@@ -93,110 +114,170 @@ function CompareDialogBody({
 			exit={{ opacity: 0, scale: 0.97 }}
 			transition={{ duration: 0.16 }}
 			onClick={(e) => e.stopPropagation()}
-			className="border-border bg-elevated flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border shadow-2xl"
+			className="border-border bg-elevated flex max-h-[92dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border shadow-2xl"
 		>
-			<div className="border-border flex items-center justify-between gap-3 border-b px-4 py-3">
-				<div className="min-w-0">
-					<h2 className="text-foreground truncate text-sm font-semibold">
-						Before / After
-					</h2>
-					<p className="text-muted truncate text-xs">{item.file.name}</p>
-				</div>
-				<button
-					type="button"
-					onClick={onClose}
-					aria-label="Close comparison"
-					className="text-muted hover:text-foreground inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-white/10"
-				>
-					<svg
-						className="h-5 w-5"
-						fill="none"
-						viewBox="0 0 24 24"
-						stroke="currentColor"
-						strokeWidth={2}
-						aria-hidden="true"
-					>
-						<path
-							strokeLinecap="round"
-							strokeLinejoin="round"
-							d="M6 18L18 6M6 6l12 12"
-						/>
-					</svg>
-				</button>
-			</div>
+			<CompareToolbar
+				fileName={item.file.name}
+				viewMode={viewMode}
+				onViewModeChange={setViewMode}
+				onClose={onClose}
+				committedZoom={committedZoom}
+				isFitActive={isFitActive}
+				zoomReadoutRef={refs.zoomReadoutRef}
+				onResetFit={handlers.handleResetFit}
+				onPresetZoom={handlers.handlePresetZoom}
+				onStepZoom={handlers.handleStepZoom}
+			/>
 
 			<div
-				ref={stageRef}
-				onPointerDown={handlePointerDown}
-				onPointerMove={handlePointerMove}
-				onPointerUp={handlePointerEnd}
-				onPointerCancel={handlePointerEnd}
-				className="checkerboard bg-background relative h-[min(60vh,520px)] w-full cursor-ew-resize touch-none overflow-hidden select-none"
+				ref={refs.stageRef}
+				onPointerDown={handlers.handlePointerDown}
+				onPointerMove={handlers.handlePointerMove}
+				onPointerUp={handlers.handlePointerEnd}
+				onPointerCancel={handlers.handlePointerEnd}
+				onDoubleClick={handlers.handleDoubleClick}
+				className="checkerboard bg-background relative h-[min(56dvh,540px)] min-h-[260px] w-full flex-1 cursor-ew-resize touch-none overflow-hidden select-none"
 			>
-				<img
-					src={result.dataUrl}
-					alt={`Compressed ${item.file.name}`}
-					draggable={false}
-					className="pointer-events-none absolute inset-0 h-full w-full object-contain"
-				/>
-
-				{beforeUrl && (
-					<img
-						src={beforeUrl}
-						alt={`Original ${item.file.name}`}
-						draggable={false}
-						style={{ clipPath: `inset(0 ${100 - split}% 0 0)` }}
-						className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+				<div
+					ref={refs.viewportRef}
+					style={{
+						width: natSize.w,
+						height: natSize.h,
+						transformOrigin: '0 0',
+						willChange: 'transform',
+					}}
+					className="pointer-events-none absolute top-0 left-0"
+				>
+					{(viewMode === 'split' || viewMode === 'compressed') && (
+						<img
+							ref={refs.afterImgRef}
+							src={result.dataUrl}
+							alt={`Compressed ${item.file.name}`}
+							draggable={false}
+							className="pointer-events-none absolute inset-0 h-full w-full"
+						/>
+					)}
+					{beforeUrl && (viewMode === 'split' || viewMode === 'original') && (
+						<img
+							ref={refs.beforeImgRef}
+							src={beforeUrl}
+							alt={`Original ${item.file.name}`}
+							draggable={false}
+							onLoad={handlers.handleOriginalLoad}
+							className="pointer-events-none absolute inset-0 h-full w-full"
+						/>
+					)}
+					<canvas
+						ref={refs.diffCanvasRef}
+						className={`pointer-events-none absolute inset-0 h-full w-full ${
+							viewMode === 'diff' ? 'block' : 'hidden'
+						}`}
 					/>
+				</div>
+
+				{viewMode === 'split' && (
+					<>
+						<span
+							aria-hidden="true"
+							className="pointer-events-none absolute top-3 left-3 rounded-md bg-black/75 px-2 py-1 font-mono text-[11px] font-medium text-white"
+						>
+							Original
+						</span>
+						<span
+							aria-hidden="true"
+							className="pointer-events-none absolute top-3 right-3 rounded-md bg-black/75 px-2 py-1 font-mono text-[11px] font-medium text-white"
+						>
+							Compressed
+						</span>
+						<div
+							ref={refs.splitOverlayRef}
+							style={{ transform: 'translate3d(50%, 0, 0)' }}
+							className="pointer-events-none absolute inset-0"
+						>
+							<div
+								className="absolute inset-y-0 left-0 w-0.5 -translate-x-1/2 bg-white/90 shadow-lg"
+								aria-hidden="true"
+							/>
+							<div
+								ref={refs.sliderHandleRef}
+								data-compare-handle
+								role="slider"
+								tabIndex={0}
+								aria-label="Comparison split position"
+								aria-valuemin={0}
+								aria-valuemax={100}
+								aria-valuenow={50}
+								onKeyDown={handlers.handleSliderKeyDown}
+								className="border-accent bg-elevated focus-visible:ring-accent-text pointer-events-auto absolute top-1/2 left-0 flex min-h-11 min-w-11 -translate-x-1/2 -translate-y-1/2 cursor-ew-resize items-center justify-center rounded-full border-2 text-white shadow-xl focus-visible:ring-2 focus-visible:outline-none"
+							>
+								<svg
+									className="h-4 w-4"
+									fill="none"
+									viewBox="0 0 24 24"
+									stroke="currentColor"
+									strokeWidth={2}
+									aria-hidden="true"
+								>
+									<path
+										strokeLinecap="round"
+										strokeLinejoin="round"
+										d="M9 8l-4 4 4 4m6-8l4 4-4 4"
+									/>
+								</svg>
+							</div>
+						</div>
+					</>
 				)}
 
-				<span
-					aria-hidden="true"
-					className="pointer-events-none absolute top-3 left-3 rounded-md bg-black/75 px-2 py-1 font-mono text-[11px] font-medium text-white"
-				>
-					Original
-				</span>
-				<span
-					aria-hidden="true"
-					className="pointer-events-none absolute top-3 right-3 rounded-md bg-black/75 px-2 py-1 font-mono text-[11px] font-medium text-white"
-				>
-					Compressed
-				</span>
-
-				<div
-					style={{ left: `${split}%` }}
-					className="pointer-events-none absolute inset-y-0 w-0.5 -translate-x-1/2 bg-white/90 shadow-lg"
-					aria-hidden="true"
-				/>
-				<div
-					role="slider"
-					tabIndex={0}
-					aria-label="Comparison split position"
-					aria-valuemin={0}
-					aria-valuemax={100}
-					aria-valuenow={Math.round(split)}
-					onKeyDown={handleSliderKeyDown}
-					style={{ left: `${split}%` }}
-					className="border-accent bg-elevated focus-visible:ring-accent absolute top-1/2 flex min-h-11 min-w-11 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border-2 text-white shadow-xl focus-visible:ring-2 focus-visible:outline-none"
-				>
-					<svg
-						className="h-4 w-4"
-						fill="none"
-						viewBox="0 0 24 24"
-						stroke="currentColor"
-						strokeWidth={2}
+				{(viewMode === 'original' || viewMode === 'compressed') && (
+					<span
 						aria-hidden="true"
+						className="pointer-events-none absolute top-3 left-3 rounded-md bg-black/75 px-2 py-1 font-mono text-[11px] font-medium text-white"
 					>
-						<path
-							strokeLinecap="round"
-							strokeLinejoin="round"
-							d="M9 8l-4 4 4 4m6-8l4 4-4 4"
-						/>
-					</svg>
-				</div>
+						{viewMode === 'original' ? 'Original' : 'Compressed'}
+					</span>
+				)}
+
+				{viewMode === 'diff' && (
+					<>
+						<div
+							data-diff-controls
+							role="group"
+							aria-label="Difference amplification"
+							className="border-border absolute top-3 left-3 flex items-center gap-1 rounded-lg border bg-black/80 p-1 font-mono text-[11px] text-white"
+						>
+							<span className="px-1.5 text-white/85">Diff RGB</span>
+							{DIFF_GAINS.map((g) => (
+								<button
+									key={g}
+									type="button"
+									aria-pressed={diffGain === g}
+									onClick={() => setDiffGain(g)}
+									className={`inline-flex min-h-10 items-center rounded px-2 font-mono text-xs transition-colors sm:min-h-7 ${
+										diffGain === g
+											? 'bg-accent text-white'
+											: 'text-secondary hover:bg-white/10 hover:text-white'
+									}`}
+								>
+									{g}×
+								</button>
+							))}
+						</div>
+						{diffState === 'loading' && (
+							<div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/40 font-mono text-xs text-white">
+								Computing diff heatmap…
+							</div>
+						)}
+						{diffState === 'error' && (
+							<div className="border-error/40 bg-elevated text-error absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded-lg border px-3 py-2 text-xs">
+								Could not compute pixel diff for this image.
+							</div>
+						)}
+					</>
+				)}
 			</div>
 
-			<div className="border-border bg-surface flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+			<div className="border-border bg-surface flex shrink-0 flex-wrap items-center justify-between gap-2 border-t px-4 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
 				<div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs">
 					<span className="text-secondary">{formatBytes(result.originalSize)}</span>
 					<span className="text-accent-text" aria-hidden="true">
@@ -214,8 +295,18 @@ function CompareDialogBody({
 						{Math.abs(result.compressionRatio).toFixed(1)}%)
 					</span>
 				</div>
-				<div className="flex flex-wrap items-center gap-3 font-mono text-xs">
+				<div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs">
+					{viewMode === 'diff' && diffMetrics && (
+						<span className="text-accent-text">
+							{diffMetrics.psnr === null && diffMetrics.mae === 0
+								? 'Identical RGB'
+								: `MAE ${diffMetrics.mae.toFixed(2)} · PSNR ${diffMetrics.psnr === null ? '∞' : `${diffMetrics.psnr.toFixed(1)} dB`}`}
+						</span>
+					)}
 					{metricLabel && <span className="text-accent-text">{metricLabel}</span>}
+					{committedZoom >= PIXELATED_ZOOM_THRESHOLD && (
+						<span className="text-muted">Pixel grid</span>
+					)}
 					{result.width > 0 && result.height > 0 && (
 						<span className="text-muted">
 							{result.width}×{result.height}
@@ -246,9 +337,7 @@ export const CompressionCompareModal = memo(function CompressionCompareModal({
 		}
 		const url = URL.createObjectURL(file);
 		setBeforeUrl(url);
-		return () => {
-			URL.revokeObjectURL(url);
-		};
+		return () => URL.revokeObjectURL(url);
 	}, [file]);
 
 	useEffect(() => {

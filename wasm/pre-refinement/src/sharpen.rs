@@ -12,7 +12,8 @@
 #[allow(clippy::inline_always)]
 #[inline(always)]
 fn rgb_to_lum_f32(r: u8, g: u8, b: u8) -> f32 {
-    f32::from(r) * 0.299 + f32::from(g) * 0.587 + f32::from(b) * 0.114
+    // BT.709 luma coefficients matching post-refinement and clahe.
+    f32::from(r) * 0.2126 + f32::from(g) * 0.7152 + f32::from(b) * 0.0722
 }
 
 #[allow(

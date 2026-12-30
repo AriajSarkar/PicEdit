@@ -33,6 +33,36 @@ fn extract_alpha_and_rgb(
     (alpha, gr, gg, gb)
 }
 
+fn compose_refined_output(
+    mask_rgba: &[u8],
+    original_rgba: &[u8],
+    refined: &[f32],
+    w: usize,
+    h: usize,
+    decontam_strength: f32,
+    preserve_rgb: bool,
+) -> Vec<u8> {
+    let mut output = original_rgba.to_vec();
+    if preserve_rgb {
+        for i in 0..(w * h) {
+            let off = i * 4;
+            if mask_rgba[off + 3] > 0 {
+                output[off] = mask_rgba[off];
+                output[off + 1] = mask_rgba[off + 1];
+                output[off + 2] = mask_rgba[off + 2];
+            }
+        }
+    } else {
+        decontaminate::decontaminate_rgba(&mut output, refined, w, h, decontam_strength);
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    for (i, &a) in refined.iter().enumerate() {
+        output[i * 4 + 3] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
+    }
+    output
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_post_process_pipeline(
     mask_rgba: &[u8],
@@ -48,6 +78,7 @@ fn run_post_process_pipeline(
     hard_edge_logo: bool,
     edge_threshold: u32,
     use_shared_matting: bool,
+    preserve_rgb: bool,
 ) -> Vec<u8> {
     let w = width as usize;
     let h = height as usize;
@@ -94,34 +125,42 @@ fn run_post_process_pipeline(
         erase_mask.as_deref(),
     );
 
-    // Step 2: RGB 3x3 Fast Color Guided Filter (reduced radius in hard-edge logo mode).
+    // Step 2: RGB 3x3 Fast Color Guided Filter (force subsample=1 for r < 4; blend inside unknown band).
     let eff_radius = if hard_edge_logo {
         (guide_radius as usize).min(2)
     } else {
         guide_radius as usize
     };
     let mut refined = if eff_radius > 0 {
-        let subsample = 4usize.min(w.min(h) / 8).max(1);
-        color_guided_filter::fast_color_guided_filter(
+        let subsample = if eff_radius < 4 {
+            1
+        } else {
+            4usize.min(w.min(h) / 8).max(1)
+        };
+        let gf = color_guided_filter::fast_color_guided_filter(
             &gr, &gg, &gb, &alpha, w, h, eff_radius, guide_eps, subsample,
-        )
+        );
+        let mut out = alpha;
+        for (i, &t) in trimap.iter().enumerate() {
+            if t == 128 {
+                out[i] = gf[i];
+            }
+        }
+        out
     } else {
         alpha
     };
 
     // Step 3: Optional upgraded Shared Matting (unknown band only, opt-in).
     if use_shared_matting {
-        shared_matting::shared_matting(&mut refined, original_rgba, &trimap, w, h);
+        shared_matting::shared_matting(&mut refined, original_rgba, &trimap, w, h, trimap_radius);
     }
 
-    // Step 4: Opt-in Hard Edge / Logo Scharr sharpening (disabled by default for hair/portraits).
+    // Step 4: Opt-in Hard Edge / Logo RGB Scharr sharpening (disabled by default for hair/portraits).
     if hard_edge_logo {
-        let guide_lum: Vec<f32> = (0..npx)
-            .map(|i| gr[i] * 0.2126 + gg[i] * 0.7152 + gb[i] * 0.0722)
-            .collect();
         #[allow(clippy::cast_precision_loss)]
         let edge_thresh = edge_threshold as f32 / 255.0;
-        edge_refine::refine_edges_scharr(&mut refined, &guide_lum, w, h, edge_thresh);
+        edge_refine::refine_edges_scharr_rgb(&mut refined, &gr, &gg, &gb, w, h, edge_thresh);
     }
 
     // Step 5: Band-only choke/expand and feather (never softens definite FG/BG interiors).
@@ -143,16 +182,16 @@ fn run_post_process_pipeline(
         }
     }
 
-    // Step 6: Germer et al. (2020) multi-level foreground decontamination.
-    let mut output = original_rgba.to_vec();
-    decontaminate::decontaminate_rgba(&mut output, &refined, w, h, decontam_strength);
-
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    for (i, &a) in refined.iter().enumerate() {
-        output[i * 4 + 3] = (a * 255.0).round().clamp(0.0, 255.0) as u8;
-    }
-
-    output
+    // Step 6: Preserve classic/soft-alpha unmixed RGB when requested, else run Germer et al. (2020).
+    compose_refined_output(
+        mask_rgba,
+        original_rgba,
+        &refined,
+        w,
+        h,
+        decontam_strength,
+        preserve_rgb,
+    )
 }
 
 /// Legacy v1 post-processing export preserved for ABI compatibility.
@@ -188,6 +227,7 @@ pub fn post_process(
         DEFAULT_DECONTAM_STRENGTH,
         false,
         edge_threshold,
+        false,
         false,
     )
 }
@@ -227,6 +267,49 @@ pub fn post_process_v2(
         hard_edge_logo,
         edge_threshold,
         use_shared_matting,
+        false,
+    )
+}
+
+/// v3 post-refinement pipeline extending v2 with `preserve_rgb`.
+/// When `preserve_rgb` is true (e.g. refining `classic` or `soft-alpha` masks),
+/// unmixed/despilled RGB from `mask_rgba` is preserved (falling back to `original_rgba`
+/// where `mask_rgba` alpha is `0` so Keep-brush restores never paint black), and
+/// Germer ML decontamination is skipped so chroma despill is not overwritten.
+#[wasm_bindgen]
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn post_process_v3(
+    mask_rgba: &[u8],
+    original_rgba: &[u8],
+    lock_mask: &[u8],
+    width: u32,
+    height: u32,
+    guide_radius: u32,
+    guide_eps: f32,
+    feather_radius: u32,
+    choke_px: i32,
+    decontam_strength: f32,
+    hard_edge_logo: bool,
+    edge_threshold: u32,
+    use_shared_matting: bool,
+    preserve_rgb: bool,
+) -> Vec<u8> {
+    run_post_process_pipeline(
+        mask_rgba,
+        original_rgba,
+        lock_mask,
+        width,
+        height,
+        guide_radius,
+        guide_eps,
+        feather_radius,
+        choke_px,
+        decontam_strength,
+        hard_edge_logo,
+        edge_threshold,
+        use_shared_matting,
+        preserve_rgb,
     )
 }
 
@@ -282,8 +365,8 @@ pub fn classic_remove_bg(
     )
 }
 
-/// Closed-form Porter-Duff Color-to-Alpha background remover (0 MB model).
-/// Preserves soft translucent edges (watercolor, smoke, splatter art, logos on white).
+/// Linear-RGB GEGL Color-to-Alpha background remover (0 MB model).
+/// Legacy 6-argument ABI preserved for backward compatibility.
 #[wasm_bindgen]
 #[must_use]
 pub fn soft_alpha_remove_bg(
@@ -301,6 +384,34 @@ pub fn soft_alpha_remove_bg(
         tolerance,
         softness,
         bg_mode,
+    )
+}
+
+/// Linear-RGB GEGL Color-to-Alpha v2 background remover (0 MB model).
+/// Adds `protect_interior_whites` (border-connected flood fill preserving enclosed
+/// whites such as flag stripes, eyes, teeth, and shirts) and `despill_strength` (`0..=1`).
+#[wasm_bindgen]
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn soft_alpha_remove_bg_v2(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    tolerance: f32,
+    softness: f32,
+    bg_mode: u8,
+    protect_interior_whites: bool,
+    despill_strength: f32,
+) -> Vec<u8> {
+    classic_cutout::soft_alpha_remove_bg_v2(
+        rgba,
+        width as usize,
+        height as usize,
+        tolerance,
+        softness,
+        bg_mode,
+        protect_interior_whites,
+        despill_strength,
     )
 }
 
@@ -742,7 +853,7 @@ mod tests {
         assert_eq!(blur::box_blur_separable(&[], 0, 0, 2), [] as [f32; 0]);
         assert_eq!(trimap::generate_trimap_bfs(&[], 0, 0, 4), [] as [u8; 0]);
         let mut a = vec![0.5f32];
-        shared_matting::shared_matting(&mut a, &[10, 20, 30, 255], &[128], 1, 1);
+        shared_matting::shared_matting(&mut a, &[10, 20, 30, 255], &[128], 1, 1, 2);
     }
 
     #[test]
@@ -771,7 +882,7 @@ mod tests {
                 }
             }
         }
-        shared_matting::shared_matting(&mut alpha, &rgba, &trimap, w, h);
+        shared_matting::shared_matting(&mut alpha, &rgba, &trimap, w, h, 4);
         assert_eq!(alpha[8 * w + 2], 1.0);
         assert_eq!(alpha[8 * w + 14], 0.0);
         let mid = alpha[8 * w + 8];
@@ -792,25 +903,281 @@ mod tests {
         let blue_off = (4 * w as usize + 4) * 4;
         rgba[blue_off..blue_off + 4].copy_from_slice(&[40, 40, 220, 255]);
 
+        // Linear-RGB GEGL Color-to-Alpha: (255,190,130) -> lin [1.0, 0.515, 0.223],
+        // a_min = 0.777, unmixed orange ~= (255, 165, 0) with alpha ~= 197 (at tol=2, soft=0).
         let out = soft_alpha_remove_bg(&rgba, w, h, 2.0, 0.0, 1);
-        // White corner becomes fully transparent.
         assert_eq!(out[3], 0);
-        // Soft orange recovers vivid pure orange with translucent alpha (~0.49 * 255 = 125).
         assert!(out[orange_off] >= 250, "R={}", out[orange_off]);
         assert!(
-            (115..=140).contains(&out[orange_off + 1]),
+            (158..=172).contains(&out[orange_off + 1]),
             "G={}",
             out[orange_off + 1]
         );
         assert!(out[orange_off + 2] <= 5, "B={}", out[orange_off + 2]);
         assert!(
-            (115..=135).contains(&out[orange_off + 3]),
+            (190..=205).contains(&out[orange_off + 3]),
             "A={}",
             out[orange_off + 3]
         );
-        // Blue remains vivid with zero black crush.
-        assert!(out[blue_off + 2] >= 200);
-        assert!(out[blue_off + 3] >= 200);
+        assert!(out[blue_off + 2] >= 215);
+        assert!(out[blue_off + 3] >= 245);
+    }
+
+    #[test]
+    fn soft_alpha_linear_rgb_exact_smooth_and_protects_interior_whites() {
+        // 50% linear blend of red [1,0,0] + white [1,1,1] = sRGB (255, 188, 188).
+        let mut blend_img = make_solid_rgba(8, 8, [255, 255, 255, 255]);
+        let mid_off = (4 * 8 + 4) * 4;
+        blend_img[mid_off..mid_off + 4].copy_from_slice(&[255, 188, 188, 255]);
+        let out_exact = soft_alpha_remove_bg(&blend_img, 8, 8, 0.0, 0.0, 1);
+        assert!(
+            (124..=130).contains(&out_exact[mid_off + 3]),
+            "expected ~50% linear alpha (127), got {}",
+            out_exact[mid_off + 3]
+        );
+        assert_eq!(out_exact[mid_off], 255);
+        assert!(out_exact[mid_off + 1] <= 3, "G={}", out_exact[mid_off + 1]);
+        assert!(out_exact[mid_off + 2] <= 3, "B={}", out_exact[mid_off + 2]);
+
+        // Continuity across tol=4.0 (a_min=0.04): zero step discontinuity jump.
+        let mut sweep = make_solid_rgba(16, 1, [255, 255, 255, 255]);
+        // sRGB 249 (lin ~0.95 -> a_min~0.05), 250 (lin ~0.956 -> a_min~0.044), 251 (a_min~0.036).
+        sweep[4..8].copy_from_slice(&[251, 251, 251, 255]);
+        sweep[8..12].copy_from_slice(&[250, 250, 250, 255]);
+        sweep[12..16].copy_from_slice(&[249, 249, 249, 255]);
+        let out_sweep = soft_alpha_remove_bg(&sweep, 16, 1, 4.0, 8.0, 1);
+        let a_below = out_sweep[7];
+        let a_just_above = out_sweep[11];
+        assert_eq!(a_below, 0);
+        assert!(
+            a_just_above <= 4,
+            "discontinuous knee detected right above tol: {a_just_above}"
+        );
+
+        // Cream sweep (242, 236, 224) in auto mode uses border color instead of pure white.
+        let cream = make_solid_rgba(8, 8, [242, 236, 224, 255]);
+        let cream_out = soft_alpha_remove_bg(&cream, 8, 8, 4.0, 8.0, 0);
+        assert_eq!(cream_out[3], 0);
+
+        // Protect interior whites: enclosed white center inside solid saffron/green box stays opaque.
+        let mut box_img = make_solid_rgba(16, 16, [255, 255, 255, 255]);
+        for y in 4..12 {
+            for x in 4..12 {
+                let off = (y * 16 + x) * 4;
+                let border = x == 4 || x == 11 || y == 4 || y == 11;
+                if border {
+                    box_img[off..off + 4].copy_from_slice(&[220, 40, 20, 255]);
+                }
+            }
+        }
+        let protected = soft_alpha_remove_bg_v2(&box_img, 16, 16, 4.0, 8.0, 1, true, 0.5);
+        assert_eq!(protected[3], 0, "exterior white must be removed");
+        assert_eq!(
+            protected[(8 * 16 + 8) * 4 + 3],
+            255,
+            "enclosed interior white must stay opaque"
+        );
+        let global = soft_alpha_remove_bg_v2(&box_img, 16, 16, 4.0, 8.0, 1, false, 0.5);
+        assert_eq!(global[(8 * 16 + 8) * 4 + 3], 0);
+    }
+
+    #[test]
+    fn classic_remove_bg_unmixes_aa_fringe_and_wand_guards_legal_alpha() {
+        // White backdrop + solid red square with 1-px white-blended AA fringe (234,120,120)
+        // whose delta-E (~56) exceeds t_high (18 + 8 = 26).
+        let w = 20u32;
+        let h = 20u32;
+        let ws = w as usize;
+        let mut rgba = make_solid_rgba(ws, h as usize, [255, 255, 255, 255]);
+        for y in 6..14 {
+            for x in 6..14 {
+                let off = (y * ws + x) * 4;
+                if x == 6 || x == 13 || y == 6 || y == 13 {
+                    rgba[off..off + 4].copy_from_slice(&[234, 120, 120, 255]);
+                } else {
+                    rgba[off..off + 4].copy_from_slice(&[220, 30, 30, 255]);
+                }
+            }
+        }
+        let out = classic_remove_bg(&rgba, w, h, 18.0, 8.0, false, 1.0);
+        let fringe_off = (10 * ws + 6) * 4;
+        assert!(
+            out[fringe_off + 3] < 230 && out[fringe_off + 3] > 150,
+            "AA fringe pixel should be unmixed to translucent alpha, got {}",
+            out[fringe_off + 3]
+        );
+        assert!(
+            out[fringe_off + 1] < 40,
+            "white rim should be unmixed away from G, got {}",
+            out[fringe_off + 1]
+        );
+        assert_eq!(out[(10 * ws + 10) * 4 + 3], 255);
+
+        // Despill=0.5 should apply linearly (not quadratic 0.25) on residual green spill.
+        // Pixel [150, 200, 100] keeps green > max(R, B) after linear unmixing against [0, 230, 0].
+        let mut gs = make_solid_rgba(12, 12, [0, 230, 0, 255]);
+        for y in 4..8 {
+            for x in 4..8 {
+                let off = (y * 12 + x) * 4;
+                gs[off..off + 4].copy_from_slice(&[150, 200, 100, 255]);
+            }
+        }
+        let half = classic_remove_bg(&gs, 12, 12, 10.0, 80.0, false, 0.5);
+        let full = classic_remove_bg(&gs, 12, 12, 10.0, 80.0, false, 1.0);
+        let none = classic_remove_bg(&gs, 12, 12, 10.0, 80.0, false, 0.0);
+        let mid_g = (5 * 12 + 4) * 4 + 1;
+        assert!(
+            half[mid_g] < none[mid_g] && half[mid_g] > full[mid_g],
+            "expected monotonic despill none={} > half={} > full={}",
+            none[mid_g],
+            half[mid_g],
+            full[mid_g]
+        );
+
+        // Magic wand min_legal_alpha guard prevents dropping colored soft pixel below legal alpha.
+        let mut wand_img = make_solid_rgba(8, 8, [255, 255, 255, 255]);
+        let soft_off = (4 * 8 + 4) * 4;
+        wand_img[soft_off..soft_off + 4].copy_from_slice(&[255, 100, 100, 255]);
+        let wand_out = magic_wand_cutout(&wand_img, 8, 8, 0, 0, 1.0, 90.0, false);
+        assert!(
+            wand_out[soft_off + 3] >= 180,
+            "wand must respect min_legal_alpha floor, got {}",
+            wand_out[soft_off + 3]
+        );
+    }
+
+    #[test]
+    fn guided_filter_forces_subsample_one_for_small_radius_and_v3_preserves_rgb() {
+        // Vertical 1-px red/blue stripe pattern: subsample=4 would inflate r=2 to r=4 and smear it.
+        let w = 32;
+        let h = 32;
+        let mut gr = vec![0.0f32; w * h];
+        let gg = vec![0.0f32; w * h];
+        let mut gb = vec![0.0f32; w * h];
+        let mut input = vec![0.0f32; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let idx = y * w + x;
+                let left = x < 16;
+                gr[idx] = if left { 1.0 } else { 0.0 };
+                gb[idx] = if left { 0.0 } else { 1.0 };
+                input[idx] = if left { 1.0 } else { 0.0 };
+            }
+        }
+        let s1 =
+            color_guided_filter::fast_color_guided_filter(&gr, &gg, &gb, &input, w, h, 2, 1e-5, 1);
+        let s4 =
+            color_guided_filter::fast_color_guided_filter(&gr, &gg, &gb, &input, w, h, 2, 1e-5, 4);
+        assert_eq!(s1, s4, "radius < 4 must ignore subsample > 1");
+
+        // post_process_v3 with preserve_rgb=true keeps mask_rgba RGB and falls back on alpha==0.
+        let orig = make_solid_rgba(8, 8, [0, 220, 0, 255]);
+        let mut mask = make_solid_rgba(8, 8, [0, 0, 0, 0]);
+        let fg_off = (4 * 8 + 4) * 4;
+        mask[fg_off..fg_off + 4].copy_from_slice(&[180, 60, 60, 200]);
+        let mut lock = vec![0u8; 64];
+        lock[0] = 2; // Keep-brush on originally transparent pixel must use original_rgba RGB.
+        let preserved = post_process_v3(
+            &mask, &orig, &lock, 8, 8, 0, 1e-4, 0, 0, 1.0, false, 12, false, true,
+        );
+        assert_eq!(&preserved[fg_off..fg_off + 3], &[180, 60, 60]);
+        assert_eq!(&preserved[0..4], &[0, 220, 0, 255]);
+    }
+
+    #[test]
+    fn decontaminate_reduces_bright_backdrop_halo_on_backlit_edge() {
+        let w = 24u32;
+        let h = 16u32;
+        let ws = w as usize;
+        let mut rgba = vec![0u8; ws * h as usize * 4];
+        for y in 0..h as usize {
+            for x in 0..ws {
+                let off = (y * ws + x) * 4;
+                if x < 10 {
+                    // Dark brown hair core.
+                    rgba[off..off + 4].copy_from_slice(&[40, 25, 18, 255]);
+                } else if x == 10 {
+                    // Backlit slight-halo pixel with u8 alpha=254 (0.996 >= old 0.995 skip).
+                    rgba[off..off + 4].copy_from_slice(&[130, 120, 115, 254]);
+                } else if x == 11 {
+                    // 50% hair blended with white sky.
+                    rgba[off..off + 4].copy_from_slice(&[148, 140, 136, 128]);
+                } else {
+                    rgba[off..off + 4].copy_from_slice(&[255, 255, 255, 0]);
+                }
+            }
+        }
+        let out = decontaminate_foreground(&rgba, w, h, 1.0);
+        let hair_off = (8 * ws + 11) * 4;
+        assert!(
+            out[hair_off] + 40 < rgba[hair_off]
+                && out[hair_off + 1] + 40 < rgba[hair_off + 1]
+                && out[hair_off + 2] + 40 < rgba[hair_off + 2],
+            "expected strong white-halo reduction on strand edge: before={:?} after={:?}",
+            &rgba[hair_off..hair_off + 4],
+            &out[hair_off..hair_off + 4]
+        );
+        let rim_off = (8 * ws + 10) * 4;
+        assert!(
+            out[rim_off] < rgba[rim_off],
+            "alpha=254 backlit edge pixel should be decontaminated: before={} after={}",
+            rgba[rim_off],
+            out[rim_off]
+        );
+        assert_eq!(
+            &out[(8 * ws + 4) * 4..(8 * ws + 4) * 4 + 4],
+            &[40, 25, 18, 255]
+        );
+    }
+
+    #[test]
+    fn scharr_rgb_is_immune_to_distant_specular_highlight() {
+        let w = 24;
+        let h = 16;
+        let mut gr = vec![0.0f32; w * h];
+        let mut gg = vec![0.0f32; w * h];
+        let mut gb = vec![0.0f32; w * h];
+        let mut alpha = vec![0.0f32; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let idx = y * w + x;
+                // Isoluminant-ish red/green step edge at x=12.
+                if x < 12 {
+                    gr[idx] = 0.85;
+                    gg[idx] = 0.05;
+                    alpha[idx] = 0.65;
+                } else {
+                    gr[idx] = 0.05;
+                    gg[idx] = 0.85;
+                    alpha[idx] = 0.35;
+                }
+            }
+        }
+        let mut without_spike = alpha.clone();
+        edge_refine::refine_edges_scharr_rgb(&mut without_spike, &gr, &gg, &gb, w, h, 0.1);
+        // Single bright specular spike in far corner must not suppress the edge at x=12.
+        gr[2 * w + 2] = 1.0;
+        gg[2 * w + 2] = 1.0;
+        gb[2 * w + 2] = 1.0;
+        edge_refine::refine_edges_scharr_rgb(&mut alpha, &gr, &gg, &gb, w, h, 0.1);
+        assert_eq!(
+            alpha[8 * w + 11].to_bits(),
+            without_spike[8 * w + 11].to_bits()
+        );
+        assert_eq!(
+            alpha[8 * w + 12].to_bits(),
+            without_spike[8 * w + 12].to_bits()
+        );
+        assert!(
+            alpha[8 * w + 11] > 0.72,
+            "edge snapping suppressed by distant highlight: {}",
+            alpha[8 * w + 11]
+        );
+        assert!(
+            alpha[8 * w + 12] < 0.28,
+            "edge snapping suppressed by distant highlight: {}",
+            alpha[8 * w + 12]
+        );
     }
 
     #[test]
@@ -836,6 +1203,24 @@ mod tests {
         // Uniform green screen -> Classic (1.0).
         let green = make_solid_rgba(w as usize, h as usize, [20, 210, 40, 255]);
         assert_eq!(analyze_backdrop(&green, w, h)[0], 1.0);
+
+        // White-wall portrait (pure white border + shaded photographic subject) -> AI (2.0).
+        let pw = 48u32;
+        let ph = 48u32;
+        let mut portrait = make_solid_rgba(pw as usize, ph as usize, [252, 252, 252, 255]);
+        for y in 8..40 {
+            for x in 12..36 {
+                let off = (y * pw as usize + x) * 4;
+                #[allow(clippy::cast_possible_truncation)]
+                {
+                    let red = (120 + (x * 7 + y * 5) % 100) as u8;
+                    let green = (80 + (x * 9 + y * 3) % 90) as u8;
+                    let blue = (60 + (x * 11 + y * 7) % 85) as u8;
+                    portrait[off..off + 4].copy_from_slice(&[red, green, blue, 255]);
+                }
+            }
+        }
+        assert_eq!(analyze_backdrop(&portrait, pw, ph)[0], 2.0);
 
         // Busy textured border -> AI (2.0).
         let mut photo = vec![0u8; (w * h * 4) as usize];

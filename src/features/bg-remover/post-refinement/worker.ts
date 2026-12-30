@@ -1,10 +1,9 @@
 // Web Worker for post-refinement WASM processing.
 // Runs RGB color guided filter, Germer decontamination, classic cutout, and magic wand off the main thread.
 
-import type { PostRefinementWasmModule } from '@/types/wasm';
-import type { PostProcessMessage, PostProcessResult } from './types';
+import type { PostProcessMessage, PostProcessResult, PostRefinementWasmV3Module } from './types';
 
-let wasmModule: PostRefinementWasmModule | null = null;
+let wasmModule: PostRefinementWasmV3Module | null = null;
 
 function toOwnedBuffer(bytes: Uint8Array): ArrayBuffer {
 	if (
@@ -38,7 +37,7 @@ self.onmessage = async (e: MessageEvent<PostProcessMessage>) => {
 		try {
 			const mod = (await import(
 				/* webpackIgnore: true */ /* turbopackIgnore: true */ msg.wasmJsUrl
-			)) as PostRefinementWasmModule;
+			)) as PostRefinementWasmV3Module;
 
 			await mod.default({ module_or_path: msg.wasmBgUrl });
 			wasmModule = mod;
@@ -72,7 +71,7 @@ self.onmessage = async (e: MessageEvent<PostProcessMessage>) => {
 				break;
 			}
 			case 'process_v2': {
-				const result = wasmModule.post_process_v2(
+				const result = wasmModule.post_process_v3(
 					new Uint8Array(msg.maskRgba),
 					new Uint8Array(msg.originalRgba),
 					new Uint8Array(msg.lockMask),
@@ -86,6 +85,7 @@ self.onmessage = async (e: MessageEvent<PostProcessMessage>) => {
 					msg.config.hardEdgeLogo,
 					msg.config.edgeThreshold,
 					msg.config.useSharedMatting,
+					msg.config.preserveRgb ?? false,
 				);
 				sendResult(msg.requestId, result, msg.width, msg.height);
 				break;
@@ -128,13 +128,15 @@ self.onmessage = async (e: MessageEvent<PostProcessMessage>) => {
 				break;
 			}
 			case 'soft_alpha': {
-				const result = wasmModule.soft_alpha_remove_bg(
+				const result = wasmModule.soft_alpha_remove_bg_v2(
 					new Uint8Array(msg.rgba),
 					msg.width,
 					msg.height,
 					msg.params.tolerance,
 					msg.params.softness,
 					msg.params.bgMode,
+					msg.params.protectInteriorWhites ?? true,
+					msg.params.despillStrength ?? 0.5,
 				);
 				sendResult(msg.requestId, result, msg.width, msg.height);
 				break;

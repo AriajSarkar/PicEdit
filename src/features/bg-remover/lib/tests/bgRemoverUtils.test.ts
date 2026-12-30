@@ -20,8 +20,9 @@ import {
 	isModelCachedInMeta,
 	mapContainedPointToImage,
 	mergeWandIntoLockMask,
+	migrateLegacyMode,
 	parseBackdropAnalysis,
-	pickPreferredAiModel,
+	pickAutoAiModel,
 	sanitizeBgModePrefs,
 	sanitizeBgProcessingPrefs,
 	sanitizeClassicConfig,
@@ -30,16 +31,17 @@ import {
 	shouldRefineClassicOutput,
 	shouldRefineSoftAlphaOutput,
 } from '../bgRemoverUtils';
+import { getModelCacheKey, MODEL_REGISTRY } from '../modelRegistry';
 
-describe('MODEL_INFO & MODE_INFO honest sizes', () => {
-	test('reports exact @imgly 1.7.0 MiB sizes instead of ~20/~40/~80 MB', () => {
+describe('MODEL_INFO & MODE_INFO honest sizes and licenses', () => {
+	test('reports verified Hugging Face MiB sizes and permissive licenses', () => {
 		expect(MODE_HIERARCHY).toEqual([
 			'auto',
 			'soft-alpha',
 			'instant',
-			'isnet_quint8',
-			'isnet_fp16',
-			'isnet',
+			'u2netp',
+			'modnet',
+			'birefnet_lite',
 		]);
 		expect(MODE_INFO.auto.isAi).toBe(false);
 		expect(MODE_INFO['soft-alpha'].size).toBe('0 MB');
@@ -48,14 +50,18 @@ describe('MODEL_INFO & MODE_INFO honest sizes', () => {
 		expect(MODE_INFO.instant.sizeBytes).toBe(0);
 		expect(MODE_INFO.instant.isAi).toBe(false);
 
-		expect(MODEL_INFO.isnet_quint8.size).toBe('42.3 MiB');
-		expect(MODEL_INFO.isnet_quint8.sizeBytes).toBe(44_348_940);
+		expect(MODEL_INFO.u2netp.size).toBe('4.4 MiB');
+		expect(MODEL_INFO.u2netp.sizeBytes).toBe(4_574_861);
+		expect(MODEL_INFO.u2netp.license).toBe('Apache-2.0');
 
-		expect(MODEL_INFO.isnet_fp16.size).toBe('84.1 MiB');
-		expect(MODEL_INFO.isnet_fp16.sizeBytes).toBe(88_152_708);
+		expect(MODEL_INFO.modnet.size).toBe('6.3 MiB');
+		expect(MODEL_INFO.modnet.sizeBytes).toBe(6_632_188);
+		expect(MODEL_INFO.modnet.license).toBe('Apache-2.0');
 
-		expect(MODEL_INFO.isnet.size).toBe('168.0 MiB');
-		expect(MODEL_INFO.isnet.sizeBytes).toBe(176_149_806);
+		expect(MODEL_INFO.birefnet_lite.size).toBe('108.5 MiB');
+		expect(MODEL_INFO.birefnet_lite.sizeBytes).toBe(113_778_088);
+		expect(MODEL_INFO.birefnet_lite.license).toBe('MIT');
+		expect(MODEL_INFO.birefnet_lite.webGpuRecommended).toBe(true);
 	});
 
 	test('formats mode download hints accurately', () => {
@@ -64,12 +70,12 @@ describe('MODEL_INFO & MODE_INFO honest sizes', () => {
 		);
 		expect(formatModeDownloadHint('soft-alpha', 'gpu', true)).toBe('0 MB · Instant local');
 		expect(formatModeDownloadHint('instant', 'gpu', false)).toBe('0 MB · Instant local');
-		expect(formatModeDownloadHint('isnet_quint8', 'gpu', true)).toBe('Cached locally');
-		expect(formatModeDownloadHint('isnet_quint8', 'cpu', false)).toBe(
-			'42.3 MiB + 11.3 MiB runtime',
+		expect(formatModeDownloadHint('u2netp', 'gpu', true)).toBe('Cached locally · Apache-2.0');
+		expect(formatModeDownloadHint('u2netp', 'cpu', false)).toBe(
+			'4.4 MiB (Apache-2.0) + 10.7 MiB runtime',
 		);
-		expect(formatModeDownloadHint('isnet_quint8', 'gpu', false)).toBe(
-			'42.3 MiB + 22.0 MiB runtime',
+		expect(formatModeDownloadHint('birefnet_lite', 'gpu', false)).toBe(
+			'108.5 MiB (MIT) + 20.9 MiB runtime',
 		);
 	});
 
@@ -87,7 +93,7 @@ describe('MODEL_INFO & MODE_INFO honest sizes', () => {
 	});
 
 	test('reports honest GPU fallback messages based on WebGPU probe status', () => {
-		expect(getInferenceLoadMessage('cpu', 'available')).toBe('Loading model into CPU...');
+		expect(getInferenceLoadMessage('cpu', 'available')).toBe('Loading model into CPU WASM...');
 		expect(getInferenceLoadMessage('gpu', 'available')).toBe('Loading model into WebGPU...');
 		expect(getInferenceLoadMessage('gpu', 'checking')).toBe(
 			'Loading model (checking WebGPU)...',
@@ -98,15 +104,18 @@ describe('MODEL_INFO & MODE_INFO honest sizes', () => {
 	});
 });
 
-describe('config sanitizers', () => {
-	test('keeps enablePreProcess off and Germer decontam at 85% by default', () => {
+describe('config defaults, sanitizers, and legacy migration', () => {
+	test('uses sharp guided-filter and zero-feather defaults', () => {
+		expect(DEFAULT_REFINEMENT_CONFIG.guideRadius).toBe(8);
+		expect(DEFAULT_REFINEMENT_CONFIG.guideEps).toBe(0.0005);
+		expect(DEFAULT_REFINEMENT_CONFIG.featherRadius).toBe(0);
+		expect(DEFAULT_REFINEMENT_CONFIG.decontamStrength).toBe(0.9);
 		expect(DEFAULT_REFINEMENT_CONFIG.enablePreProcess).toBe(false);
-		expect(DEFAULT_REFINEMENT_CONFIG.decontamStrength).toBe(0.85);
 		expect(DEFAULT_REFINEMENT_CONFIG.hardEdgeLogo).toBe(false);
 		expect(DEFAULT_REFINEMENT_CONFIG.useSharedMatting).toBe(false);
 	});
 
-	test('clamps invalid and out-of-range classic and refinement values', () => {
+	test('clamps invalid and out-of-range classic and refinement values with 1e-6 eps floor', () => {
 		expect(
 			sanitizeClassicConfig(
 				{ tolerance: 250, softness: -10, removeHoles: false, despillStrength: Number.NaN },
@@ -126,6 +135,7 @@ describe('config sanitizers', () => {
 					chokePx: -12,
 					decontamStrength: 3,
 					guideRadius: -1,
+					guideEps: 1e-9,
 					hardEdgeLogo: true,
 				},
 				DEFAULT_REFINEMENT_CONFIG,
@@ -135,6 +145,7 @@ describe('config sanitizers', () => {
 			chokePx: -5,
 			decontamStrength: 1,
 			guideRadius: 0,
+			guideEps: 1e-6,
 			hardEdgeLogo: true,
 			enablePreProcess: false,
 		});
@@ -147,31 +158,62 @@ describe('config sanitizers', () => {
 		).toBe('checker');
 	});
 
-	test('sanitizes softAlpha config and persisted mode/device prefs strictly', () => {
-		expect(DEFAULT_SOFT_ALPHA_CONFIG).toEqual({ tolerance: 4, softness: 8, bgMode: 0 });
+	test('sanitizes softAlpha config including protectInteriorWhites default', () => {
+		expect(DEFAULT_SOFT_ALPHA_CONFIG).toEqual({
+			tolerance: 4,
+			softness: 8,
+			bgMode: 0,
+			protectInteriorWhites: true,
+		});
 		expect(
 			sanitizeSoftAlphaConfig(
 				{ tolerance: 250, softness: Number.NaN, bgMode: 9 as 0 },
 				DEFAULT_SOFT_ALPHA_CONFIG,
 			),
-		).toEqual({ tolerance: 100, softness: 8, bgMode: 0 });
+		).toEqual({ tolerance: 100, softness: 8, bgMode: 0, protectInteriorWhites: true });
 		expect(
 			sanitizeSoftAlphaConfig(
-				{ tolerance: -3, softness: 99, bgMode: 2 },
+				{ tolerance: -3, softness: 99, bgMode: 2, protectInteriorWhites: false },
 				DEFAULT_SOFT_ALPHA_CONFIG,
 			),
-		).toEqual({ tolerance: 0, softness: 60, bgMode: 2 });
+		).toEqual({ tolerance: 0, softness: 60, bgMode: 2, protectInteriorWhites: false });
 		expect(
 			sanitizeBgProcessingPrefs(
-				{ softAlpha: { tolerance: 12, softness: 16, bgMode: 1 } },
+				{
+					softAlpha: {
+						tolerance: 12,
+						softness: 16,
+						bgMode: 1,
+						protectInteriorWhites: false,
+					},
+				},
 				DEFAULT_BG_PROCESSING_PREFS,
 			).softAlpha,
-		).toEqual({ tolerance: 12, softness: 16, bgMode: 1 });
+		).toEqual({ tolerance: 12, softness: 16, bgMode: 1, protectInteriorWhites: false });
+	});
 
+	test('migrates legacy isnet* persisted modes cleanly to new permissive models', () => {
 		expect(DEFAULT_BG_MODE_PREFS).toEqual({ mode: 'auto', device: 'gpu' });
+		expect(migrateLegacyMode('isnet_quint8')).toBe('u2netp');
+		expect(migrateLegacyMode('isnet_fp16')).toBe('modnet');
+		expect(migrateLegacyMode('isnet')).toBe('birefnet_lite');
+		expect(migrateLegacyMode('bogus')).toBeNull();
+
 		expect(
-			sanitizeBgModePrefs({ mode: 'soft-alpha', device: 'cpu' }, DEFAULT_BG_MODE_PREFS),
-		).toEqual({ mode: 'soft-alpha', device: 'cpu' });
+			sanitizeBgModePrefs(
+				{ mode: 'isnet_quint8' as 'auto', device: 'cpu' },
+				DEFAULT_BG_MODE_PREFS,
+			),
+		).toEqual({ mode: 'u2netp', device: 'cpu' });
+		expect(
+			sanitizeBgModePrefs(
+				{ mode: 'isnet_fp16' as 'auto', device: 'gpu' },
+				DEFAULT_BG_MODE_PREFS,
+			),
+		).toEqual({ mode: 'modnet', device: 'gpu' });
+		expect(
+			sanitizeBgModePrefs({ mode: 'isnet' as 'auto', device: 'gpu' }, DEFAULT_BG_MODE_PREFS),
+		).toEqual({ mode: 'birefnet_lite', device: 'gpu' });
 		expect(
 			sanitizeBgModePrefs(
 				{ mode: 'bogus' as 'auto', device: 'tpu' as 'gpu' },
@@ -182,24 +224,26 @@ describe('config sanitizers', () => {
 });
 
 describe('auto backdrop analysis & routing helpers', () => {
-	test('parses valid and malformed Float32Array backdrop results safely', () => {
-		expect(parseBackdropAnalysis(new Float32Array([0, 0.75, 1.5, 254.6, 255, 250.2]))).toEqual({
+	test('scales WASM [0, 1] bg_rgb floats by 255 into [0, 255] bytes', () => {
+		expect(parseBackdropAnalysis(new Float32Array([0, 0.75, 1.5, 1, 1, 0.98]))).toEqual({
 			mode: 0,
 			whiteFraction: 0.75,
 			borderMad: 1.5,
 			bgColor: [255, 255, 250],
 		});
-		expect(parseBackdropAnalysis(new Float32Array([1, 1.4, -2, -5, 300, Number.NaN]))).toEqual({
+		expect(
+			parseBackdropAnalysis(new Float32Array([1, 1.4, -2, -0.1, 1.2, Number.NaN])),
+		).toEqual({
 			mode: 1,
 			whiteFraction: 1,
 			borderMad: 0,
 			bgColor: [0, 255, 0],
 		});
-		expect(parseBackdropAnalysis(new Float32Array([9, 0.25, 5, 10, 20, 30]))).toEqual({
+		expect(parseBackdropAnalysis(new Float32Array([9, 0.25, 5, 0, 0.5, 1]))).toEqual({
 			mode: 2,
 			whiteFraction: 0.25,
 			borderMad: 5,
-			bgColor: [10, 20, 30],
+			bgColor: [0, 128, 255],
 		});
 		expect(parseBackdropAnalysis(new Float32Array([0, 1]))).toEqual({
 			mode: 2,
@@ -209,50 +253,43 @@ describe('auto backdrop analysis & routing helpers', () => {
 		});
 	});
 
-	test('prefers highest cached AI model and falls back to isnet_quint8', () => {
-		expect(pickPreferredAiModel({})).toBe('isnet_quint8');
-		expect(pickPreferredAiModel({ isnet_fp16: true, isnet_quint8: true })).toBe('isnet_fp16');
-		expect(pickPreferredAiModel({ isnet: true, isnet_fp16: true })).toBe('isnet');
+	test('routes AI models via pickAutoAiModel v2 based on WebGPU, cache, and portrait hint', () => {
+		expect(pickAutoAiModel(false, {})).toBe('u2netp');
+		expect(pickAutoAiModel(true, {})).toBe('u2netp');
+		expect(pickAutoAiModel(false, {}, true)).toBe('modnet');
+		expect(pickAutoAiModel(true, { birefnet_lite: true, u2netp: true })).toBe('birefnet_lite');
+		expect(pickAutoAiModel(true, { birefnet_lite: true, modnet: true }, true)).toBe(
+			'birefnet_lite',
+		);
+		expect(pickAutoAiModel(false, { modnet: true, u2netp: true }, true)).toBe('modnet');
+		expect(pickAutoAiModel(false, { u2netp: true }, true)).toBe('u2netp');
+		expect(pickAutoAiModel(false, { birefnet_lite: true })).toBe('birefnet_lite');
+
 		expect(formatAutoDecision('soft-alpha')).toBe(
 			'Auto → Soft Alpha (white/art backdrop · 0 MB)',
 		);
 		expect(formatAutoDecision('instant')).toBe(
 			'Auto → Instant (studio/chroma backdrop · 0 MB)',
 		);
-		expect(formatAutoDecision('isnet_quint8')).toBe(
-			'Auto → Fast AI (photo backdrop · 42.3 MiB)',
+		expect(formatAutoDecision('u2netp')).toBe('Auto → Fast AI (photo backdrop · 4.4 MiB)');
+		expect(formatAutoDecision('modnet')).toBe('Auto → Portrait AI (photo backdrop · 6.3 MiB)');
+		expect(formatAutoDecision('birefnet_lite')).toBe(
+			'Auto → Ultra AI (photo backdrop · 108.5 MiB)',
 		);
 	});
 });
 
 describe('cache detection', () => {
-	test('requires both sentinel chunks with non-zero size for AI models', () => {
-		const [first, last] = MODEL_INFO.isnet_quint8.cacheSentinels;
+	test('requires exact cache key and exact verified byte length for AI models', () => {
+		const key = getModelCacheKey('u2netp');
+		const size = MODEL_REGISTRY.u2netp.sizeBytes;
 		expect(isModelCachedInMeta([], 'auto')).toBe(true);
 		expect(isModelCachedInMeta([], 'soft-alpha')).toBe(true);
 		expect(isModelCachedInMeta([], 'instant')).toBe(true);
-		expect(isModelCachedInMeta([], 'isnet_quint8')).toBe(false);
-		expect(
-			isModelCachedInMeta([{ key: `https://cdn/${first}`, size: 4096 }], 'isnet_quint8'),
-		).toBe(false);
-		expect(
-			isModelCachedInMeta(
-				[
-					{ key: `https://cdn/${first}`, size: 4096 },
-					{ key: `https://cdn/${last}`, size: 0 },
-				],
-				'isnet_quint8',
-			),
-		).toBe(false);
-		expect(
-			isModelCachedInMeta(
-				[
-					{ key: `https://cdn/${first}`, size: 4096 },
-					{ key: `https://cdn/${last}`, size: 2048 },
-				],
-				'isnet_quint8',
-			),
-		).toBe(true);
+		expect(isModelCachedInMeta([], 'u2netp')).toBe(false);
+		expect(isModelCachedInMeta([{ key, size: size - 1 }], 'u2netp')).toBe(false);
+		expect(isModelCachedInMeta([{ key: 'hf:other', size }], 'u2netp')).toBe(false);
+		expect(isModelCachedInMeta([{ key, size }], 'u2netp')).toBe(true);
 	});
 });
 
@@ -302,11 +339,10 @@ describe('lock mask & coordinate helpers', () => {
 	});
 
 	test('detects when classic and soft-alpha outputs need post_process_v2', () => {
+		expect(shouldRefineClassicOutput(DEFAULT_REFINEMENT_CONFIG, false)).toBe(false);
+		expect(shouldRefineClassicOutput(DEFAULT_REFINEMENT_CONFIG, true)).toBe(true);
 		expect(
-			shouldRefineClassicOutput({ ...DEFAULT_REFINEMENT_CONFIG, featherRadius: 0 }, false),
-		).toBe(false);
-		expect(
-			shouldRefineClassicOutput({ ...DEFAULT_REFINEMENT_CONFIG, featherRadius: 0 }, true),
+			shouldRefineClassicOutput({ ...DEFAULT_REFINEMENT_CONFIG, featherRadius: 1 }, false),
 		).toBe(true);
 		expect(
 			shouldRefineClassicOutput({ ...DEFAULT_REFINEMENT_CONFIG, chokePx: -1 }, false),

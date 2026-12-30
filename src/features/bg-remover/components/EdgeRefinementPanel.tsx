@@ -59,14 +59,18 @@ function SliderRow({
 
 interface ToggleRowProps {
 	label: string;
+	title?: string;
 	checked: boolean;
 	disabled?: boolean;
 	onChange: (checked: boolean) => void;
 }
 
-function ToggleRow({ label, checked, disabled, onChange }: ToggleRowProps) {
+function ToggleRow({ label, title, checked, disabled, onChange }: ToggleRowProps) {
 	return (
-		<label className="text-secondary flex min-h-9 cursor-pointer items-center justify-between gap-2 text-xs">
+		<label
+			title={title}
+			className="text-secondary flex min-h-10 cursor-pointer items-center justify-between gap-2 text-xs sm:min-h-9"
+		>
 			<span>{label}</span>
 			<input
 				type="checkbox"
@@ -182,6 +186,15 @@ export const EdgeRefinementPanel = memo(function EdgeRefinementPanel({
 						disabled={controlsDisabled}
 						onChange={(softness) => onSoftAlphaChange({ softness })}
 					/>
+					<ToggleRow
+						label="Protect interior whites"
+						title="Preserves enclosed white regions (flag stripes, eyes, teeth, shirts) via border-connected flood fill"
+						checked={softAlpha.protectInteriorWhites}
+						disabled={controlsDisabled}
+						onChange={(protectInteriorWhites) =>
+							onSoftAlphaChange({ protectInteriorWhites })
+						}
+					/>
 					<div className="space-y-1.5">
 						<span className="text-muted block text-xs">Backdrop</span>
 						<div
@@ -255,16 +268,18 @@ export const EdgeRefinementPanel = memo(function EdgeRefinementPanel({
 
 			<div className="space-y-3">
 				<span className="text-secondary block text-xs font-medium">Edge Refinement</span>
-				<SliderRow
-					label="Color decontamination"
-					valueLabel={`${Math.round(refinement.decontamStrength * 100)}%`}
-					min={0}
-					max={100}
-					step={5}
-					value={Math.round(refinement.decontamStrength * 100)}
-					disabled={controlsDisabled}
-					onChange={(v) => onRefinementChange({ decontamStrength: v / 100 })}
-				/>
+				{!isLocalZeroMb && (
+					<SliderRow
+						label="Color decontamination"
+						valueLabel={`${Math.round(refinement.decontamStrength * 100)}%`}
+						min={0}
+						max={100}
+						step={5}
+						value={Math.round(refinement.decontamStrength * 100)}
+						disabled={controlsDisabled}
+						onChange={(v) => onRefinementChange({ decontamStrength: v / 100 })}
+					/>
+				)}
 				<SliderRow
 					label="Edge smooth (band only)"
 					valueLabel={`${refinement.featherRadius}px`}
@@ -317,7 +332,7 @@ export const EdgeRefinementPanel = memo(function EdgeRefinementPanel({
 							type="button"
 							disabled={controlsDisabled || !canUndoLocks}
 							onClick={onUndoLocks}
-							className="text-muted hover:text-foreground border-border min-h-8 rounded-md border px-2 py-1 text-[11px] transition-colors hover:bg-white/5 disabled:opacity-40"
+							className="text-muted hover:text-foreground border-border min-h-10 rounded-md border px-2.5 py-1 text-[11px] transition-colors hover:bg-white/5 disabled:opacity-40 sm:min-h-8 sm:px-2"
 						>
 							Undo
 						</button>
@@ -325,7 +340,7 @@ export const EdgeRefinementPanel = memo(function EdgeRefinementPanel({
 							type="button"
 							disabled={controlsDisabled || !hasLocks}
 							onClick={onResetLocks}
-							className="text-muted hover:text-foreground border-border min-h-8 rounded-md border px-2 py-1 text-[11px] transition-colors hover:bg-white/5 disabled:opacity-40"
+							className="text-muted hover:text-foreground border-border min-h-10 rounded-md border px-2.5 py-1 text-[11px] transition-colors hover:bg-white/5 disabled:opacity-40 sm:min-h-8 sm:px-2"
 						>
 							Reset
 						</button>

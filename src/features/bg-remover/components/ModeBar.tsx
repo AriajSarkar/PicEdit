@@ -8,6 +8,7 @@ import {
 	type RemovalMode,
 	type WebGpuStatus,
 } from '@/features/bg-remover/types';
+import type { ModelExecutionProvider } from '@/features/bg-remover/lib/modelRegistry';
 
 interface ModeBarProps {
 	mode: RemovalMode;
@@ -16,6 +17,7 @@ interface ModeBarProps {
 	onDeviceChange: (device: DeviceType) => void;
 	cachedModes: Record<RemovalMode, boolean>;
 	webGpuStatus: WebGpuStatus;
+	executionProvider?: ModelExecutionProvider | null;
 	autoDecision?: string | null;
 	disabled?: boolean;
 }
@@ -27,13 +29,30 @@ export const ModeBar = memo(function ModeBar({
 	onDeviceChange,
 	cachedModes,
 	webGpuStatus,
+	executionProvider = null,
 	autoDecision = null,
 	disabled = false,
 }: ModeBarProps) {
 	const isAi = MODE_INFO[mode].isAi;
 	const showDeviceControls = isAi || mode === 'auto';
 	const showCpuFallback =
-		showDeviceControls && device === 'gpu' && webGpuStatus === 'unavailable';
+		showDeviceControls &&
+		((device === 'gpu' && webGpuStatus === 'unavailable') ||
+			(device === 'gpu' && executionProvider === 'wasm'));
+	const runtimeBadgeLabel =
+		executionProvider === 'webgpu'
+			? 'WebGPU'
+			: executionProvider === 'wasm'
+				? showCpuFallback
+					? 'CPU WASM fallback'
+					: 'CPU WASM'
+				: device === 'cpu'
+					? 'CPU WASM'
+					: webGpuStatus === 'available'
+						? 'WebGPU'
+						: webGpuStatus === 'unavailable'
+							? 'CPU WASM fallback'
+							: null;
 
 	return (
 		<div className="bg-surface border-border space-y-2 rounded-2xl border px-3 py-2">
@@ -47,6 +66,7 @@ export const ModeBar = memo(function ModeBar({
 						const meta = MODE_INFO[id];
 						const active = mode === id;
 						const cached = meta.isAi && cachedModes[id];
+						const licensePart = meta.license ? ` · ${meta.license}` : '';
 						return (
 							<button
 								type="button"
@@ -54,15 +74,22 @@ export const ModeBar = memo(function ModeBar({
 								disabled={disabled}
 								onClick={() => onModeChange(id)}
 								aria-pressed={active}
-								title={`${meta.name} · ${meta.size}${cached ? ' (cached)' : ''} — ${meta.description}`}
-								className={`min-h-9 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors disabled:opacity-50 sm:min-h-8 ${
+								title={`${meta.name} · ${meta.size}${licensePart}${cached ? ' (cached)' : ''} — ${meta.description}`}
+								className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors disabled:opacity-50 sm:min-h-8 sm:px-3 ${
 									active
 										? 'from-accent to-accent-hover bg-linear-to-r text-white'
 										: 'text-muted hover:text-foreground'
 								}`}
 							>
-								{meta.shortName}
-								{cached ? ' ✓' : ''}
+								<span>{meta.shortName}</span>
+								{meta.isAi && (
+									<span
+										className={`font-mono text-[10px] font-medium ${active ? 'text-white/85' : 'text-secondary'}`}
+									>
+										{meta.size}
+									</span>
+								)}
+								{cached && <span aria-label="Cached">✓</span>}
 							</button>
 						);
 					})}
@@ -70,13 +97,22 @@ export const ModeBar = memo(function ModeBar({
 
 				{showDeviceControls && (
 					<div className="flex flex-wrap items-center gap-2">
-						{showCpuFallback && (
+						{runtimeBadgeLabel && (
 							<span
-								className="border-warning/30 bg-warning/10 text-warning rounded-full border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap"
-								title="WebGPU unavailable in this browser — runs on WASM CPU"
+								className={`rounded-full border px-2.5 py-1 text-[11px] font-medium whitespace-nowrap ${
+									showCpuFallback
+										? 'border-warning/30 bg-warning/10 text-warning'
+										: runtimeBadgeLabel === 'WebGPU'
+											? 'border-success/30 bg-success-soft text-success'
+											: 'border-border bg-elevated text-secondary'
+								}`}
+								title={
+									showCpuFallback
+										? 'WebGPU unavailable or fell back — running on CPU WASM'
+										: `Active compute backend: ${runtimeBadgeLabel}`
+								}
 							>
-								CPU fallback
-								<span className="hidden sm:inline"> · WebGPU unavailable</span>
+								{runtimeBadgeLabel}
 							</span>
 						)}
 						<div
@@ -91,7 +127,7 @@ export const ModeBar = memo(function ModeBar({
 									disabled={disabled}
 									onClick={() => onDeviceChange(d)}
 									aria-pressed={device === d}
-									className={`min-h-9 rounded-full px-3 py-1 text-xs font-semibold transition-colors disabled:opacity-50 sm:min-h-8 ${
+									className={`min-h-10 rounded-full px-3 py-1 text-xs font-semibold transition-colors disabled:opacity-50 sm:min-h-8 ${
 										device === d
 											? 'bg-foreground text-background'
 											: 'text-muted hover:text-foreground'

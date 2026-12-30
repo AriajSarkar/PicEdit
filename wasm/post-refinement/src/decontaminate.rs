@@ -7,7 +7,8 @@ const OMEGA: f32 = 0.1;
 const EPS_R: f32 = 5e-3;
 const COARSE_THRESHOLD: usize = 32;
 const COARSE_ITERS: usize = 10;
-const FINE_ITERS: usize = 2;
+const FINE_ITERS: usize = 4;
+const DIAG_WEIGHT: f32 = 0.707_106_77; // 1 / sqrt(2)
 
 struct Level {
     w: usize,
@@ -121,6 +122,80 @@ fn upsample_rgb(src: &[[f32; 3]], sw: usize, sh: usize, dw: usize, dh: usize) ->
     dst
 }
 
+struct RelaxGrid<'a> {
+    img: &'a [[f32; 3]],
+    alpha: &'a [f32],
+    fg: &'a mut [[f32; 3]],
+    bg: &'a mut [[f32; 3]],
+    width: usize,
+    height: usize,
+}
+
+fn relax_pixel(grid: &mut RelaxGrid<'_>, col: usize, row: usize) {
+    let width = grid.width;
+    let idx = row * width + col;
+    let val = grid.alpha[idx].clamp(0.0, 1.0);
+    let inv_a = 1.0 - val;
+
+    let mut w_sum = 0.0f32;
+    let mut wf = [0.0f32; 3];
+    let mut wb = [0.0f32; 3];
+
+    let mut accumulate = |ni: usize, spatial: f32| {
+        let wt = spatial * (EPS_R + OMEGA * (val - grid.alpha[ni].clamp(0.0, 1.0)).abs());
+        w_sum += wt;
+        let nf = grid.fg[ni];
+        let nb = grid.bg[ni];
+        wf[0] += wt * nf[0];
+        wf[1] += wt * nf[1];
+        wf[2] += wt * nf[2];
+        wb[0] += wt * nb[0];
+        wb[1] += wt * nb[1];
+        wb[2] += wt * nb[2];
+    };
+
+    // 8-neighbor isotropic propagation with clamped boundary coordinates.
+    let x_l = col.saturating_sub(1);
+    let x_r = (col + 1).min(width - 1);
+    let y_u = row.saturating_sub(1);
+    let y_d = (row + 1).min(grid.height - 1);
+    accumulate(row * width + x_l, 1.0);
+    accumulate(row * width + x_r, 1.0);
+    accumulate(y_u * width + col, 1.0);
+    accumulate(y_d * width + col, 1.0);
+    accumulate(y_u * width + x_l, DIAG_WEIGHT);
+    accumulate(y_u * width + x_r, DIAG_WEIGHT);
+    accumulate(y_d * width + x_l, DIAG_WEIGHT);
+    accumulate(y_d * width + x_r, DIAG_WEIGHT);
+
+    if w_sum <= 0.0 {
+        grid.fg[idx] = grid.img[idx];
+        grid.bg[idx] = grid.img[idx];
+        return;
+    }
+
+    let a00 = val * val + w_sum;
+    let a01 = val * inv_a;
+    let a11 = inv_a * inv_a + w_sum;
+    let det = a00 * a11 - a01 * a01;
+    if det <= 1e-12 {
+        return;
+    }
+    let inv_det = 1.0 / det;
+    let px = grid.img[idx];
+
+    let mut new_f = [0.0f32; 3];
+    let mut new_b = [0.0f32; 3];
+    for c in 0..3 {
+        let b0 = val * px[c] + wf[c];
+        let b1 = inv_a * px[c] + wb[c];
+        new_f[c] = ((a11 * b0 - a01 * b1) * inv_det).clamp(0.0, 1.0);
+        new_b[c] = ((-a01 * b0 + a00 * b1) * inv_det).clamp(0.0, 1.0);
+    }
+    grid.fg[idx] = new_f;
+    grid.bg[idx] = new_b;
+}
+
 fn relax_level(
     img: &[[f32; 3]],
     alpha: &[f32],
@@ -130,70 +205,26 @@ fn relax_level(
     h: usize,
     iterations: usize,
 ) {
-    for _ in 0..iterations {
-        for y in 0..h {
-            let row = y * w;
-            for x in 0..w {
-                let idx = row + x;
-                let a = alpha[idx].clamp(0.0, 1.0);
-                let inv_a = 1.0 - a;
-
-                let mut w_sum = 0.0f32;
-                let mut wf = [0.0f32; 3];
-                let mut wb = [0.0f32; 3];
-
-                let mut accumulate = |ni: usize| {
-                    let wt = EPS_R + OMEGA * (a - alpha[ni].clamp(0.0, 1.0)).abs();
-                    w_sum += wt;
-                    let nf = fg[ni];
-                    let nb = bg[ni];
-                    wf[0] += wt * nf[0];
-                    wf[1] += wt * nf[1];
-                    wf[2] += wt * nf[2];
-                    wb[0] += wt * nb[0];
-                    wb[1] += wt * nb[1];
-                    wb[2] += wt * nb[2];
-                };
-
-                if x > 0 {
-                    accumulate(idx - 1);
+    let mut grid = RelaxGrid {
+        img,
+        alpha,
+        fg,
+        bg,
+        width: w,
+        height: h,
+    };
+    for iter in 0..iterations {
+        if iter % 2 == 0 {
+            for row in 0..h {
+                for col in 0..w {
+                    relax_pixel(&mut grid, col, row);
                 }
-                if x + 1 < w {
-                    accumulate(idx + 1);
+            }
+        } else {
+            for row in (0..h).rev() {
+                for col in (0..w).rev() {
+                    relax_pixel(&mut grid, col, row);
                 }
-                if y > 0 {
-                    accumulate(idx - w);
-                }
-                if y + 1 < h {
-                    accumulate(idx + w);
-                }
-
-                if w_sum <= 0.0 {
-                    fg[idx] = img[idx];
-                    bg[idx] = img[idx];
-                    continue;
-                }
-
-                let a00 = a * a + w_sum;
-                let a01 = a * inv_a;
-                let a11 = inv_a * inv_a + w_sum;
-                let det = a00 * a11 - a01 * a01;
-                if det <= 1e-12 {
-                    continue;
-                }
-                let inv_det = 1.0 / det;
-                let px = img[idx];
-
-                let mut new_f = [0.0f32; 3];
-                let mut new_b = [0.0f32; 3];
-                for c in 0..3 {
-                    let b0 = a * px[c] + wf[c];
-                    let b1 = inv_a * px[c] + wb[c];
-                    new_f[c] = ((a11 * b0 - a01 * b1) * inv_det).clamp(0.0, 1.0);
-                    new_b[c] = ((-a01 * b0 + a00 * b1) * inv_det).clamp(0.0, 1.0);
-                }
-                fg[idx] = new_f;
-                bg[idx] = new_b;
             }
         }
     }
@@ -218,12 +249,12 @@ pub fn estimate_foreground_ml(
         return img_rgb.to_vec();
     }
 
-    // Build coarse levels down to <= 2 px max dimension (level 0 is caller's full-res input).
+    // Build coarse levels down to 1x1 (level 0 is caller's full-res input).
     let mut levels: Vec<Level> = Vec::new();
     let mut cur_w = w;
     let mut cur_h = h;
 
-    while cur_w.max(cur_h) > 2 {
+    while cur_w.max(cur_h) > 1 {
         let (next_img, nw, nh) = match levels.last() {
             None => downsample_rgb(img_rgb, cur_w, cur_h),
             Some(prev) => downsample_rgb(&prev.img, prev.w, prev.h),
@@ -298,7 +329,8 @@ pub fn estimate_foreground_ml(
 
 /// Applies Germer et al. (2020) foreground decontamination onto an RGBA buffer in-place,
 /// blending estimated `F` with original RGB by `strength` (`0.0..=1.0`).
-/// Opaque pixels (`alpha >= 0.995`) keep their exact original RGB.
+/// Opaque pixels (`alpha >= 0.999`) keep their exact original RGB; backlit edge pixels
+/// (`0.002 < alpha < 0.999`, including `u8` alpha `254`) are decontaminated.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 pub fn decontaminate_rgba(rgba: &mut [u8], alpha: &[f32], w: usize, h: usize, strength: f32) {
     let Some(npx) = w.checked_mul(h) else {
@@ -334,7 +366,7 @@ pub fn decontaminate_rgba(rgba: &mut [u8], alpha: &[f32], w: usize, h: usize, st
 
     for i in 0..npx {
         let a = alpha[i];
-        if a >= 0.995 || a <= 0.005 {
+        if a >= 0.999 || a <= 0.002 {
             continue;
         }
         let off = i * 4;

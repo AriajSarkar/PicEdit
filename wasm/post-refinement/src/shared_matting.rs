@@ -4,7 +4,9 @@
 /// confidence-weighted average across up to `K = 3` nearest FG/BG samples per side,
 /// followed by a lightweight 3x3 unknown-band spatial smoothing pass.
 const MAX_SAMPLES: usize = 3;
-const MAX_SEARCH: isize = 12;
+const MIN_SEARCH: usize = 12;
+const MAX_SEARCH: usize = 28;
+const MIN_FG_BG_DENOM: f32 = 100.0;
 
 struct ColorSample {
     r: f32,
@@ -84,7 +86,7 @@ fn estimate_pixel_alpha(
             let dg = fg.g - bg.g;
             let db = fg.b - bg.b;
             let denom = dr * dr + dg * dg + db * db;
-            if denom < 4.0 {
+            if denom < MIN_FG_BG_DENOM {
                 continue;
             }
 
@@ -116,8 +118,19 @@ fn estimate_pixel_alpha(
     (prior * (1.0 - blend) + est_alpha * blend).clamp(0.0, 1.0)
 }
 
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-pub fn shared_matting(alpha: &mut [f32], rgba: &[u8], trimap: &[u8], w: usize, h: usize) {
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
+pub fn shared_matting(
+    alpha: &mut [f32],
+    rgba: &[u8],
+    trimap: &[u8],
+    w: usize,
+    h: usize,
+    trimap_radius: usize,
+) {
     let Some(npx) = w.checked_mul(h) else {
         return;
     };
@@ -129,10 +142,11 @@ pub fn shared_matting(alpha: &mut [f32], rgba: &[u8], trimap: &[u8], w: usize, h
         return;
     }
 
-    let side = (2 * MAX_SEARCH + 1) as usize;
+    let max_search = (trimap_radius.saturating_add(4)).clamp(MIN_SEARCH, MAX_SEARCH) as isize;
+    let side = (2 * max_search + 1) as usize;
     let mut spiral: Vec<(isize, isize, i32)> = Vec::with_capacity(side * side);
-    for dy in -MAX_SEARCH..=MAX_SEARCH {
-        for dx in -MAX_SEARCH..=MAX_SEARCH {
+    for dy in -max_search..=max_search {
+        for dx in -max_search..=max_search {
             if dx == 0 && dy == 0 {
                 continue;
             }

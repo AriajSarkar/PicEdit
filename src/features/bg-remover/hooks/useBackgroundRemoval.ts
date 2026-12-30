@@ -1,13 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Config } from '@imgly/background-removal';
 import {
 	DEFAULT_CLASSIC_CONFIG,
 	DEFAULT_REFINEMENT_CONFIG,
 	DEFAULT_SOFT_ALPHA_CONFIG,
 	MODEL_INFO,
-	ORT_RUNTIME_INFO,
 	type ClassicCutoutConfig,
 	type DeviceType,
 	type ModelType,
@@ -22,11 +20,17 @@ import {
 } from '@/features/bg-remover/types';
 import { formatBytes, formatSpeed, blobToDataUrl } from '@/lib/imageUtils';
 import {
-	installFetchInterceptor,
-	uninstallFetchInterceptor,
-	clearModelCache,
-	modelCache,
-} from '@/features/bg-remover/lib/modelCache';
+	ensureModel,
+	getCachedModelMap,
+	preloadModel as preloadStoredModel,
+	type ModelDownloadProgress,
+} from '@/features/bg-remover/lib/modelStore';
+import {
+	detectWebGpuSupport,
+	runOrtBackgroundRemoval,
+} from '@/features/bg-remover/lib/ortInference';
+import type { ModelExecutionProvider } from '@/features/bg-remover/lib/modelRegistry';
+import { computeWorkingDimensions } from '@/features/bg-remover/lib/ortTensor';
 import {
 	dataUrlToImageData,
 	blobToImageData,
@@ -38,8 +42,7 @@ import {
 	formatAutoDecision,
 	formatDownloadEta,
 	getInferenceLoadMessage,
-	isModelCachedInMeta,
-	pickPreferredAiModel,
+	pickAutoAiModel,
 	shouldRefineClassicOutput,
 	shouldRefineSoftAlphaOutput,
 } from '@/features/bg-remover/lib/bgRemoverUtils';
@@ -62,10 +65,13 @@ const INITIAL_CACHE_MAP: Record<RemovalMode, boolean> = {
 	auto: true,
 	'soft-alpha': true,
 	instant: true,
-	isnet_quint8: false,
-	isnet_fp16: false,
-	isnet: false,
+	u2netp: false,
+	modnet: false,
+	birefnet_lite: false,
 };
+
+const MAX_NATIVE_SIDE_DESKTOP = 4096;
+const MAX_NATIVE_SIDE_MOBILE = 2048;
 
 export interface RemovalResult {
 	dataUrl: string;
@@ -74,6 +80,7 @@ export interface RemovalResult {
 	mode: RemovalMode;
 	resolvedMode: ResolvedRemovalMode;
 	autoDecision: string | null;
+	executionProvider: ModelExecutionProvider | null;
 	durationMs: number;
 }
 
@@ -95,28 +102,15 @@ function toPostV2Options(refinement: RefinementConfig, isLocalZeroMb: boolean) {
 		hardEdgeLogo: refinement.hardEdgeLogo,
 		edgeThreshold: refinement.edgeThreshold,
 		useSharedMatting: refinement.useSharedMatting,
+		preserveRgb: isLocalZeroMb,
 	};
 }
 
-interface NavigatorWithGpu {
-	gpu?: {
-		requestAdapter?: () => Promise<unknown | null>;
-	};
-}
-
-const DOWNLOAD_THROTTLE_MS = 100;
-const SPEED_SAMPLE_MIN_MS = 250;
-
-async function probeWebGpu(): Promise<'available' | 'unavailable'> {
-	if (typeof navigator === 'undefined') return 'unavailable';
-	const gpu = (navigator as NavigatorWithGpu).gpu;
-	if (!gpu || typeof gpu.requestAdapter !== 'function') return 'unavailable';
-	try {
-		const adapter = await gpu.requestAdapter();
-		return adapter ? 'available' : 'unavailable';
-	} catch {
-		return 'unavailable';
+function getMaxWorkingSide(): number {
+	if (typeof navigator !== 'undefined' && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent)) {
+		return MAX_NATIVE_SIDE_MOBILE;
 	}
+	return MAX_NATIVE_SIDE_DESKTOP;
 }
 
 function hasAnyLock(lockMask: Uint8Array | null | undefined): boolean {
@@ -127,28 +121,26 @@ function hasAnyLock(lockMask: Uint8Array | null | undefined): boolean {
 	return false;
 }
 
+function isAbortError(error: unknown): boolean {
+	return error instanceof DOMException && error.name === 'AbortError';
+}
+
 export function useBackgroundRemoval() {
 	const processingRef = useRef(false);
 	const cancelledRef = useRef(false);
 	const runIdRef = useRef(0);
+	const activeAbortRef = useRef<AbortController | null>(null);
 	const [isProcessing, setIsProcessing] = useState(false);
 	const [progress, setProgress] = useState<ProcessingProgress>(DEFAULT_PROGRESS);
 	const [cachedModes, setCachedModes] = useState<Record<RemovalMode, boolean>>(INITIAL_CACHE_MAP);
 	const [webGpuStatus, setWebGpuStatus] = useState<WebGpuStatus>('checking');
 	const [lastAutoDecision, setLastAutoDecision] = useState<string | null>(null);
 	const [lastResolvedMode, setLastResolvedMode] = useState<ResolvedRemovalMode | null>(null);
+	const [lastExecutionProvider, setLastExecutionProvider] =
+		useState<ModelExecutionProvider | null>(null);
 
 	const cachedModesRef = useRef<Record<RemovalMode, boolean>>(INITIAL_CACHE_MAP);
 	const webGpuStatusRef = useRef<WebGpuStatus>('checking');
-	const downloadStartRef = useRef(0);
-	const liveBytesRef = useRef(0);
-	const networkBytesRef = useRef(0);
-	const lastSpeedBytesRef = useRef(0);
-	const lastSpeedTimeRef = useRef(0);
-	const speedRef = useRef(0);
-	const lastEmitTimeRef = useRef(0);
-	const throttleTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-	const inInferencePhaseRef = useRef(false);
 
 	useEffect(() => {
 		cachedModesRef.current = cachedModes;
@@ -160,15 +152,16 @@ export function useBackgroundRemoval() {
 
 	useEffect(() => {
 		let active = true;
-		void probeWebGpu().then((status) => {
+		void detectWebGpuSupport().then((available) => {
 			if (!active) return;
+			const status: WebGpuStatus = available ? 'available' : 'unavailable';
 			webGpuStatusRef.current = status;
 			setWebGpuStatus(status);
 		});
 		return () => {
 			active = false;
-			clearTimeout(throttleTimerRef.current);
-			throttleTimerRef.current = undefined;
+			activeAbortRef.current?.abort();
+			activeAbortRef.current = null;
 		};
 	}, []);
 
@@ -176,30 +169,24 @@ export function useBackgroundRemoval() {
 		setProgress(next);
 	}, []);
 
-	const resetDownloadTracking = useCallback(() => {
-		const now = performance.now();
-		clearTimeout(throttleTimerRef.current);
-		throttleTimerRef.current = undefined;
-		downloadStartRef.current = now;
-		liveBytesRef.current = 0;
-		networkBytesRef.current = 0;
-		lastSpeedBytesRef.current = 0;
-		lastSpeedTimeRef.current = now;
-		speedRef.current = 0;
-		lastEmitTimeRef.current = 0;
-		inInferencePhaseRef.current = false;
+	const resolveWebGpuAvailable = useCallback(async (): Promise<boolean> => {
+		if (webGpuStatusRef.current === 'available') return true;
+		if (webGpuStatusRef.current === 'unavailable') return false;
+		const available = await detectWebGpuSupport();
+		const status: WebGpuStatus = available ? 'available' : 'unavailable';
+		webGpuStatusRef.current = status;
+		setWebGpuStatus(status);
+		return available;
 	}, []);
 
 	const refreshCacheStatus = useCallback(async () => {
 		try {
-			const entries = await modelCache.listMeta();
+			const map = await getCachedModelMap();
 			const next: Record<RemovalMode, boolean> = {
 				auto: true,
 				'soft-alpha': true,
 				instant: true,
-				isnet_quint8: isModelCachedInMeta(entries, 'isnet_quint8'),
-				isnet_fp16: isModelCachedInMeta(entries, 'isnet_fp16'),
-				isnet: isModelCachedInMeta(entries, 'isnet'),
+				...map,
 			};
 			cachedModesRef.current = next;
 			setCachedModes(next);
@@ -223,187 +210,105 @@ export function useBackgroundRemoval() {
 	const preloadModel = useCallback(
 		async (mode: RemovalMode): Promise<boolean> => {
 			if (mode === 'auto' || mode === 'soft-alpha' || mode === 'instant') return true;
+			const ok = await preloadStoredModel(mode);
 			await refreshCacheStatus();
-			return cachedModesRef.current[mode];
+			return ok;
 		},
 		[refreshCacheStatus],
 	);
 
 	const runAiInference = useCallback(
 		async (
-			sourceForAI: string | File | Blob,
+			inputRgba: RgbaBuffer,
 			device: DeviceType,
 			model: ModelType,
 			myRunId: number,
-		): Promise<Blob> => {
-			resetDownloadTracking();
+			signal: AbortSignal,
+			startedAt: number,
+		): Promise<{ maskRgba: RgbaBuffer; executionProvider: ModelExecutionProvider }> => {
+			const alreadyCached = cachedModesRef.current[model];
+			const meta = MODEL_INFO[model];
+			const webGpuAvailable = device === 'gpu' ? await resolveWebGpuAvailable() : false;
 
-			const resolveExpectedTotal = () => {
-				const effectiveDevice: DeviceType =
-					device === 'gpu' && webGpuStatusRef.current === 'unavailable' ? 'cpu' : device;
-				return MODEL_INFO[model].sizeBytes + ORT_RUNTIME_INFO[effectiveDevice].sizeBytes;
-			};
+			if (!alreadyCached) {
+				updateProgress({
+					stage: 'downloading',
+					progress: 0,
+					message: `Preparing ${meta.name} (${meta.size})...`,
+					bytesLoaded: 0,
+					bytesTotal: meta.sizeBytes,
+					elapsed: 0,
+				});
+			} else {
+				updateProgress({
+					stage: 'processing',
+					progress: 10,
+					message: getInferenceLoadMessage(device, webGpuStatusRef.current),
+					elapsed: performance.now() - startedAt,
+				});
+			}
 
-			const initialExpectedTotal = resolveExpectedTotal();
+			const onDownloadProgress = (p: ModelDownloadProgress) => {
+				if (cancelledRef.current || myRunId !== runIdRef.current) return;
+				if (alreadyCached && p.bytesLoaded >= p.bytesTotal && p.speed === 0) return;
 
-			updateProgress({
-				stage: 'downloading',
-				progress: 0,
-				message: `Preparing ${MODEL_INFO[model].name} (${MODEL_INFO[model].size})...`,
-				bytesLoaded: 0,
-				bytesTotal: initialExpectedTotal,
-				elapsed: 0,
-			});
+				const pct = computeDownloadPercent(p.bytesLoaded, p.bytesTotal);
+				const eta = formatDownloadEta(p.bytesTotal - p.bytesLoaded, p.speed);
+				const parts = [`${formatBytes(p.bytesLoaded)} / ${formatBytes(p.bytesTotal)}`];
+				if (p.speed > 0) parts.push(formatSpeed(p.speed));
+				if (eta) parts.push(eta);
 
-			const emitDownloadProgress = (fallbackLoaded?: number, fallbackTotal?: number) => {
-				if (
-					cancelledRef.current ||
-					myRunId !== runIdRef.current ||
-					inInferencePhaseRef.current
-				) {
-					return;
-				}
-
-				const now = performance.now();
-				const expectedTotal =
-					fallbackTotal && fallbackTotal > 0 ? fallbackTotal : resolveExpectedTotal();
-				const rawLoaded =
-					fallbackLoaded !== undefined ? fallbackLoaded : liveBytesRef.current;
-				const displayLoaded = Math.min(rawLoaded, expectedTotal);
-				const elapsed = now - downloadStartRef.current;
-
-				if (fallbackLoaded === undefined) {
-					const networkBytes = networkBytesRef.current;
-					if (networkBytes < lastSpeedBytesRef.current) {
-						lastSpeedBytesRef.current = networkBytes;
-						lastSpeedTimeRef.current = now;
-					} else if (
-						now - lastSpeedTimeRef.current >= SPEED_SAMPLE_MIN_MS &&
-						networkBytes > lastSpeedBytesRef.current
-					) {
-						const dt = (now - lastSpeedTimeRef.current) / 1000;
-						const instantSpeed = (networkBytes - lastSpeedBytesRef.current) / dt;
-						speedRef.current =
-							speedRef.current === 0
-								? instantSpeed
-								: speedRef.current * 0.7 + instantSpeed * 0.3;
-						lastSpeedBytesRef.current = networkBytes;
-						lastSpeedTimeRef.current = now;
-					}
-				}
-
-				const pct = computeDownloadPercent(rawLoaded, expectedTotal);
-				const speed = speedRef.current;
-				const eta = formatDownloadEta(expectedTotal - displayLoaded, speed);
-				const summaryParts = [
-					`${formatBytes(displayLoaded)} / ${formatBytes(expectedTotal)}`,
-				];
-				if (speed > 0) summaryParts.push(formatSpeed(speed));
-				if (eta) summaryParts.push(eta);
-
-				lastEmitTimeRef.current = now;
 				updateProgress({
 					stage: 'downloading',
 					progress: pct,
-					message: `Downloading · ${summaryParts.join(' · ')}`,
-					bytesLoaded: displayLoaded,
-					bytesTotal: expectedTotal,
-					...(speed > 0 ? { speed } : {}),
-					elapsed,
+					message: `Downloading ${meta.name} · ${parts.join(' · ')}`,
+					bytesLoaded: p.bytesLoaded,
+					bytesTotal: p.bytesTotal,
+					...(p.speed > 0 ? { speed: p.speed } : {}),
+					elapsed: p.elapsed,
 				});
 			};
 
-			const onBytesDelta = (deltaBytes: number, fromCache = false) => {
-				if (
-					cancelledRef.current ||
-					myRunId !== runIdRef.current ||
-					inInferencePhaseRef.current
-				) {
-					return;
-				}
-				liveBytesRef.current = Math.max(0, liveBytesRef.current + deltaBytes);
-				if (!fromCache) {
-					networkBytesRef.current = Math.max(0, networkBytesRef.current + deltaBytes);
-				}
+			const modelBytes = await ensureModel(model, {
+				signal,
+				onProgress: onDownloadProgress,
+			});
+			void refreshCacheStatus();
 
-				const elapsedSinceEmit = performance.now() - lastEmitTimeRef.current;
-				if (elapsedSinceEmit >= DOWNLOAD_THROTTLE_MS) {
-					clearTimeout(throttleTimerRef.current);
-					throttleTimerRef.current = undefined;
-					emitDownloadProgress();
-				} else if (throttleTimerRef.current === undefined) {
-					throttleTimerRef.current = setTimeout(() => {
-						throttleTimerRef.current = undefined;
-						emitDownloadProgress();
-					}, DOWNLOAD_THROTTLE_MS - elapsedSinceEmit);
-				}
-			};
+			if (cancelledRef.current || myRunId !== runIdRef.current || signal.aborted) {
+				throw new DOMException('Processing cancelled', 'AbortError');
+			}
 
-			const config: Partial<Config> = {
-				device,
+			updateProgress({
+				stage: 'processing',
+				progress: 20,
+				message: getInferenceLoadMessage(device, webGpuStatusRef.current),
+				elapsed: performance.now() - startedAt,
+			});
+
+			const result = await runOrtBackgroundRemoval(inputRgba, {
 				model,
-				output: { format: 'image/png', quality: 1 },
-				progress: (progressKey: string, current: number, total: number) => {
+				modelBytes,
+				device,
+				webGpuAvailable,
+				signal,
+				onStatus: (message) => {
 					if (cancelledRef.current || myRunId !== runIdRef.current) return;
-					const now = performance.now();
-
-					if (progressKey.includes('fetch') || progressKey.includes('download')) {
-						if (inInferencePhaseRef.current) return;
-						// Ignore @imgly per-chunk 0%/lower resets once streamed bytes are ahead.
-						if (liveBytesRef.current > 0 || current <= liveBytesRef.current) return;
-						if (total > 0) {
-							emitDownloadProgress(current, resolveExpectedTotal());
-						}
-						return;
-					}
-
-					inInferencePhaseRef.current = true;
-					clearTimeout(throttleTimerRef.current);
-					throttleTimerRef.current = undefined;
-
-					const pct = total > 0 ? Math.round((current / total) * 100) : 0;
-					const message =
-						pct < 15
-							? getInferenceLoadMessage(device, webGpuStatusRef.current)
-							: pct < 40
-								? 'Running segmentation network...'
-								: pct < 70
-									? 'Computing foreground mask...'
-									: pct < 95
-										? 'Generating alpha matte...'
-										: 'Finalizing mask output...';
 					updateProgress({
 						stage: 'processing',
-						progress: pct,
+						progress: 55,
 						message,
-						elapsed: now - downloadStartRef.current,
+						elapsed: performance.now() - startedAt,
 					});
 				},
-			};
+			});
 
-			// Lazy-import @imgly only for AI modes — zero network or bundle hit in Instant mode.
-			installFetchInterceptor(onBytesDelta);
-			try {
-				const { removeBackground } = await import('@imgly/background-removal');
-				try {
-					return await removeBackground(sourceForAI, config);
-				} catch (firstErr) {
-					const msg = firstErr instanceof Error ? firstErr.message : '';
-					if (msg.includes('but got') && msg.includes('with size')) {
-						await clearModelCache();
-						void refreshCacheStatus();
-						resetDownloadTracking();
-						return await removeBackground(sourceForAI, config);
-					}
-					throw firstErr;
-				}
-			} finally {
-				clearTimeout(throttleTimerRef.current);
-				throttleTimerRef.current = undefined;
-				uninstallFetchInterceptor();
-			}
+			return {
+				maskRgba: { data: result.rgba, width: result.width, height: result.height },
+				executionProvider: result.executionProvider,
+			};
 		},
-		[refreshCacheStatus, resetDownloadTracking, updateProgress],
+		[refreshCacheStatus, resolveWebGpuAvailable, updateProgress],
 	);
 
 	const processImage = useCallback(
@@ -417,6 +322,8 @@ export function useBackgroundRemoval() {
 			if (processingRef.current) return null;
 			processingRef.current = true;
 			cancelledRef.current = false;
+			const controller = new AbortController();
+			activeAbortRef.current = controller;
 			const myRunId = ++runIdRef.current;
 			const t0 = performance.now();
 			const classicCfg = options?.classic ?? DEFAULT_CLASSIC_CONFIG;
@@ -428,11 +335,21 @@ export function useBackgroundRemoval() {
 			try {
 				const origDataUrl =
 					originalImageDataUrl || (typeof imageSource === 'string' ? imageSource : null);
-				const originalRgba = origDataUrl
+				const decodedRgba = origDataUrl
 					? await dataUrlToImageData(origDataUrl)
 					: await blobToImageData(imageSource as Blob);
 
 				if (cancelledRef.current || myRunId !== runIdRef.current) return null;
+
+				// Cap extreme images (4K desktop / 2K mobile) so WASM & Canvas never OOM.
+				const working = computeWorkingDimensions(
+					decodedRgba.width,
+					decodedRgba.height,
+					getMaxWorkingSide(),
+				);
+				const originalRgba = working.scaled
+					? upsampleMaskToSize(decodedRgba, working.width, working.height)
+					: decodedRgba;
 
 				// ── Auto backdrop router (~3 ms, 0 MB local WASM) ───────────────
 				let effectiveMode: ResolvedRemovalMode;
@@ -445,12 +362,19 @@ export function useBackgroundRemoval() {
 					});
 					const analysis = await analyzeBackdrop(originalRgba);
 					if (cancelledRef.current || myRunId !== runIdRef.current) return null;
-					effectiveMode =
-						analysis.mode === 0
-							? 'soft-alpha'
-							: analysis.mode === 1
-								? 'instant'
-								: pickPreferredAiModel(cachedModesRef.current);
+					if (analysis.mode === 0) {
+						effectiveMode = 'soft-alpha';
+					} else if (analysis.mode === 1) {
+						effectiveMode = 'instant';
+					} else {
+						const webGpuAvailable =
+							device === 'gpu' ? await resolveWebGpuAvailable() : false;
+						effectiveMode = pickAutoAiModel(
+							webGpuAvailable,
+							cachedModesRef.current,
+							false,
+						);
+					}
 					autoDecision = formatAutoDecision(effectiveMode);
 					setLastAutoDecision(autoDecision);
 					setLastResolvedMode(effectiveMode);
@@ -462,6 +386,7 @@ export function useBackgroundRemoval() {
 
 				// ── Tier 0a: Soft Alpha Color-to-Alpha (0 MB, local WASM) ───────
 				if (effectiveMode === 'soft-alpha') {
+					setLastExecutionProvider(null);
 					updateProgress({
 						stage: 'processing',
 						progress: 40,
@@ -496,12 +421,14 @@ export function useBackgroundRemoval() {
 						mode,
 						resolvedMode: effectiveMode,
 						autoDecision,
+						executionProvider: null,
 						durationMs,
 					};
 				}
 
 				// ── Tier 0b: Instant Classic (0 MB download, local WASM) ────────
 				if (effectiveMode === 'instant') {
+					setLastExecutionProvider(null);
 					updateProgress({
 						stage: 'processing',
 						progress: 35,
@@ -536,12 +463,13 @@ export function useBackgroundRemoval() {
 						mode,
 						resolvedMode: effectiveMode,
 						autoDecision,
+						executionProvider: null,
 						durationMs,
 					};
 				}
 
 				// ── AI Modes: Optional pre-process (OFF by default) ─────────────
-				let sourceForAI: string | File | Blob = imageSource;
+				let inputForAi: RgbaBuffer = originalRgba;
 				if (refinementCfg.enablePreProcess) {
 					updateProgress({
 						stage: 'preprocessing',
@@ -549,12 +477,7 @@ export function useBackgroundRemoval() {
 						message: 'Applying optional pre-enhancement...',
 					});
 					try {
-						const enhanced = await preProcess(originalRgba);
-						sourceForAI = await imageDataToBlob(
-							enhanced.data,
-							enhanced.width,
-							enhanced.height,
-						);
+						inputForAi = await preProcess(originalRgba);
 					} catch (err) {
 						console.warn('[pipeline] Pre-processing failed, using original:', err);
 					}
@@ -562,18 +485,24 @@ export function useBackgroundRemoval() {
 
 				if (cancelledRef.current || myRunId !== runIdRef.current) return null;
 
-				const aiBlob = await runAiInference(sourceForAI, device, effectiveMode, myRunId);
-				void refreshCacheStatus();
+				const { maskRgba: rawMask, executionProvider } = await runAiInference(
+					inputForAi,
+					device,
+					effectiveMode,
+					myRunId,
+					controller.signal,
+					t0,
+				);
+				setLastExecutionProvider(executionProvider);
 				if (cancelledRef.current || myRunId !== runIdRef.current) return null;
 
-				// ── Stage 3: Upsample mask to native resolution + post_process_v2 ─
+				// ── Stage 3: Upsample mask to working resolution + post_process_v3 ─
 				updateProgress({
 					stage: 'postprocessing',
-					progress: 20,
-					message: 'Matching mask to native resolution...',
+					progress: 25,
+					message: 'Matching mask to working resolution...',
 				});
 
-				const rawMask = await blobToImageData(aiBlob);
 				const baseMask =
 					rawMask.width === originalRgba.width && rawMask.height === originalRgba.height
 						? rawMask
@@ -581,7 +510,7 @@ export function useBackgroundRemoval() {
 
 				updateProgress({
 					stage: 'postprocessing',
-					progress: 55,
+					progress: 60,
 					message: 'Refining edges & decontaminating foreground...',
 				});
 
@@ -613,10 +542,11 @@ export function useBackgroundRemoval() {
 					mode,
 					resolvedMode: effectiveMode,
 					autoDecision,
+					executionProvider,
 					durationMs,
 				};
 			} catch (error) {
-				if (cancelledRef.current || myRunId !== runIdRef.current) {
+				if (cancelledRef.current || myRunId !== runIdRef.current || isAbortError(error)) {
 					updateProgress({ stage: 'complete', progress: 0, message: 'Cancelled' });
 					return null;
 				}
@@ -624,16 +554,19 @@ export function useBackgroundRemoval() {
 				updateProgress({ stage: 'error', progress: 0, message: msg });
 				return null;
 			} finally {
+				if (activeAbortRef.current === controller) {
+					activeAbortRef.current = null;
+				}
 				if (myRunId === runIdRef.current) {
 					processingRef.current = false;
 					setIsProcessing(false);
 				}
 			}
 		},
-		[refreshCacheStatus, runAiInference, updateProgress],
+		[resolveWebGpuAvailable, runAiInference, updateProgress],
 	);
 
-	/** Non-destructively re-run `post_process_v2` from stored `baseMask` + `originalRgba`. */
+	/** Non-destructively re-run `post_process_v3` from stored `baseMask` + `originalRgba`. */
 	const refineFromBase = useCallback(
 		async (
 			baseMask: RgbaBuffer,
@@ -664,7 +597,7 @@ export function useBackgroundRemoval() {
 		[],
 	);
 
-	/** Re-run Tier-0 `soft_alpha_remove_bg` directly from `originalRgba` + optional `post_process_v2`. */
+	/** Re-run Tier-0 `soft_alpha_remove_bg_v2` directly from `originalRgba` + optional `post_process_v3`. */
 	const recomputeSoftAlpha = useCallback(
 		async (
 			originalRgba: RgbaBuffer,
@@ -687,7 +620,7 @@ export function useBackgroundRemoval() {
 		[],
 	);
 
-	/** Re-run Tier-0 `classic_remove_bg` directly from `originalRgba` + optional `post_process_v2`. */
+	/** Re-run Tier-0 `classic_remove_bg` directly from `originalRgba` + optional `post_process_v3`. */
 	const recomputeClassic = useCallback(
 		async (
 			originalRgba: RgbaBuffer,
@@ -731,8 +664,8 @@ export function useBackgroundRemoval() {
 	const cancel = useCallback(() => {
 		cancelledRef.current = true;
 		runIdRef.current++;
-		clearTimeout(throttleTimerRef.current);
-		throttleTimerRef.current = undefined;
+		activeAbortRef.current?.abort();
+		activeAbortRef.current = null;
 		processingRef.current = false;
 		setIsProcessing(false);
 		setProgress({ stage: 'complete', progress: 0, message: 'Cancelled' });
@@ -741,6 +674,7 @@ export function useBackgroundRemoval() {
 	const clearAutoDecision = useCallback(() => {
 		setLastAutoDecision(null);
 		setLastResolvedMode(null);
+		setLastExecutionProvider(null);
 	}, []);
 
 	return {
@@ -756,6 +690,7 @@ export function useBackgroundRemoval() {
 		webGpuStatus,
 		lastAutoDecision,
 		lastResolvedMode,
+		lastExecutionProvider,
 		clearAutoDecision,
 		progress,
 		isProcessing,

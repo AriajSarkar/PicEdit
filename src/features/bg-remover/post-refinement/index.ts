@@ -196,8 +196,9 @@ export async function postProcess(
 }
 
 /**
- * Full v2 non-destructive physics refinement pipeline (`post_process_v2`).
+ * Non-destructive physics refinement pipeline (`post_process_v3`).
  * `lockMask` uses tri-state values matching WASM: `0 = auto`, `1 = lock_bg`, `2 = lock_fg`.
+ * Set `config.preserveRgb = true` for `classic` / `soft-alpha` masks so unmixed/despilled RGB is preserved.
  */
 export async function postProcessV2(
 	maskData: RgbaImageData,
@@ -315,7 +316,7 @@ export async function magicWandCutout(
 	);
 }
 
-/** Closed-form Porter-Duff Color-to-Alpha background removal (0 MB download) in Rust/WASM. */
+/** Linear-RGB GEGL Color-to-Alpha v2 background removal (0 MB download) in Rust/WASM. */
 export async function softAlphaRemoveBg(
 	rgba: RgbaImageData,
 	params: SoftAlphaBgParams,

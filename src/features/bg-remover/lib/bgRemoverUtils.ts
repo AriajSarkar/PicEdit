@@ -1,11 +1,10 @@
 // ═══════════════════════════════════════════════════════════════════
-// Pure helpers for BG Remover v2 (zero React / DOM dependencies).
+// Pure helpers for BG Remover v3 (zero React / DOM dependencies).
 // Shared across hooks, components, and unit tests.
 // ═══════════════════════════════════════════════════════════════════
 
 import {
 	MODEL_INFO,
-	MODE_INFO,
 	ORT_RUNTIME_INFO,
 	type BackdropAnalysis,
 	type BgModePrefs,
@@ -23,6 +22,7 @@ import {
 	type WandConfig,
 	type WebGpuStatus,
 } from '../types';
+import { getModelCacheKey, MODEL_REGISTRY } from './modelRegistry';
 
 export interface CacheMetaEntry {
 	key: string;
@@ -33,12 +33,16 @@ const VALID_MODES = new Set<RemovalMode>([
 	'auto',
 	'soft-alpha',
 	'instant',
-	'isnet_quint8',
-	'isnet_fp16',
-	'isnet',
+	'u2netp',
+	'modnet',
+	'birefnet_lite',
 ]);
 const VALID_BACKDROPS = new Set<PreviewBackdrop>(['checker', 'black', 'white', 'red']);
-const AI_PREFERENCE_ORDER: readonly ModelType[] = ['isnet', 'isnet_fp16', 'isnet_quint8'];
+const LEGACY_MODE_MAP: Readonly<Record<string, ModelType>> = {
+	isnet_quint8: 'u2netp',
+	isnet_fp16: 'modnet',
+	isnet: 'birefnet_lite',
+};
 
 function clampFinite(value: unknown, min: number, max: number, fallback: number): number {
 	if (typeof value !== 'number' || !Number.isFinite(value)) return fallback;
@@ -51,6 +55,15 @@ function clampInt(value: unknown, min: number, max: number, fallback: number): n
 
 export function isRemovalMode(value: unknown): value is RemovalMode {
 	return typeof value === 'string' && VALID_MODES.has(value as RemovalMode);
+}
+
+/** Maps removed legacy `isnet*` IDs from persisted storage to their permissive replacements. */
+export function migrateLegacyMode(value: unknown): RemovalMode | null {
+	if (isRemovalMode(value)) return value;
+	if (typeof value === 'string') {
+		return LEGACY_MODE_MAP[value] ?? null;
+	}
+	return null;
 }
 
 export function sanitizeClassicConfig(
@@ -75,16 +88,25 @@ export function sanitizeSoftAlphaConfig(
 		tolerance: clampFinite(raw?.tolerance, 0, 100, defaults.tolerance),
 		softness: clampFinite(raw?.softness, 0, 60, defaults.softness),
 		bgMode,
+		protectInteriorWhites:
+			typeof raw?.protectInteriorWhites === 'boolean'
+				? raw.protectInteriorWhites
+				: defaults.protectInteriorWhites,
 	};
 }
 
 export function sanitizeBgModePrefs(raw: Partial<BgModePrefs>, defaults: BgModePrefs): BgModePrefs {
+	const migrated = migrateLegacyMode(raw.mode);
 	return {
-		mode: isRemovalMode(raw.mode) ? raw.mode : defaults.mode,
+		mode: migrated ?? defaults.mode,
 		device: raw.device === 'cpu' || raw.device === 'gpu' ? raw.device : defaults.device,
 	};
 }
 
+/**
+ * Parses `analyze_backdrop` Float32Array `[mode, whiteFraction, borderMad, bgR, bgG, bgB]`.
+ * WASM returns `bg_rgb` normalized in `[0.0, 1.0]`, so we scale by `255` before rounding.
+ */
 export function parseBackdropAnalysis(raw: ArrayLike<number> | null | undefined): BackdropAnalysis {
 	if (!raw || raw.length < 6) {
 		return { mode: 2, whiteFraction: 0, borderMad: 0, bgColor: [0, 0, 0] };
@@ -94,6 +116,8 @@ export function parseBackdropAnalysis(raw: ArrayLike<number> | null | undefined)
 		typeof rawMode === 'number' && Number.isFinite(rawMode) ? Math.round(rawMode) : 2;
 	const mode = roundedMode === 0 || roundedMode === 1 ? roundedMode : 2;
 	const borderMad = raw[2];
+	const toByte = (v: unknown) =>
+		typeof v === 'number' && Number.isFinite(v) ? clampInt(v * 255, 0, 255, 0) : 0;
 	return {
 		mode,
 		whiteFraction: clampFinite(raw[1], 0, 1, 0),
@@ -101,19 +125,27 @@ export function parseBackdropAnalysis(raw: ArrayLike<number> | null | undefined)
 			typeof borderMad === 'number' && Number.isFinite(borderMad)
 				? Math.max(0, borderMad)
 				: 0,
-		bgColor: [
-			clampInt(raw[3], 0, 255, 0),
-			clampInt(raw[4], 0, 255, 0),
-			clampInt(raw[5], 0, 255, 0),
-		],
+		bgColor: [toByte(raw[3]), toByte(raw[4]), toByte(raw[5])],
 	};
 }
 
-export function pickPreferredAiModel(cachedModes: Partial<Record<ModelType, boolean>>): ModelType {
-	for (const candidate of AI_PREFERENCE_ORDER) {
-		if (cachedModes[candidate]) return candidate;
-	}
-	return 'isnet_quint8';
+/**
+ * Auto Router v2 for AI fallback when a photo has a busy backdrop.
+ * - Prefers cached `birefnet_lite` when WebGPU is available (best quality, already local).
+ * - Uses cached `modnet` for portraits or cached `u2netp` otherwise.
+ * - On cold cache: picks `modnet` for portrait hints, else `u2netp` (4.4 MiB fast download).
+ */
+export function pickAutoAiModel(
+	webGpuAvailable: boolean,
+	cachedModes: Partial<Record<ModelType, boolean>>,
+	portraitHint = false,
+): ModelType {
+	if (webGpuAvailable && cachedModes.birefnet_lite) return 'birefnet_lite';
+	if (portraitHint && cachedModes.modnet) return 'modnet';
+	if (cachedModes.birefnet_lite) return 'birefnet_lite';
+	if (cachedModes.modnet) return 'modnet';
+	if (cachedModes.u2netp) return 'u2netp';
+	return portraitHint ? 'modnet' : 'u2netp';
 }
 
 export function formatAutoDecision(resolvedMode: ResolvedRemovalMode): string {
@@ -133,7 +165,7 @@ export function sanitizeRefinementConfig(
 ): RefinementConfig {
 	return {
 		guideRadius: clampInt(raw?.guideRadius, 0, 24, defaults.guideRadius),
-		guideEps: clampFinite(raw?.guideEps, 1e-5, 0.5, defaults.guideEps),
+		guideEps: clampFinite(raw?.guideEps, 1e-6, 0.5, defaults.guideEps),
 		featherRadius: clampInt(raw?.featherRadius, 0, 5, defaults.featherRadius),
 		chokePx: clampInt(raw?.chokePx, -5, 5, defaults.chokePx),
 		decontamStrength: clampFinite(raw?.decontamStrength, 0, 1, defaults.decontamStrength),
@@ -180,26 +212,18 @@ export function sanitizeBgProcessingPrefs(
 }
 
 /**
- * Checks whether a removal mode's payload is cached in `model_meta` entries.
+ * Checks whether a removal mode's pinned ONNX payload is cached in `model_meta` entries.
  * Local 0-MB modes require zero downloads and are always ready.
- * AI modes require both first and last sentinel chunks with positive byte size
- * so interrupted downloads are never misreported as cached.
+ * AI modes require an exact cache key match with the verified LFS byte length.
  */
 export function isModelCachedInMeta(
 	entries: readonly CacheMetaEntry[],
 	mode: RemovalMode,
 ): boolean {
 	if (mode === 'auto' || mode === 'soft-alpha' || mode === 'instant') return true;
-	const [firstHash, lastHash] = MODEL_INFO[mode].cacheSentinels;
-	let hasFirst = false;
-	let hasLast = false;
-	for (const entry of entries) {
-		if (entry.size <= 0) continue;
-		if (!hasFirst && entry.key.includes(firstHash)) hasFirst = true;
-		if (!hasLast && entry.key.includes(lastHash)) hasLast = true;
-		if (hasFirst && hasLast) return true;
-	}
-	return false;
+	const expectedKey = getModelCacheKey(mode);
+	const expectedSize = MODEL_REGISTRY[mode].sizeBytes;
+	return entries.some((entry) => entry.key === expectedKey && entry.size === expectedSize);
 }
 
 export function formatModeDownloadHint(
@@ -209,8 +233,9 @@ export function formatModeDownloadHint(
 ): string {
 	if (mode === 'auto') return '0 MB local (uses AI only for complex photos)';
 	if (mode === 'soft-alpha' || mode === 'instant') return '0 MB · Instant local';
-	if (cached) return 'Cached locally';
-	return `${MODE_INFO[mode].size} + ${ORT_RUNTIME_INFO[device].size} runtime`;
+	const meta = MODEL_INFO[mode];
+	if (cached) return `Cached locally · ${meta.license}`;
+	return `${meta.size} (${meta.license}) + ${ORT_RUNTIME_INFO[device].size} runtime`;
 }
 
 /** Clamps live download percentage to [0, 99] while still transferring bytes. */
@@ -240,7 +265,7 @@ export function formatDownloadEta(remainingBytes: number, speedBytesPerSec: numb
 
 /** Returns an honest model load status string matching actual WebGPU availability. */
 export function getInferenceLoadMessage(device: DeviceType, webGpuStatus: WebGpuStatus): string {
-	if (device === 'cpu') return 'Loading model into CPU...';
+	if (device === 'cpu') return 'Loading model into CPU WASM...';
 	if (webGpuStatus === 'unavailable') {
 		return 'WebGPU unavailable — running on WASM CPU fallback...';
 	}

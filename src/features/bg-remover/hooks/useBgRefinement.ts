@@ -215,9 +215,15 @@ export function useBgRefinement({
 			const next = { ...processingPrefs.refinement, ...patch };
 			setProcessingPrefs((prev) => ({ ...prev, refinement: next }));
 			if (patch.enablePreProcess !== undefined && Object.keys(patch).length === 1) return;
-			const forcePostV2 =
-				effectiveMode === 'soft-alpha' ||
-				(patch.decontamStrength !== undefined && effectiveMode === 'instant');
+			const isLocalZeroMb = effectiveMode === 'soft-alpha' || effectiveMode === 'instant';
+			if (
+				isLocalZeroMb &&
+				patch.decontamStrength !== undefined &&
+				Object.keys(patch).length === 1
+			) {
+				return;
+			}
+			const forcePostV2 = effectiveMode === 'soft-alpha';
 			clearTimeout(refineTimerRef.current);
 			refineTimerRef.current = setTimeout(
 				() => void runNonDestructiveRefine(next, locks.maskRef.current, forcePostV2),
