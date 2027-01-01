@@ -74,6 +74,7 @@ export interface OrtInferenceResult {
 export interface WebGpuDeviceLike {
 	features?: { has?: (feature: string) => boolean };
 	lost?: Promise<{ reason?: string; message?: string }>;
+	destroy?: () => void;
 	addEventListener?: (
 		type: string,
 		listener: (event: { error?: { message?: string } }) => void,
@@ -401,6 +402,7 @@ async function loadOrtBackend(provider: ModelExecutionProvider): Promise<OrtModu
 }
 
 export async function releaseOrtSessions(resetProbe = false): Promise<void> {
+	const deviceToDestroy = resetProbe ? cachedWebGpuDevice : null;
 	if (resetProbe) {
 		cachedWebGpuProbe = null;
 		cachedWebGpuDevice = null;
@@ -408,13 +410,21 @@ export async function releaseOrtSessions(resetProbe = false): Promise<void> {
 		lastUncapturedWebGpuError = null;
 		deviceGeneration++;
 	}
-	if (!activeSession) return;
-	const toRelease = activeSession.session;
-	activeSession = null;
-	try {
-		await toRelease.release();
-	} catch {
-		// Session may already be released after device loss.
+	if (activeSession) {
+		const toRelease = activeSession.session;
+		activeSession = null;
+		try {
+			await toRelease.release();
+		} catch {
+			// Session may already be released after device loss.
+		}
+	}
+	if (deviceToDestroy?.destroy) {
+		try {
+			deviceToDestroy.destroy();
+		} catch {
+			// Ignore already-destroyed or mock devices.
+		}
 	}
 }
 
@@ -446,6 +456,7 @@ function attachDeviceListeners(
 	const lost = device.lost;
 	if (!lost || typeof lost.then !== 'function') return;
 	void lost.then((info) => {
+		if (info?.reason === 'destroyed') return;
 		emitDiagnostic('warn', 'ort-inference', 'WebGPU device lost; resetting cached probe', {
 			model,
 			reason: info?.reason ?? 'unknown',
@@ -548,10 +559,15 @@ async function getOrCreateSession(
 		return activeSession;
 	}
 
-	await releaseOrtSessions();
+	const spec = getModelSpec(model);
+	const switchingHeavyWebGpu =
+		Boolean(activeSession) &&
+		activeSession?.provider === 'webgpu' &&
+		provider === 'webgpu' &&
+		spec.webGpuRecommended;
+	await releaseOrtSessions(switchingHeavyWebGpu);
 	const ort = await loadOrtBackend(provider);
 	configureOrtEnv(ort, provider, wasmBasePath);
-	const spec = getModelSpec(model);
 	let executionProviders: OrtTypes.InferenceSession.SessionOptions['executionProviders'] = [
 		provider,
 	];
@@ -570,8 +586,10 @@ async function getOrCreateSession(
 		executionProviders = [
 			{
 				name: 'webgpu',
-				// Release intermediate GPU buffers at end of each run on mobile (safe for Queue.Submit; `'disabled'` destroys live buffers in ORT 1.31.1).
-				storageBufferCacheMode: isMobileModelTarget() ? 'lazyRelease' : 'simple',
+				// Release intermediate GPU buffers at end of each run on mobile and heavy BEN2 graphs
+				// so Conv2dMM arenas never exceed VRAM (safe for Queue.Submit; `'disabled'` destroys live buffers in ORT 1.31.1).
+				storageBufferCacheMode:
+					isMobileModelTarget() || model === 'ben2' ? 'lazyRelease' : 'simple',
 				...(customDevice
 					? {
 							device: customDevice as unknown as NonNullable<
@@ -602,12 +620,20 @@ async function getOrCreateSession(
 
 function extractNumericOutput(tensor: OrtTypes.Tensor): ArrayLike<number> {
 	const data = tensor.data;
-	if (tensor.type === 'float16' && data instanceof Uint16Array) {
-		const converted = new Float32Array(data.length);
-		for (let i = 0; i < data.length; i++) {
-			converted[i] = float16BitsToNumber(data[i] ?? 0);
+	if (tensor.type === 'float16') {
+		if (data instanceof Uint16Array) {
+			const converted = new Float32Array(data.length);
+			for (let i = 0; i < data.length; i++) {
+				converted[i] = float16BitsToNumber(data[i] ?? 0);
+			}
+			return converted;
 		}
-		return converted;
+		if (
+			ArrayBuffer.isView(data) &&
+			(data as { constructor?: { name?: string } }).constructor?.name === 'Float16Array'
+		) {
+			return data as unknown as ArrayLike<number>;
+		}
 	}
 	if (
 		data instanceof Float32Array ||
@@ -739,7 +765,12 @@ export async function runOrtBackgroundRemoval(
 			const outH = Number(dims[dims.length - 2] ?? inputDims.height);
 			const outW = Number(dims[dims.length - 1] ?? inputDims.width);
 			const rawScores = extractNumericOutput(outTensor);
-			const maskFloats = normalizeOutputMask(rawScores, spec.postProcess);
+			const maskFloats = normalizeOutputMask(
+				rawScores,
+				spec.postProcess,
+				spec.alphaLevels,
+				spec.alphaLogit,
+			);
 			assertValidRawAndMask(rawScores, maskFloats, spec, provider);
 
 			const alphaMask = bilinearUpsampleMask(
@@ -750,8 +781,12 @@ export async function runOrtBackgroundRemoval(
 				working.height,
 			);
 			const rgba = applyAlphaMaskToRgba(workingRgba, alphaMask);
-			if (provider === 'webgpu' && spec.webGpuRecommended && isMobileModelTarget()) {
-				// Release heavy 1024px WebGPU allocations immediately on mobile so tabs avoid OOM eviction.
+			if (
+				provider === 'webgpu' &&
+				spec.webGpuRecommended &&
+				(isMobileModelTarget() || model === 'ben2')
+			) {
+				// Release heavy WebGPU allocations immediately on mobile / BEN2 so tabs avoid OOM eviction.
 				await releaseOrtSessions();
 			}
 

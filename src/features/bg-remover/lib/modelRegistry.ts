@@ -38,6 +38,10 @@ export interface ModelRegistryEntry {
 	input: ModelInputSpec;
 	normalization: ModelNormalization;
 	postProcess: ModelPostProcess;
+	/** Optional sigmoid-tail levels remap (`[0, 1]`) for soft matting checkpoints to remove faint haze. */
+	alphaLevels?: { low: number; high: number };
+	/** Optional logit calibration `sigmoid(scale * logit(p) + bias)` suppressing background fog while keeping crisp cores. */
+	alphaLogit?: { scale: number; bias: number };
 	executionProviders: readonly ModelExecutionProvider[];
 	webGpuRecommended: boolean;
 	/** Optional lower-memory graph automatically selected on mobile browsers (e.g., 512px vs 1024px). */
@@ -114,18 +118,18 @@ export const MODEL_REGISTRY: Record<ModelType, ModelRegistryEntry> = {
 	},
 	birefnet_lite: {
 		id: 'birefnet_lite',
-		label: 'Ultra AI (BiRefNet-lite)',
-		repo: 'wonfy/BiRefNet_lite-ONNX-webgpu',
-		revision: 'c40eaa22fb1af9edcf75c7b79d25ed8a8e901140',
-		filePath: 'onnx/model_fp16.onnx',
+		label: 'Ultra AI (BiRefNet-lite Matting)',
+		repo: 'Ariaj/birefnet-lite-matting-webgpu',
+		revision: '9858c2d3136b540c2c586268ab79f18dd95b98e8',
+		filePath: 'onnx/model_1024_fp16.onnx',
 		url: hfResolveUrl(
-			'wonfy/BiRefNet_lite-ONNX-webgpu',
-			'c40eaa22fb1af9edcf75c7b79d25ed8a8e901140',
-			'onnx/model_fp16.onnx',
+			'Ariaj/birefnet-lite-matting-webgpu',
+			'9858c2d3136b540c2c586268ab79f18dd95b98e8',
+			'onnx/model_1024_fp16.onnx',
 		),
-		sizeBytes: 123_210_389,
-		sizeLabel: '117.5 MiB',
-		sha256: '2290313b335cfdb867eefac47b46aa2b225793fc3deb4da8dbc86e71e9cff2d7',
+		sizeBytes: 101_269_233,
+		sizeLabel: '96.6 MiB',
+		sha256: '301630a7b09920c563c1954f14848185ed5fab50c50d886a2b2812bc2219cc4c',
 		license: 'MIT',
 		input: {
 			width: 1024,
@@ -135,22 +139,24 @@ export const MODEL_REGISTRY: Record<ModelType, ModelRegistryEntry> = {
 		},
 		normalization: 'imagenet',
 		postProcess: 'sigmoid',
+		alphaLevels: { low: 8 / 255, high: 247 / 255 },
+		alphaLogit: { scale: 1.5, bias: -0.5 },
 		executionProviders: ['webgpu', 'wasm'],
 		webGpuRecommended: true,
 		mobileVariant: {
 			id: 'birefnet_lite',
-			label: 'Ultra AI (BiRefNet-lite 512)',
-			repo: 'dayfolie/birefnet-lite-512-webgpu',
-			revision: '8344c12149fc5b7e7a92321e19c0dcec00e8c202',
-			filePath: 'model.onnx',
+			label: 'Ultra AI (BiRefNet-lite Matting 512)',
+			repo: 'Ariaj/birefnet-lite-matting-webgpu',
+			revision: '9858c2d3136b540c2c586268ab79f18dd95b98e8',
+			filePath: 'onnx/model_512_fp16.onnx',
 			url: hfResolveUrl(
-				'dayfolie/birefnet-lite-512-webgpu',
-				'8344c12149fc5b7e7a92321e19c0dcec00e8c202',
-				'model.onnx',
+				'Ariaj/birefnet-lite-matting-webgpu',
+				'9858c2d3136b540c2c586268ab79f18dd95b98e8',
+				'onnx/model_512_fp16.onnx',
 			),
-			sizeBytes: 98_580_996,
-			sizeLabel: '94.0 MiB',
-			sha256: 'd3a900ffb9837d9473f08f6ac5ac21ad8651c9d8b1dbc00a78dcd3289941d507',
+			sizeBytes: 94_452_639,
+			sizeLabel: '90.1 MiB',
+			sha256: 'ef2d2fae3181d404fca270d7e0efea63d01a24566523b704707538ae0793b56f',
 			license: 'MIT',
 			input: {
 				width: 512,
@@ -160,9 +166,37 @@ export const MODEL_REGISTRY: Record<ModelType, ModelRegistryEntry> = {
 			},
 			normalization: 'imagenet',
 			postProcess: 'sigmoid',
+			alphaLevels: { low: 8 / 255, high: 247 / 255 },
+			alphaLogit: { scale: 1.5, bias: -0.5 },
 			executionProviders: ['webgpu', 'wasm'],
 			webGpuRecommended: true,
 		},
+	},
+	ben2: {
+		id: 'ben2',
+		label: 'BEN2 Base',
+		repo: 'Ariaj/ben2-base-webgpu',
+		revision: 'b317701ad9cebb5c0c03b0b2f1158265dbd97f03',
+		filePath: 'onnx/model_fp16.onnx',
+		url: hfResolveUrl(
+			'Ariaj/ben2-base-webgpu',
+			'b317701ad9cebb5c0c03b0b2f1158265dbd97f03',
+			'onnx/model_fp16.onnx',
+		),
+		sizeBytes: 234_827_825,
+		sizeLabel: '224.0 MiB',
+		sha256: '1b71cb9a270fdb24a73a88177df56ac584991ae6362beca87b92c5feeb249897',
+		license: 'MIT',
+		input: {
+			width: 1024,
+			height: 1024,
+			dynamic: false,
+			squash: true,
+		},
+		normalization: 'imagenet',
+		postProcess: 'clamp-01',
+		executionProviders: ['webgpu', 'wasm'],
+		webGpuRecommended: true,
 	},
 };
 

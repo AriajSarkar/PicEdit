@@ -52,12 +52,12 @@ export const ModeBar = memo(function ModeBar({
 	const showCpuModelNotice = showCpuFallback || (showDeviceControls && device === 'cpu');
 	const isVerifiedWebGpuRun = executionProvider === 'webgpu' && !runtimeFallback;
 	const cpuNoticeText = webGpuUnavailable
-		? `WebGPU is unavailable in this browser — using CPU lite models. Open in a WebGPU-enabled browser (Chrome/Edge) for ${MODE_INFO.birefnet_lite.name} (BiRefNet-lite).`
+		? `WebGPU is unavailable in this browser — using CPU lite models. Open in a WebGPU-enabled browser (Chrome/Edge) for ${MODE_INFO.birefnet_lite.name} / ${MODE_INFO.studio.name}.`
 		: runtimeFallback
 			? executionProvider === 'wasm'
 				? `WebGPU fallback to CPU WASM: ${webGpuFallbackReason}`
 				: `WebGPU error: ${webGpuFallbackReason}`
-			: `CPU mode uses lite models. Switch to GPU for WebGPU-accelerated ${MODE_INFO.birefnet_lite.name} (BiRefNet-lite).`;
+			: `CPU mode uses lite models. Switch to GPU for WebGPU-accelerated ${MODE_INFO.birefnet_lite.name} / ${MODE_INFO.studio.name}.`;
 	const runtimeBadgeLabel =
 		executionProvider === 'webgpu'
 			? runtimeFallback
@@ -93,9 +93,12 @@ export const ModeBar = memo(function ModeBar({
 							Boolean(meta.webGpuRecommended) &&
 							(device === 'cpu' || webGpuStatus === 'unavailable');
 						const licensePart = meta.license ? ` · ${meta.license}` : '';
-						const sizeLabel = meta.isAi
-							? getModelSpec(id as ModelType, isMobile).sizeLabel
-							: meta.size;
+						const sizeLabel =
+							id === 'studio'
+								? meta.size
+								: meta.isAi
+									? getModelSpec(id as ModelType, isMobile).sizeLabel
+									: meta.size;
 						return (
 							<button
 								type="button"

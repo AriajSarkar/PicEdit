@@ -102,20 +102,32 @@ export function rgbaToNchwFloat32(
 export function normalizeOutputMask(
 	raw: ArrayLike<number>,
 	postProcess: ModelPostProcess,
+	alphaLevels?: { low: number; high: number },
+	alphaLogit?: { scale: number; bias: number },
 ): Float32Array {
 	const len = raw.length;
 	const out = new Float32Array(len);
 	if (len === 0) return out;
 
 	if (postProcess === 'sigmoid') {
+		const scale = alphaLogit?.scale ?? 1;
+		const bias = alphaLogit?.bias ?? 0;
+		const hasLogit = Boolean(alphaLogit);
 		for (let i = 0; i < len; i++) {
 			const v = raw[i] ?? 0;
 			if (!Number.isFinite(v)) {
 				out[i] = 0;
 				continue;
 			}
-			const clamped = Math.max(-60, Math.min(60, v));
+			const z = hasLogit ? v * scale + bias : v;
+			const clamped = Math.max(-60, Math.min(60, z));
 			out[i] = clamp01(1 / (1 + Math.exp(-clamped)));
+		}
+		if (!hasLogit && alphaLevels && alphaLevels.high > alphaLevels.low) {
+			const span = alphaLevels.high - alphaLevels.low;
+			for (let i = 0; i < len; i++) {
+				out[i] = clamp01(((out[i] ?? 0) - alphaLevels.low) / span);
+			}
 		}
 		return out;
 	}
@@ -307,6 +319,51 @@ export function applyAlphaMaskToRgba(rgba: Uint8Array, alphaMask: Uint8Array): U
 	const npx = Math.min(alphaMask.length, Math.floor(out.length / 4));
 	for (let i = 0; i < npx; i++) {
 		out[i * 4 + 3] = alphaMask[i] ?? 0;
+	}
+	return out;
+}
+
+export interface ConsensusFusionOptions {
+	/** Weight applied to unbiased primary logit (default `0.90`, min-MSE fit vs studio target). */
+	primaryWeight?: number;
+	/** Weight applied to secondary logit (default `0.20`; sum `1.10` sharpens soft matte tails). */
+	secondaryWeight?: number;
+	/** Optional logit calibration already applied to `primaryRgba` so fusion inverts it cleanly before pooling. */
+	primaryAlphaLogit?: { scale: number; bias: number };
+}
+
+/**
+ * Fuses two aligned RGBA alpha masks (`primary` = high-recall matting, `secondary` = high-precision refiner)
+ * using a temperature-scaled Bayesian Log-Opinion Pool (Genest & Zidek 1986):
+ * `alpha = sigmoid(w1 * z1 + w2 * z2)`.
+ *
+ * Defaults (`w1 = 0.90`, `w2 = 0.20`) minimize MSE on unbiased `BiRefNet_lite-matting` logits (`z1`,
+ * recall 99.85%) pooled with `BEN2_Base` logits (`z2`, precision 99.65%), avoiding double-biasing
+ * when `primaryAlphaLogit` is provided: keeps wispy edge hair & curls intact while suppressing
+ * secondary false-positive chunks (`(0.01, 0.99) -> 0.038`).
+ */
+export function fuseConsensusMasks(
+	primaryRgba: Uint8Array,
+	secondaryRgba: Uint8Array,
+	options: ConsensusFusionOptions = {},
+): Uint8Array {
+	const out = primaryRgba.slice();
+	const npx = Math.floor(Math.min(primaryRgba.length, secondaryRgba.length) / 4);
+	const w1 = options.primaryWeight ?? 0.9;
+	const w2 = options.secondaryWeight ?? 0.2;
+	const pLogit = options.primaryAlphaLogit;
+	const pScale = pLogit && pLogit.scale > 0 ? pLogit.scale : 1;
+	const pBias = pLogit ? pLogit.bias : 0;
+	const eps = 1e-4;
+	const maxLogit = 1 - eps;
+	for (let i = 0; i < npx; i++) {
+		const off = i * 4 + 3;
+		const a = Math.max(eps, Math.min(maxLogit, (primaryRgba[off] ?? 0) / 255));
+		const b = Math.max(eps, Math.min(maxLogit, (secondaryRgba[off] ?? 0) / 255));
+		const z1 = (Math.log(a / (1 - a)) - pBias) / pScale;
+		const z2 = Math.log(b / (1 - b));
+		const z = Math.max(-60, Math.min(60, w1 * z1 + w2 * z2));
+		out[off] = Math.round(clamp01(1 / (1 + Math.exp(-z))) * 255);
 	}
 	return out;
 }

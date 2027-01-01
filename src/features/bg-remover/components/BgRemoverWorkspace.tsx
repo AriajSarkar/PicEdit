@@ -168,8 +168,10 @@ export function BgRemoverWorkspace() {
 	const showLiteAiFallback =
 		Boolean(lastError) &&
 		(lastResolvedMode === 'birefnet_lite' ||
+			lastResolvedMode === 'studio' ||
 			Boolean(lastWebGpuError) ||
-			model === 'birefnet_lite');
+			model === 'birefnet_lite' ||
+			model === 'studio');
 	const outputWidth = state.compressionEnabled
 		? Math.round((state.width || state.originalWidth) * state.compressionScale)
 		: state.width || state.originalWidth;

@@ -1,21 +1,22 @@
 import type { Metadata, Viewport } from 'next';
-import { Outfit, Fira_Code } from 'next/font/google';
+import localFont from 'next/font/local';
 import { DiagnosticsShortcut } from '@/components/DiagnosticsShortcut';
 import { BASE_PATH, SITE_URL } from '@/lib/siteUrl';
 import './globals.css';
 
-const outfit = Outfit({
+const outfit = localFont({
+	src: './fonts/outfit-latin.woff2',
 	variable: '--font-outfit',
-	subsets: ['latin'],
-	weight: ['400', '500', '600', '700'],
+	weight: '100 900',
 	display: 'swap',
 });
 
-const firaCode = Fira_Code({
+const firaCode = localFont({
+	src: './fonts/fira-code-latin.woff2',
 	variable: '--font-fira-code',
-	subsets: ['latin'],
-	weight: ['400', '500'],
+	weight: '300 700',
 	display: 'swap',
+	preload: false,
 });
 
 const siteUrl = SITE_URL;

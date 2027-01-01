@@ -58,7 +58,16 @@ describe('MODEL_REGISTRY integrity & licensing', () => {
 		expect(mobile.url).toBe(
 			`https://huggingface.co/${mobile.repo}/resolve/${mobile.revision}/${mobile.filePath}`,
 		);
-		expect(mobile.sizeBytes).toBe(98_580_996);
+		expect(mobile.sizeBytes).toBe(94_452_639);
+		expect(desktop.alphaLevels).toEqual({ low: 8 / 255, high: 247 / 255 });
+		expect(mobile.alphaLevels).toEqual({ low: 8 / 255, high: 247 / 255 });
+		expect(desktop.alphaLogit).toEqual({ scale: 1.5, bias: -0.5 });
+		expect(mobile.alphaLogit).toEqual({ scale: 1.5, bias: -0.5 });
+		expect(MODEL_REGISTRY.u2netp.alphaLevels).toBeUndefined();
+		expect(MODEL_REGISTRY.modnet.alphaLevels).toBeUndefined();
+		expect(MODEL_REGISTRY.ben2.alphaLevels).toBeUndefined();
+		expect(MODEL_REGISTRY.ben2.postProcess).toBe('clamp-01');
+		expect(MODEL_REGISTRY.ben2.webGpuRecommended).toBe(true);
 		expect(isPermissiveLicense(mobile.license)).toBe(true);
 		expect(getModelCacheKey('birefnet_lite', true)).not.toBe(
 			getModelCacheKey('birefnet_lite', false),
@@ -70,8 +79,9 @@ describe('MODEL_REGISTRY integrity & licensing', () => {
 		for (const repo of repos) {
 			expect(repo).not.toContain('rmbg');
 			expect(repo).not.toContain('isnet');
-			expect(repo).not.toContain('ben2');
 		}
+		// PramaLLC/BEN2 is explicitly MIT-licensed and permitted for Studio Mix consensus matting.
+		expect(MODEL_REGISTRY.ben2.license).toBe('MIT');
 	});
 
 	test('computes fixed and dynamic tensor dimensions accurately', () => {

@@ -28,6 +28,9 @@ respective upstream licenses:
 
 - `public/coi-serviceworker.js` — based on coi-serviceworker v0.1.7 by
   Guido Zuidhof (MIT License).
+- Self-hosted fonts (`src/app/fonts/outfit-latin.woff2`,
+  `src/app/fonts/fira-code-latin.woff2`) — Outfit and Fira Code (SIL Open Font
+  License 1.1).
 - Frontend & runtime dependencies — see `package.json` / `bun.lock` (Next.js,
   React, Tailwind CSS, Motion, ONNX Runtime Web, and others under
   MIT / Apache-2.0 / BSD licenses).
@@ -47,10 +50,12 @@ Hugging Face using pinned commit revisions and SHA-256 verification:
   `xuebinqin/U-2-Net`) — Apache-2.0 License.
 - `MODNet` (`Xenova/modnet`, quantized portrait matting export of
   `ZHKKKe/MODNet`) — Apache-2.0 License.
-- `BiRefNet_lite` (`wonfy/BiRefNet_lite-ONNX-webgpu`, WebGPU-rewritten
-  1024px FP16 export of `ZhengPeng7/BiRefNet_lite`, desktop) — MIT License.
-- `BiRefNet_lite` (`dayfolie/birefnet-lite-512-webgpu`, WebGPU-rewritten
-  512px FP16 export of `ZhengPeng7/BiRefNet_lite`, mobile) — MIT License.
+- `BiRefNet_lite-matting` (`Ariaj/birefnet-lite-matting-webgpu`, WebGPU-rewritten
+  1024px desktop & 512px mobile FP16 exports of
+  `ZhengPeng7/BiRefNet_lite-matting`) — MIT License.
+- `BEN2` (`Ariaj/ben2-base-webgpu`, WebGPU-clean FP16 rewrite of
+  `PramaLLC/BEN2` `BEN2_Base.onnx`, used inside opt-in Studio Mix consensus
+  matting alongside `BiRefNet_lite-matting`) — MIT License.
 
 All prior AGPL-3.0 runtime code (`@imgly/background-removal`) and unused
 `@huggingface/transformers` (which pulled in `onnxruntime-node`) have been

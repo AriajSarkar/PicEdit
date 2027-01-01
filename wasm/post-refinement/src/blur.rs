@@ -70,13 +70,9 @@ pub fn box_blur_separable(alpha: &[f32], w: usize, h: usize, radius: usize) -> V
     output
 }
 
-/// Three-pass separable box blur approximating a Gaussian kernel without single-pass box ringing.
+/// Multi-pass separable box blur approximating a Gaussian kernel whose total support
+/// stays within `±radius` pixels (avoiding the 3.8x over-blur of scaling each pass by `0.58 * radius`).
 #[must_use]
-#[allow(
-    clippy::cast_precision_loss,
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss
-)]
 pub fn gaussian_blur_3pass(alpha: &[f32], w: usize, h: usize, radius: usize) -> Vec<f32> {
     let Some(npx) = w.checked_mul(h) else {
         return Vec::new();
@@ -88,10 +84,16 @@ pub fn gaussian_blur_3pass(alpha: &[f32], w: usize, h: usize, radius: usize) -> 
         return alpha.iter().map(|&v| v.clamp(0.0, 1.0)).collect();
     }
 
-    let pass_r = (radius as f32 * 0.58).round().max(1.0) as usize;
-    let mut cur = box_blur_separable(alpha, w, h, pass_r);
-    cur = box_blur_separable(&cur, w, h, pass_r);
-    box_blur_separable(&cur, w, h, pass_r)
+    let r1 = radius / 3;
+    let r2 = (radius - r1) / 2;
+    let r3 = radius - r1 - r2;
+    let mut cur = alpha.to_vec();
+    for pass_r in [r1, r2, r3] {
+        if pass_r > 0 {
+            cur = box_blur_separable(&cur, w, h, pass_r);
+        }
+    }
+    cur
 }
 
 /// Feathers `alpha` strictly inside the unknown trimap band (`trimap[i] == 128`),

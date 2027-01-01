@@ -4,6 +4,7 @@
 // ═══════════════════════════════════════════════════════════════════
 
 import {
+	MODE_INFO,
 	MODEL_INFO,
 	ORT_RUNTIME_INFO,
 	type BackdropAnalysis,
@@ -36,9 +37,10 @@ const VALID_MODES = new Set<RemovalMode>([
 	'u2netp',
 	'modnet',
 	'birefnet_lite',
+	'studio',
 ]);
 const VALID_BACKDROPS = new Set<PreviewBackdrop>(['checker', 'black', 'white', 'red']);
-const LEGACY_MODE_MAP: Readonly<Record<string, ModelType>> = {
+const LEGACY_MODE_MAP: Readonly<Record<string, RemovalMode>> = {
 	isnet_quint8: 'u2netp',
 	isnet_fp16: 'modnet',
 	isnet: 'birefnet_lite',
@@ -139,7 +141,7 @@ export function pickAutoAiModel(
 	webGpuAvailable: boolean,
 	cachedModes: Partial<Record<ModelType, boolean>>,
 	portraitHint = false,
-): ModelType {
+): Exclude<ModelType, 'ben2'> {
 	if (webGpuAvailable && cachedModes.birefnet_lite) return 'birefnet_lite';
 	if (portraitHint && cachedModes.modnet) return 'modnet';
 	if (cachedModes.modnet) return 'modnet';
@@ -153,6 +155,10 @@ export function formatAutoDecision(resolvedMode: ResolvedRemovalMode): string {
 	}
 	if (resolvedMode === 'instant') {
 		return 'Auto → Instant (studio/chroma backdrop · 0 MB)';
+	}
+	if (resolvedMode === 'studio') {
+		const meta = MODE_INFO.studio;
+		return `Auto → ${meta.name} (photo backdrop · ${meta.size})`;
 	}
 	const meta = MODEL_INFO[resolvedMode];
 	return `Auto → ${meta.name} (photo backdrop · ${meta.size})`;
@@ -217,9 +223,14 @@ export function sanitizeBgProcessingPrefs(
  */
 export function isModelCachedInMeta(
 	entries: readonly CacheMetaEntry[],
-	mode: RemovalMode,
+	mode: RemovalMode | ModelType,
 ): boolean {
 	if (mode === 'auto' || mode === 'soft-alpha' || mode === 'instant') return true;
+	if (mode === 'studio') {
+		return (
+			isModelCachedInMeta(entries, 'birefnet_lite') && isModelCachedInMeta(entries, 'ben2')
+		);
+	}
 	const expectedKey = getModelCacheKey(mode);
 	const expectedSize = getModelSpec(mode).sizeBytes;
 	return entries.some((entry) => entry.key === expectedKey && entry.size === expectedSize);
@@ -232,6 +243,11 @@ export function formatModeDownloadHint(
 ): string {
 	if (mode === 'auto') return '0 MB local (uses AI only for complex photos)';
 	if (mode === 'soft-alpha' || mode === 'instant') return '0 MB · Instant local';
+	if (mode === 'studio') {
+		const meta = MODE_INFO.studio;
+		if (cached) return `Cached locally · ${meta.license}`;
+		return `${meta.size} (${meta.license}) + ${ORT_RUNTIME_INFO[device].size} runtime`;
+	}
 	const meta = MODEL_INFO[mode];
 	if (cached) return `Cached locally · ${meta.license}`;
 	return `${meta.size} (${meta.license}) + ${ORT_RUNTIME_INFO[device].size} runtime`;

@@ -34,7 +34,7 @@ import {
 	WebGpuRuntimeError,
 } from '@/features/bg-remover/lib/inferenceClient';
 import { getModelSpec, type ModelExecutionProvider } from '@/features/bg-remover/lib/modelRegistry';
-import { computeWorkingDimensions } from '@/features/bg-remover/lib/ortTensor';
+import { computeWorkingDimensions, fuseConsensusMasks } from '@/features/bg-remover/lib/ortTensor';
 import {
 	dataUrlToImageData,
 	blobToImageData,
@@ -72,6 +72,7 @@ const INITIAL_CACHE_MAP: Record<RemovalMode, boolean> = {
 	u2netp: false,
 	modnet: false,
 	birefnet_lite: false,
+	studio: false,
 };
 
 const MAX_NATIVE_SIDE_DESKTOP = 4096;
@@ -101,14 +102,17 @@ function toPostV2Options(
 	isLocalZeroMb: boolean,
 	resolvedMode?: RemovalMode,
 ) {
-	// High-res mattes (`birefnet_lite`, `modnet`) and Tier-0 cutouts already have crisp edges;
-	// applying a wide guided filter (e.g. legacy saved r=8) smears white halos across low-contrast boundaries.
+	// High-res neural mattes (`birefnet_lite`, `modnet`) and Tier-0 cutouts already have crisp edges;
+	// keep wide guided filtering and heuristic shared matting off high-res mattes so hair/bokeh never smears.
 	const needsCoarseSnap = resolvedMode === 'u2netp';
-	const guideRadius = refinement.hardEdgeLogo
-		? 2
-		: !isLocalZeroMb && needsCoarseSnap
-			? Math.min(refinement.guideRadius > 0 ? refinement.guideRadius : 3, 3)
-			: 0;
+	const isHighResUltra =
+		!isLocalZeroMb && (resolvedMode === 'birefnet_lite' || resolvedMode === 'studio');
+	const guideRadius =
+		refinement.hardEdgeLogo && (isLocalZeroMb || needsCoarseSnap)
+			? 2
+			: !isLocalZeroMb && needsCoarseSnap
+				? Math.min(refinement.guideRadius > 0 ? refinement.guideRadius : 3, 3)
+				: 0;
 	return {
 		enabled: true,
 		guideRadius,
@@ -118,7 +122,7 @@ function toPostV2Options(
 		decontamStrength: refinement.decontamStrength,
 		hardEdgeLogo: refinement.hardEdgeLogo,
 		edgeThreshold: refinement.edgeThreshold,
-		useSharedMatting: refinement.useSharedMatting,
+		useSharedMatting: isHighResUltra ? false : refinement.useSharedMatting,
 		preserveRgb: isLocalZeroMb,
 	};
 }
@@ -186,6 +190,12 @@ export function useBackgroundRemoval() {
 	const [lastError, setLastError] = useState<string | null>(null);
 
 	const cachedModesRef = useRef<Record<RemovalMode, boolean>>(INITIAL_CACHE_MAP);
+	const cachedModelsRef = useRef<Record<ModelType, boolean>>({
+		u2netp: false,
+		modnet: false,
+		birefnet_lite: false,
+		ben2: false,
+	});
 	const cacheStatusHydratedRef = useRef(false);
 	const webGpuStatusRef = useRef<WebGpuStatus>('checking');
 	const webGpuRuntimeFailedRef = useRef(false);
@@ -239,9 +249,13 @@ export function useBackgroundRemoval() {
 				auto: true,
 				'soft-alpha': true,
 				instant: true,
-				...map,
+				u2netp: map.u2netp,
+				modnet: map.modnet,
+				birefnet_lite: map.birefnet_lite,
+				studio: map.birefnet_lite && map.ben2,
 			};
 			cacheStatusHydratedRef.current = true;
+			cachedModelsRef.current = map;
 			cachedModesRef.current = next;
 			setCachedModes(next);
 		} catch {
@@ -264,7 +278,11 @@ export function useBackgroundRemoval() {
 	const preloadModel = useCallback(
 		async (mode: RemovalMode): Promise<boolean> => {
 			if (mode === 'auto' || mode === 'soft-alpha' || mode === 'instant') return true;
-			const ok = await preloadStoredModel(mode);
+			const ok =
+				mode === 'studio'
+					? (await preloadStoredModel('birefnet_lite')) &&
+						(await preloadStoredModel('ben2'))
+					: await preloadStoredModel(mode);
 			await refreshCacheStatus();
 			return ok;
 		},
@@ -287,7 +305,7 @@ export function useBackgroundRemoval() {
 			webGpuFallbackReason?: string;
 		}> => {
 			const cacheHydrated = cacheStatusHydratedRef.current;
-			const alreadyCached = cacheHydrated && cachedModesRef.current[model];
+			const alreadyCached = cacheHydrated && cachedModelsRef.current[model];
 			const meta = MODEL_INFO[model];
 			const spec = getModelSpec(model);
 			const webGpuAvailable =
@@ -453,7 +471,8 @@ export function useBackgroundRemoval() {
 			const refinementCfg = options?.refinement ?? DEFAULT_REFINEMENT_CONFIG;
 			const lockMask = options?.lockMask ?? null;
 			const forceRetryGpu = Boolean(options?.forceRetryGpu);
-			const shouldResetWebGpuFailure = forceRetryGpu || mode === 'birefnet_lite';
+			const shouldResetWebGpuFailure =
+				forceRetryGpu || mode === 'birefnet_lite' || mode === 'studio';
 			let activeMode: ResolvedRemovalMode | null = null;
 			let inferenceStarted = false;
 			setLastError(null);
@@ -515,12 +534,13 @@ export function useBackgroundRemoval() {
 					autoDecision = formatAutoDecision(effectiveMode);
 					setLastAutoDecision(autoDecision);
 					setLastResolvedMode(effectiveMode);
-				} else if (mode === 'birefnet_lite') {
+				} else if (mode === 'birefnet_lite' || mode === 'studio') {
 					const webGpuAvailable =
 						device === 'gpu' ? await resolveWebGpuAvailable(forceRetryGpu) : false;
 					if (!webGpuAvailable) {
 						effectiveMode = cachedModesRef.current.modnet ? 'modnet' : 'u2netp';
-						autoDecision = `Ultra requires WebGPU — switched to ${formatAutoDecision(effectiveMode).replace(/^Auto → /, '')}`;
+						const modeLabel = mode === 'studio' ? 'Studio Mix' : 'Ultra';
+						autoDecision = `${modeLabel} requires WebGPU — switched to ${formatAutoDecision(effectiveMode).replace(/^Auto → /, '')}`;
 						setLastAutoDecision(autoDecision);
 						setLastResolvedMode(effectiveMode);
 					} else {
@@ -636,22 +656,95 @@ export function useBackgroundRemoval() {
 
 				if (cancelledRef.current || myRunId !== runIdRef.current) return null;
 
-				const {
-					maskRgba: rawMask,
-					executionProvider,
-					webGpuFallbackReason,
-				} = await runAiInference(
-					inputForAi,
-					device,
-					effectiveMode,
-					myRunId,
-					controller.signal,
-					t0,
-					forceRetryGpu,
-					() => {
-						inferenceStarted = true;
-					},
-				);
+				let rawMask: RgbaBuffer;
+				let executionProvider: ModelExecutionProvider;
+				let webGpuFallbackReason: string | undefined;
+				if (effectiveMode === 'studio') {
+					const primary = await runAiInference(
+						inputForAi,
+						device,
+						'birefnet_lite',
+						myRunId,
+						controller.signal,
+						t0,
+						forceRetryGpu,
+						() => {
+							inferenceStarted = true;
+						},
+					);
+					if (cancelledRef.current || myRunId !== runIdRef.current) return null;
+					rawMask = primary.maskRgba;
+					executionProvider = primary.executionProvider;
+					webGpuFallbackReason = primary.webGpuFallbackReason;
+
+					try {
+						const secondary = await runAiInference(
+							inputForAi,
+							device,
+							'ben2',
+							myRunId,
+							controller.signal,
+							t0,
+							false,
+							() => {
+								inferenceStarted = true;
+							},
+						);
+						if (cancelledRef.current || myRunId !== runIdRef.current) return null;
+						const alignedSecondary =
+							secondary.maskRgba.width === primary.maskRgba.width &&
+							secondary.maskRgba.height === primary.maskRgba.height
+								? secondary.maskRgba
+								: upsampleMaskToSize(
+										secondary.maskRgba,
+										primary.maskRgba.width,
+										primary.maskRgba.height,
+									);
+						const primaryLogit = getModelSpec('birefnet_lite').alphaLogit;
+						rawMask = {
+							data: fuseConsensusMasks(
+								primary.maskRgba.data,
+								alignedSecondary.data,
+								primaryLogit ? { primaryAlphaLogit: primaryLogit } : undefined,
+							),
+							width: primary.maskRgba.width,
+							height: primary.maskRgba.height,
+						};
+						webGpuFallbackReason =
+							secondary.webGpuFallbackReason ?? webGpuFallbackReason;
+					} catch (mixErr) {
+						if (
+							cancelledRef.current ||
+							myRunId !== runIdRef.current ||
+							isAbortError(mixErr)
+						) {
+							throw mixErr;
+						}
+						const mixMsg =
+							mixErr instanceof Error ? mixErr.message : 'BEN2 refiner failed';
+						console.warn(
+							'[bg-remover] Studio Mix BEN2 pass failed, keeping BiRefNet-lite result:',
+							mixErr,
+						);
+						webGpuFallbackReason = `BEN2 refiner unavailable (showing Ultra AI result): ${mixMsg}`;
+					}
+				} else {
+					const single = await runAiInference(
+						inputForAi,
+						device,
+						effectiveMode,
+						myRunId,
+						controller.signal,
+						t0,
+						forceRetryGpu,
+						() => {
+							inferenceStarted = true;
+						},
+					);
+					rawMask = single.maskRgba;
+					executionProvider = single.executionProvider;
+					webGpuFallbackReason = single.webGpuFallbackReason;
+				}
 				setLastExecutionProvider(executionProvider);
 				if (webGpuFallbackReason) {
 					webGpuRuntimeFailedRef.current = true;
@@ -718,7 +811,8 @@ export function useBackgroundRemoval() {
 				console.error('[bg-remover] processing failed:', error);
 				if (
 					error instanceof WebGpuRuntimeError ||
-					(inferenceStarted && activeMode === 'birefnet_lite')
+					(inferenceStarted &&
+						(activeMode === 'birefnet_lite' || activeMode === 'studio'))
 				) {
 					webGpuRuntimeFailedRef.current = true;
 					setWebGpuRuntimeFailed(true);

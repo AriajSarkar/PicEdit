@@ -32,7 +32,7 @@ export interface EnsureModelOptions {
 	fetchImpl?: typeof fetch;
 }
 
-const PROGRESS_THROTTLE_MS = 60;
+const PROGRESS_THROTTLE_MS = 200;
 const MODEL_CACHE_DB_NAME = 'bg-remover-cache';
 const MODEL_CACHE_DB_VERSION = 2;
 const MODEL_STORE_NAME = 'models';
@@ -62,6 +62,7 @@ export async function getCachedModelMap(): Promise<Record<ModelType, boolean>> {
 		u2netp: isModelCachedInMeta(entries, 'u2netp'),
 		modnet: isModelCachedInMeta(entries, 'modnet'),
 		birefnet_lite: isModelCachedInMeta(entries, 'birefnet_lite'),
+		ben2: isModelCachedInMeta(entries, 'ben2'),
 	};
 }
 

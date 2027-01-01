@@ -5,6 +5,7 @@ import {
 	bilinearUpsampleMask,
 	computeWorkingDimensions,
 	float16BitsToNumber,
+	fuseConsensusMasks,
 	MAX_WORKING_SIDE_DESKTOP,
 	MAX_WORKING_SIDE_MOBILE,
 	normalizeOutputMask,
@@ -89,6 +90,48 @@ describe('ORT tensor preprocessing & postprocessing math', () => {
 		expect(sig[1]).toBeCloseTo(0.5, 5);
 		expect(sig[2]).toBeCloseTo(1, 5);
 		expect(sig[3]).toBeCloseTo(0, 5);
+
+		const leveled = normalizeOutputMask(new Float32Array([-4, 0, 4]), 'sigmoid', {
+			low: 8 / 255,
+			high: 247 / 255,
+		});
+		expect(leveled[0]).toBe(0);
+		expect(leveled[1]).toBeCloseTo(0.5, 4);
+		expect(leveled[2]).toBe(1);
+
+		const logitCal = normalizeOutputMask(new Float32Array([0, 1]), 'sigmoid', undefined, {
+			scale: 1.5,
+			bias: -0.5,
+		});
+		expect(logitCal[0]).toBeCloseTo(1 / (1 + Math.exp(0.5)), 5);
+		expect(logitCal[1]).toBeCloseTo(1 / (1 + Math.exp(-1.0)), 5);
+	});
+
+	test('fuseConsensusMasks pools unbiased logits to keep fine wisps and cancel false chunks', () => {
+		// px0: agreed solid FG (250, 245) -> high FG (>= 250)
+		// px1: agreed soft wisp (160, 150) -> preserved (~160+)
+		// px2: fine hair wisp primary kept, secondary dropped (153, 2) -> preserved (~105, NOT crushed!)
+		// px3: secondary missed white window chunk (0, 255) -> suppressed (<= 6)
+		const primary = new Uint8Array([
+			10, 20, 30, 250, 40, 50, 60, 160, 70, 80, 90, 153, 100, 110, 120, 0,
+		]);
+		const secondary = new Uint8Array([1, 2, 3, 245, 4, 5, 6, 150, 7, 8, 9, 2, 10, 11, 12, 255]);
+		const fused = fuseConsensusMasks(primary, secondary);
+		expect(fused[3]).toBeGreaterThanOrEqual(249);
+		expect(fused[7]).toBeGreaterThanOrEqual(158);
+		expect(fused[11]).toBeGreaterThanOrEqual(85);
+		expect(fused[11]).toBeLessThanOrEqual(120);
+		expect(fused[15]).toBeLessThanOrEqual(6);
+
+		// Inverting primaryAlphaLogit restores unbiased primary wisps so double-shifting never erodes hair.
+		const unbiased = fuseConsensusMasks(primary, secondary, {
+			primaryAlphaLogit: { scale: 1.5, bias: -0.5 },
+		});
+		expect(unbiased[11]!).toBeGreaterThan(fused[11]!);
+
+		// RGB always comes from primary without mutating input arrays.
+		expect(Array.from(fused.slice(0, 3))).toEqual([10, 20, 30]);
+		expect(primary[11]).toBe(153);
 	});
 
 	test('bilinear upsamples mask and applies alpha without mutating input', () => {

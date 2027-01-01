@@ -332,12 +332,14 @@ export const EdgeRefinementPanel = memo(function EdgeRefinementPanel({
 				<div className="space-y-1 pt-1">
 					<ToggleRow
 						label="Hard Edge / Logo mode"
+						title="Snaps mid-alpha edges for logos and graphics — keep off for hair and portraits"
 						checked={refinement.hardEdgeLogo}
 						disabled={controlsDisabled}
 						onChange={(hardEdgeLogo) => onRefinementChange({ hardEdgeLogo })}
 					/>
 					<ToggleRow
-						label="Shared Matting (hair detail)"
+						label="Shared Matting (coarse masks)"
+						title="Legacy 3-sample color heuristic for coarse masks (auto-bypassed on Ultra AI so neural hair mattes stay sharp)"
 						checked={refinement.useSharedMatting}
 						disabled={controlsDisabled}
 						onChange={(useSharedMatting) => onRefinementChange({ useSharedMatting })}
@@ -345,6 +347,7 @@ export const EdgeRefinementPanel = memo(function EdgeRefinementPanel({
 					{!isLocalZeroMb && (
 						<ToggleRow
 							label="Low-light pre-enhance (re-run AI)"
+							title="Denoise + CLAHE for dark or noisy photos only — blurs thin hair strands on well-lit portraits"
 							checked={refinement.enablePreProcess}
 							disabled={disabled}
 							onChange={(enablePreProcess) =>
@@ -353,6 +356,15 @@ export const EdgeRefinementPanel = memo(function EdgeRefinementPanel({
 						/>
 					)}
 				</div>
+				{(effectiveMode === 'birefnet_lite' || effectiveMode === 'studio') &&
+					(refinement.featherRadius > 0 ||
+						refinement.hardEdgeLogo ||
+						refinement.enablePreProcess) && (
+						<p className="border-warning/30 bg-warning/10 text-warning rounded-lg border px-2.5 py-1.5 text-[11px] leading-snug">
+							For sharpest hair on Ultra AI / Studio Mix, keep Edge smooth at 0px and
+							turn off Hard Edge and Low-light pre-enhance.
+						</p>
+					)}
 			</div>
 
 			<div className="border-border/70 space-y-3 border-t pt-4">

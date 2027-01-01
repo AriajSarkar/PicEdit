@@ -42,6 +42,7 @@ describe('MODEL_INFO & MODE_INFO honest sizes and licenses', () => {
 			'u2netp',
 			'modnet',
 			'birefnet_lite',
+			'studio',
 		]);
 		expect(MODE_INFO.auto.isAi).toBe(false);
 		expect(MODE_INFO['soft-alpha'].size).toBe('0 MB');
@@ -58,8 +59,8 @@ describe('MODEL_INFO & MODE_INFO honest sizes and licenses', () => {
 		expect(MODEL_INFO.modnet.sizeBytes).toBe(6_632_188);
 		expect(MODEL_INFO.modnet.license).toBe('Apache-2.0');
 
-		expect(MODEL_INFO.birefnet_lite.size).toBe('117.5 MiB');
-		expect(MODEL_INFO.birefnet_lite.sizeBytes).toBe(123_210_389);
+		expect(MODEL_INFO.birefnet_lite.size).toBe('96.6 MiB');
+		expect(MODEL_INFO.birefnet_lite.sizeBytes).toBe(101_269_233);
 		expect(MODEL_INFO.birefnet_lite.license).toBe('MIT');
 		expect(MODEL_INFO.birefnet_lite.webGpuRecommended).toBe(true);
 	});
@@ -75,7 +76,10 @@ describe('MODEL_INFO & MODE_INFO honest sizes and licenses', () => {
 			'4.4 MiB (Apache-2.0) + 14.2 MiB runtime',
 		);
 		expect(formatModeDownloadHint('birefnet_lite', 'gpu', false)).toBe(
-			'117.5 MiB (MIT) + 27.4 MiB runtime',
+			'96.6 MiB (MIT) + 27.4 MiB runtime',
+		);
+		expect(formatModeDownloadHint('studio', 'gpu', false)).toBe(
+			'321 MiB (MIT) + 27.4 MiB runtime',
 		);
 	});
 
@@ -275,8 +279,9 @@ describe('auto backdrop analysis & routing helpers', () => {
 		expect(formatAutoDecision('u2netp')).toBe('Auto → Fast AI (photo backdrop · 4.4 MiB)');
 		expect(formatAutoDecision('modnet')).toBe('Auto → Portrait AI (photo backdrop · 6.3 MiB)');
 		expect(formatAutoDecision('birefnet_lite')).toBe(
-			'Auto → Ultra AI (photo backdrop · 117.5 MiB)',
+			'Auto → Ultra AI (photo backdrop · 96.6 MiB)',
 		);
+		expect(formatAutoDecision('studio')).toBe('Auto → Studio Mix (photo backdrop · 321 MiB)');
 	});
 });
 
@@ -291,6 +296,20 @@ describe('cache detection', () => {
 		expect(isModelCachedInMeta([{ key, size: size - 1 }], 'u2netp')).toBe(false);
 		expect(isModelCachedInMeta([{ key: 'hf:other', size }], 'u2netp')).toBe(false);
 		expect(isModelCachedInMeta([{ key, size }], 'u2netp')).toBe(true);
+		const bKey = getModelCacheKey('birefnet_lite');
+		const bSize = MODEL_REGISTRY.birefnet_lite.sizeBytes;
+		const benKey = getModelCacheKey('ben2');
+		const benSize = MODEL_REGISTRY.ben2.sizeBytes;
+		expect(isModelCachedInMeta([{ key: bKey, size: bSize }], 'studio')).toBe(false);
+		expect(
+			isModelCachedInMeta(
+				[
+					{ key: bKey, size: bSize },
+					{ key: benKey, size: benSize },
+				],
+				'studio',
+			),
+		).toBe(true);
 	});
 });
 

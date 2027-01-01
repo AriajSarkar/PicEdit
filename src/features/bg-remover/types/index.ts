@@ -1,8 +1,15 @@
 export type DeviceType = 'cpu' | 'gpu';
 export type WebGpuStatus = 'checking' | 'available' | 'unavailable';
 export type ModelLicense = 'Apache-2.0' | 'MIT';
-export type ModelType = 'u2netp' | 'modnet' | 'birefnet_lite';
-export type RemovalMode = 'auto' | 'soft-alpha' | 'instant' | ModelType;
+export type ModelType = 'u2netp' | 'modnet' | 'birefnet_lite' | 'ben2';
+export type RemovalMode =
+	| 'auto'
+	| 'soft-alpha'
+	| 'instant'
+	| 'u2netp'
+	| 'modnet'
+	| 'birefnet_lite'
+	| 'studio';
 export type ResolvedRemovalMode = Exclude<RemovalMode, 'auto'>;
 export type SoftAlphaBgMode = 0 | 1 | 2;
 export type BackdropRoute = 0 | 1 | 2;
@@ -248,10 +255,20 @@ export const MODEL_INFO: Record<ModelType, ModelMetadata> = {
 	birefnet_lite: {
 		name: 'Ultra AI',
 		shortName: 'Ultra',
-		size: '117.5 MiB',
-		sizeBytes: 123_210_389,
+		size: '96.6 MiB',
+		sizeBytes: 101_269_233,
 		precision: 'Best (WebGPU)',
-		description: 'BiRefNet-lite FP16 WebGPU matting · MIT (one-time download)',
+		description: 'BiRefNet-lite-matting FP16 WebGPU alpha matting · MIT (one-time download)',
+		license: 'MIT',
+		webGpuRecommended: true,
+	},
+	ben2: {
+		name: 'BEN2',
+		shortName: 'BEN2',
+		size: '224.0 MiB',
+		sizeBytes: 234_827_825,
+		precision: 'Refiner (WebGPU)',
+		description: 'BEN2 Base FP16 WebGPU-clean matting · MIT (used inside Studio Mix)',
 		license: 'MIT',
 		webGpuRecommended: true,
 	},
@@ -301,9 +318,21 @@ export const MODE_INFO: Record<RemovalMode, ModeMetadata> = {
 	u2netp: { ...MODEL_INFO.u2netp, isAi: true },
 	modnet: { ...MODEL_INFO.modnet, isAi: true },
 	birefnet_lite: { ...MODEL_INFO.birefnet_lite, isAi: true },
+	studio: {
+		name: 'Studio Mix',
+		shortName: 'Studio',
+		size: '321 MiB',
+		sizeBytes: MODEL_INFO.birefnet_lite.sizeBytes + MODEL_INFO.ben2.sizeBytes,
+		precision: 'Dual AI',
+		description:
+			'Consensus mix of BiRefNet-lite-matting + BEN2 — razor-sharp hair wisps & clean gaps (WebGPU)',
+		isAi: true,
+		license: 'MIT',
+		webGpuRecommended: true,
+	},
 };
 
-export const MODEL_HIERARCHY: ModelType[] = ['u2netp', 'modnet', 'birefnet_lite'];
+export const MODEL_HIERARCHY: ModelType[] = ['u2netp', 'modnet', 'birefnet_lite', 'ben2'];
 export const MODE_HIERARCHY: RemovalMode[] = [
 	'auto',
 	'soft-alpha',
@@ -311,6 +340,7 @@ export const MODE_HIERARCHY: RemovalMode[] = [
 	'u2netp',
 	'modnet',
 	'birefnet_lite',
+	'studio',
 ];
 
 export const DEFAULT_EDITOR_STATE: EditorState = {

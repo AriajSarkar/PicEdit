@@ -725,6 +725,13 @@ mod tests {
         assert_eq!(choked[12 * w + 12], 1.0);
         assert_eq!(choked[0], 0.0);
         assert_eq!(choked[12 * w + 6], 0.0);
+
+        // Impulse at center with radius=5 must stay strictly zero beyond ±5px (no ±9px over-blur).
+        let mut impulse = vec![0.0f32; 25 * 25];
+        impulse[12 * 25 + 12] = 1.0;
+        let g5 = blur::gaussian_blur_3pass(&impulse, 25, 25, 5);
+        assert!(g5[12 * 25 + 17] > 0.0);
+        assert_eq!(g5[12 * 25 + 18], 0.0);
     }
 
     #[test]

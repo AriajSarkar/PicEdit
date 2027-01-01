@@ -48,10 +48,10 @@ export const ModePicker = memo(function ModePicker({
 	const showCpuModelNotice = showCpuFallback || (showDeviceControls && device === 'cpu');
 	const effectiveDevice: DeviceType = showCpuFallback ? 'cpu' : device;
 	const noticeText = webGpuUnavailable
-		? `WebGPU is unavailable in this browser — using CPU lite models. Open in a WebGPU-enabled browser (Chrome/Edge) for ${MODE_INFO.birefnet_lite.name} (BiRefNet-lite).`
+		? `WebGPU is unavailable in this browser — using CPU lite models. Open in a WebGPU-enabled browser (Chrome/Edge) for ${MODE_INFO.birefnet_lite.name} / ${MODE_INFO.studio.name}.`
 		: runtimeFallback
 			? `WebGPU issue: ${webGpuFallbackReason}`
-			: `CPU mode uses lite models. Switch to GPU for WebGPU-accelerated ${MODE_INFO.birefnet_lite.name} (BiRefNet-lite).`;
+			: `CPU mode uses lite models. Switch to GPU for WebGPU-accelerated ${MODE_INFO.birefnet_lite.name} / ${MODE_INFO.studio.name}.`;
 
 	return (
 		<div
@@ -114,9 +114,12 @@ export const ModePicker = memo(function ModePicker({
 					const requiresWebGpu =
 						Boolean(meta.webGpuRecommended) &&
 						(device === 'cpu' || webGpuStatus === 'unavailable');
-					const sizeLabel = meta.isAi
-						? getModelSpec(id as ModelType, isMobile).sizeLabel
-						: meta.size;
+					const sizeLabel =
+						id === 'studio'
+							? meta.size
+							: meta.isAi
+								? getModelSpec(id as ModelType, isMobile).sizeLabel
+								: meta.size;
 					return (
 						<button
 							type="button"
