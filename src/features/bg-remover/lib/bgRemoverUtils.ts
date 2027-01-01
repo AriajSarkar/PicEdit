@@ -22,7 +22,7 @@ import {
 	type WandConfig,
 	type WebGpuStatus,
 } from '../types';
-import { getModelCacheKey, MODEL_REGISTRY } from './modelRegistry';
+import { getModelCacheKey, getModelSpec } from './modelRegistry';
 
 export interface CacheMetaEntry {
 	key: string;
@@ -221,7 +221,7 @@ export function isModelCachedInMeta(
 ): boolean {
 	if (mode === 'auto' || mode === 'soft-alpha' || mode === 'instant') return true;
 	const expectedKey = getModelCacheKey(mode);
-	const expectedSize = MODEL_REGISTRY[mode].sizeBytes;
+	const expectedSize = getModelSpec(mode).sizeBytes;
 	return entries.some((entry) => entry.key === expectedKey && entry.size === expectedSize);
 }
 

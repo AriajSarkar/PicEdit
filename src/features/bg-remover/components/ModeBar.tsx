@@ -1,14 +1,21 @@
 'use client';
 
-import { memo } from 'react';
+import { memo, useSyncExternalStore } from 'react';
 import {
 	MODE_HIERARCHY,
 	MODE_INFO,
 	type DeviceType,
+	type ModelType,
 	type RemovalMode,
 	type WebGpuStatus,
 } from '@/features/bg-remover/types';
-import type { ModelExecutionProvider } from '@/features/bg-remover/lib/modelRegistry';
+import {
+	getModelSpec,
+	isMobileModelTarget,
+	type ModelExecutionProvider,
+} from '@/features/bg-remover/lib/modelRegistry';
+
+const subscribeNoop = () => () => {};
 
 interface ModeBarProps {
 	mode: RemovalMode;
@@ -35,6 +42,7 @@ export const ModeBar = memo(function ModeBar({
 	autoDecision = null,
 	disabled = false,
 }: ModeBarProps) {
+	const isMobile = useSyncExternalStore(subscribeNoop, isMobileModelTarget, () => false);
 	const isAi = MODE_INFO[mode].isAi;
 	const showDeviceControls = isAi || mode === 'auto';
 	const webGpuUnavailable =
@@ -85,6 +93,9 @@ export const ModeBar = memo(function ModeBar({
 							Boolean(meta.webGpuRecommended) &&
 							(device === 'cpu' || webGpuStatus === 'unavailable');
 						const licensePart = meta.license ? ` · ${meta.license}` : '';
+						const sizeLabel = meta.isAi
+							? getModelSpec(id as ModelType, isMobile).sizeLabel
+							: meta.size;
 						return (
 							<button
 								type="button"
@@ -95,7 +106,7 @@ export const ModeBar = memo(function ModeBar({
 								title={
 									requiresWebGpu
 										? `${meta.name} requires WebGPU — unavailable in this browser/GPU setup`
-										: `${meta.name} · ${meta.size}${licensePart}${cached ? ' (cached)' : ''} — ${meta.description}`
+										: `${meta.name} · ${sizeLabel}${licensePart}${cached ? ' (cached)' : ''} — ${meta.description}`
 								}
 								className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors disabled:cursor-not-allowed disabled:opacity-45 sm:min-h-8 sm:px-3 ${
 									active
@@ -108,7 +119,7 @@ export const ModeBar = memo(function ModeBar({
 									<span
 										className={`font-mono text-[10px] font-medium ${active ? 'text-white/85' : 'text-secondary'}`}
 									>
-										{requiresWebGpu ? 'WebGPU' : meta.size}
+										{requiresWebGpu ? 'WebGPU' : sizeLabel}
 									</span>
 								)}
 								{cached && !requiresWebGpu && <span aria-label="Cached">✓</span>}

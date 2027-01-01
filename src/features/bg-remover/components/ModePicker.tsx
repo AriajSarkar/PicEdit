@@ -1,15 +1,19 @@
 'use client';
 
-import { memo } from 'react';
+import { memo, useSyncExternalStore } from 'react';
 import {
 	MODE_HIERARCHY,
 	MODE_INFO,
 	ORT_RUNTIME_NOTE,
 	type DeviceType,
+	type ModelType,
 	type RemovalMode,
 	type WebGpuStatus,
 } from '@/features/bg-remover/types';
 import { formatModeDownloadHint } from '@/features/bg-remover/lib/bgRemoverUtils';
+import { getModelSpec, isMobileModelTarget } from '@/features/bg-remover/lib/modelRegistry';
+
+const subscribeNoop = () => () => {};
 
 interface ModePickerProps {
 	mode: RemovalMode;
@@ -34,6 +38,7 @@ export const ModePicker = memo(function ModePicker({
 	disabled = false,
 	compact = false,
 }: ModePickerProps) {
+	const isMobile = useSyncExternalStore(subscribeNoop, isMobileModelTarget, () => false);
 	const selectedMeta = MODE_INFO[mode];
 	const showDeviceControls = selectedMeta.isAi || mode === 'auto';
 	const webGpuUnavailable =
@@ -109,6 +114,9 @@ export const ModePicker = memo(function ModePicker({
 					const requiresWebGpu =
 						Boolean(meta.webGpuRecommended) &&
 						(device === 'cpu' || webGpuStatus === 'unavailable');
+					const sizeLabel = meta.isAi
+						? getModelSpec(id as ModelType, isMobile).sizeLabel
+						: meta.size;
 					return (
 						<button
 							type="button"
@@ -148,7 +156,7 @@ export const ModePicker = memo(function ModePicker({
 									: meta.isAi
 										? requiresWebGpu
 											? 'WebGPU only'
-											: `${meta.size}${meta.license ? ` · ${meta.license}` : ''}`
+											: `${sizeLabel}${meta.license ? ` · ${meta.license}` : ''}`
 										: `${meta.size} · Local`}
 							</span>
 						</button>

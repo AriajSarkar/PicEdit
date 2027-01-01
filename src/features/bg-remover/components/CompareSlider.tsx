@@ -80,7 +80,8 @@ export const CompareSlider = memo(function CompareSlider({
 		const dy = (ch - dh) / 2;
 
 		ctx.clearRect(0, 0, cw, ch);
-		ctx.drawImage(procBmp, 0, 0, nw, nh, dx, dy, dw, dh);
+		// Use each bitmap's own dimensions as the source rect (mobile/4K cutouts are scaled below original).
+		ctx.drawImage(procBmp, 0, 0, procBmp.width, procBmp.height, dx, dy, dw, dh);
 
 		if (activeToolRef.current !== 'none') {
 			return;
@@ -92,7 +93,7 @@ export const CompareSlider = memo(function CompareSlider({
 			ctx.beginPath();
 			ctx.rect(dx, dy, splitX - dx, dh);
 			ctx.clip();
-			ctx.drawImage(origBmp, 0, 0, nw, nh, dx, dy, dw, dh);
+			ctx.drawImage(origBmp, 0, 0, origBmp.width, origBmp.height, dx, dy, dw, dh);
 			ctx.restore();
 		}
 
@@ -132,8 +133,16 @@ export const CompareSlider = memo(function CompareSlider({
 				processedBmpRef.current?.close();
 				originalBmpRef.current = origBmp;
 				processedBmpRef.current = procBmp;
-				naturalW.current = origBmp.width;
-				naturalH.current = origBmp.height;
+				// Match processed buffer dims so Keep/Erase/Wand coordinates align 1:1 on scaled mobile/4K runs.
+				naturalW.current = procBmp.width;
+				naturalH.current = procBmp.height;
+				if (containerRef.current && procBmp.width > 0 && procBmp.height > 0) {
+					const clampedRatio = Math.max(
+						0.65,
+						Math.min(1.8, procBmp.width / procBmp.height),
+					);
+					containerRef.current.style.aspectRatio = String(clampedRatio);
+				}
 				draw();
 			})
 			.catch(() => {
@@ -319,7 +328,7 @@ export const CompareSlider = memo(function CompareSlider({
 	return (
 		<div
 			ref={containerRef}
-			className={`${backdrop === 'checker' ? 'checkerboard' : ''} ${cursorClass} relative aspect-4/3 w-full overflow-hidden rounded-t-2xl select-none sm:aspect-video lg:aspect-auto lg:h-[clamp(360px,calc(100dvh-17rem),720px)] lg:max-h-[72dvh]`}
+			className={`${backdrop === 'checker' ? 'checkerboard' : ''} ${cursorClass} relative aspect-4/3 max-h-[70dvh] w-full overflow-hidden rounded-t-2xl select-none lg:aspect-auto lg:h-[clamp(360px,calc(100dvh-17rem),720px)] lg:max-h-[72dvh]`}
 			style={{
 				touchAction: 'none',
 				backgroundColor: activeBgStyle || undefined,

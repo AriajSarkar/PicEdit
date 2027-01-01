@@ -3,11 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePersistedConfig } from '@/hooks/usePersistedConfig';
 import {
-	useScannerCamera,
-	type CameraStatus,
-} from '@/features/img-converter/hooks/useScannerCamera';
-import {
-	captureVideoFrameBlob,
 	decodeBlobToRgba,
 	decodeFileToBoundedBlob,
 	rotateImageBlobCW,
@@ -36,8 +31,6 @@ import {
 	initScannerWorker,
 	terminateScannerWorker,
 } from '@/features/img-converter/lib/scannerWorkerBridge';
-
-export type { CameraStatus };
 
 export interface DraftSource {
 	editingPageId: string | null;
@@ -84,9 +77,6 @@ export function useDocScanner({ open, onComplete, onClose }: UseDocScannerOption
 	const [isEnhancing, setIsEnhancing] = useState(false);
 	const [busyMessage, setBusyMessage] = useState('');
 	const [error, setError] = useState<string | null>(null);
-	const handleCameraError = useCallback((message: string) => setError(message), []);
-	const { cameraStatus, torchSupported, torchOn, startCamera, stopCamera, toggleTorch } =
-		useScannerCamera(handleCameraError);
 
 	const idCounterRef = useRef(0);
 	const pagesRef = useRef<ScanPage[]>(pages);
@@ -111,7 +101,6 @@ export function useDocScanner({ open, onComplete, onClose }: UseDocScannerOption
 		enhanceSeqRef.current += 1;
 		abortRef.current?.abort();
 		abortRef.current = null;
-		stopCamera();
 		for (const p of pagesRef.current) revokePageUrls(p);
 		if (draftRef.current) revokeUrl(draftRef.current.url);
 		if (
@@ -129,7 +118,7 @@ export function useDocScanner({ open, onComplete, onClose }: UseDocScannerOption
 		setIsEnhancing(false);
 		setBusyMessage('');
 		setError(null);
-	}, [stopCamera]);
+	}, []);
 
 	useEffect(() => {
 		if (open) {
@@ -148,88 +137,51 @@ export function useDocScanner({ open, onComplete, onClose }: UseDocScannerOption
 		[resetSession],
 	);
 
-	const openDraftForBlob = useCallback(
-		async (
-			blob: Blob,
-			width: number,
-			height: number,
-			prefillQuad?: Quad | null,
-			prefillScore?: number,
-			prefillValid?: boolean,
-		) => {
-			stopCamera();
-			setError(null);
-			if (draftRef.current) revokeUrl(draftRef.current.url);
-			const url = URL.createObjectURL(blob);
+	const openDraftForBlob = useCallback(async (blob: Blob, width: number, height: number) => {
+		setError(null);
+		if (draftRef.current) revokeUrl(draftRef.current.url);
+		const url = URL.createObjectURL(blob);
 
-			let corners: Quad = prefillQuad ?? FULL_QUAD;
-			let detectionScore = prefillScore ?? 0;
-			let detectionValid = prefillValid ?? false;
+		let corners: Quad = FULL_QUAD;
+		let detectionScore = 0;
+		let detectionValid = false;
 
-			if (!prefillQuad) {
-				setIsBusy(true);
-				setBusyMessage('Detecting document edges…');
-				try {
-					const frame = await decodeBlobToRgba(blob, 800);
-					const det: DetectionResult = await detectDocumentInWorker(
-						frame.rgba,
-						frame.width,
-						frame.height,
-						true,
-					);
-					if (det.found && det.quad) {
-						corners = det.quad;
-						detectionScore = det.score;
-						detectionValid = det.isValid;
-					}
-				} catch {
-					// Keep FULL_QUAD so the user can adjust manually.
-				} finally {
-					setIsBusy(false);
-					setBusyMessage('');
-				}
+		setIsBusy(true);
+		setBusyMessage('Detecting document edges…');
+		try {
+			const frame = await decodeBlobToRgba(blob, 800);
+			const det: DetectionResult = await detectDocumentInWorker(
+				frame.rgba,
+				frame.width,
+				frame.height,
+				true,
+			);
+			if (det.found && det.quad) {
+				corners = det.quad;
+				detectionScore = det.score;
+				detectionValid = det.isValid;
 			}
+		} catch {
+			// Keep FULL_QUAD so the user can adjust manually.
+		} finally {
+			setIsBusy(false);
+			setBusyMessage('');
+		}
 
-			setDraft({
-				editingPageId: null,
-				blob,
-				url,
-				width,
-				height,
-				corners,
-				detectionScore,
-				detectionValid,
-			});
-			setActivePage(null);
-			warpedCacheRef.current = null;
-			setStep('adjust');
-		},
-		[stopCamera],
-	);
-
-	const captureFromVideo = useCallback(
-		async (video: HTMLVideoElement, liveQuad?: Quad | null, score = 0, valid = false) => {
-			setIsBusy(true);
-			setBusyMessage('Capturing frame…');
-			try {
-				const frame = await captureVideoFrameBlob(video, config.maxEdge);
-				await openDraftForBlob(
-					frame.blob,
-					frame.width,
-					frame.height,
-					valid ? liveQuad : null,
-					score,
-					valid,
-				);
-			} catch (err) {
-				setError(err instanceof Error ? err.message : 'Capture failed.');
-			} finally {
-				setIsBusy(false);
-				setBusyMessage('');
-			}
-		},
-		[config.maxEdge, openDraftForBlob],
-	);
+		setDraft({
+			editingPageId: null,
+			blob,
+			url,
+			width,
+			height,
+			corners,
+			detectionScore,
+			detectionValid,
+		});
+		setActivePage(null);
+		warpedCacheRef.current = null;
+		setStep('adjust');
+	}, []);
 
 	const importFile = useCallback(
 		async (file: File) => {
@@ -521,28 +473,24 @@ export function useDocScanner({ open, onComplete, onClose }: UseDocScannerOption
 		}
 	}, []);
 
-	const selectPage = useCallback(
-		(id: string, targetStep: ScannerStep = 'enhance') => {
-			const found = pagesRef.current.find((p) => p.id === id);
-			if (!found) return;
-			stopCamera();
-			if (draftRef.current) revokeUrl(draftRef.current.url);
-			setDraft({
-				editingPageId: found.id,
-				blob: found.sourceBlob,
-				url: URL.createObjectURL(found.sourceBlob),
-				width: found.sourceWidth,
-				height: found.sourceHeight,
-				corners: found.corners,
-				detectionScore: found.detectionScore,
-				detectionValid: found.detectionValid,
-			});
-			setActivePage(found);
-			setStep(targetStep);
-			setError(null);
-		},
-		[stopCamera],
-	);
+	const selectPage = useCallback((id: string, targetStep: ScannerStep = 'enhance') => {
+		const found = pagesRef.current.find((p) => p.id === id);
+		if (!found) return;
+		if (draftRef.current) revokeUrl(draftRef.current.url);
+		setDraft({
+			editingPageId: found.id,
+			blob: found.sourceBlob,
+			url: URL.createObjectURL(found.sourceBlob),
+			width: found.sourceWidth,
+			height: found.sourceHeight,
+			corners: found.corners,
+			detectionScore: found.detectionScore,
+			detectionValid: found.detectionValid,
+		});
+		setActivePage(found);
+		setStep(targetStep);
+		setError(null);
+	}, []);
 
 	const removePage = useCallback((id: string) => {
 		setPages((prev) => {
@@ -620,13 +568,6 @@ export function useDocScanner({ open, onComplete, onClose }: UseDocScannerOption
 		busyMessage,
 		error,
 		setError,
-		cameraStatus,
-		torchSupported,
-		torchOn,
-		startCamera,
-		stopCamera,
-		toggleTorch,
-		captureFromVideo,
 		importFile,
 		updateDraftCorners,
 		redetectDraft,

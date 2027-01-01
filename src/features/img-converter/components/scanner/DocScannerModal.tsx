@@ -53,10 +53,6 @@ export const DocScannerModal = memo(function DocScannerModal({
 		};
 	}, [open, onOpenChange, scanner.isBusy]);
 
-	const handleToggleAutoCapture = useCallback(() => {
-		scanner.setConfig((prev) => ({ ...prev, autoCapture: !prev.autoCapture }));
-	}, [scanner]);
-
 	const handleOpenTray = useCallback(() => {
 		const last = scanner.pages[scanner.pages.length - 1];
 		if (last) scanner.selectPage(last.id, 'enhance');
@@ -185,17 +181,8 @@ export const DocScannerModal = memo(function DocScannerModal({
 							<div className="relative flex min-h-0 flex-1 flex-col">
 								{scanner.step === 'capture' && (
 									<CameraViewfinder
-										cameraStatus={scanner.cameraStatus}
-										torchSupported={scanner.torchSupported}
-										torchOn={scanner.torchOn}
-										autoCapture={scanner.config.autoCapture}
 										pageCount={scanner.pages.length}
 										isBusy={scanner.isBusy}
-										onStartCamera={scanner.startCamera}
-										onStopCamera={scanner.stopCamera}
-										onToggleTorch={scanner.toggleTorch}
-										onToggleAutoCapture={handleToggleAutoCapture}
-										onCaptureFrame={scanner.captureFromVideo}
 										onImportFile={scanner.importFile}
 										onOpenTray={handleOpenTray}
 									/>
