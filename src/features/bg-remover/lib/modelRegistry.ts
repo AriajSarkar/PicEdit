@@ -40,6 +40,14 @@ export interface ModelRegistryEntry {
 	postProcess: ModelPostProcess;
 	executionProviders: readonly ModelExecutionProvider[];
 	webGpuRecommended: boolean;
+	/** Optional lower-memory graph automatically selected on mobile browsers (e.g., 512px vs 1024px). */
+	mobileVariant?: Omit<ModelRegistryEntry, 'mobileVariant'>;
+}
+
+export function isMobileModelTarget(): boolean {
+	return (
+		typeof navigator !== 'undefined' && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent)
+	);
 }
 
 const HF_BASE = 'https://huggingface.co';
@@ -129,15 +137,45 @@ export const MODEL_REGISTRY: Record<ModelType, ModelRegistryEntry> = {
 		postProcess: 'sigmoid',
 		executionProviders: ['webgpu', 'wasm'],
 		webGpuRecommended: true,
+		mobileVariant: {
+			id: 'birefnet_lite',
+			label: 'Ultra AI (BiRefNet-lite 512)',
+			repo: 'dayfolie/birefnet-lite-512-webgpu',
+			revision: '8344c12149fc5b7e7a92321e19c0dcec00e8c202',
+			filePath: 'model.onnx',
+			url: hfResolveUrl(
+				'dayfolie/birefnet-lite-512-webgpu',
+				'8344c12149fc5b7e7a92321e19c0dcec00e8c202',
+				'model.onnx',
+			),
+			sizeBytes: 98_580_996,
+			sizeLabel: '94.0 MiB',
+			sha256: 'd3a900ffb9837d9473f08f6ac5ac21ad8651c9d8b1dbc00a78dcd3289941d507',
+			license: 'MIT',
+			input: {
+				width: 512,
+				height: 512,
+				dynamic: false,
+				squash: true,
+			},
+			normalization: 'imagenet',
+			postProcess: 'sigmoid',
+			executionProviders: ['webgpu', 'wasm'],
+			webGpuRecommended: true,
+		},
 	},
 };
 
-export function getModelSpec(model: ModelType): ModelRegistryEntry {
-	return MODEL_REGISTRY[model];
+export function getModelSpec(
+	model: ModelType,
+	isMobile = isMobileModelTarget(),
+): ModelRegistryEntry {
+	const entry = MODEL_REGISTRY[model];
+	return isMobile && entry.mobileVariant ? entry.mobileVariant : entry;
 }
 
-export function getModelCacheKey(model: ModelType): string {
-	const entry = MODEL_REGISTRY[model];
+export function getModelCacheKey(model: ModelType, isMobile = isMobileModelTarget()): string {
+	const entry = getModelSpec(model, isMobile);
 	return `hf:${entry.repo}@${entry.revision}:${entry.filePath}`;
 }
 

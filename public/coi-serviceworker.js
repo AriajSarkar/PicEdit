@@ -20,7 +20,7 @@ if (typeof window === 'undefined') {
 	const STATIC_CACHE = `picedit-static-${SW_VERSION}`;
 	const WASM_CACHE = `picedit-wasm-${SW_VERSION}`;
 	const KEEP_CACHES = new Set([SHELL_CACHE, STATIC_CACHE, WASM_CACHE]);
-	const NAV_TIMEOUT_MS = 3000;
+	const NAV_TIMEOUT_MS = 8000;
 
 	function getScopePath() {
 		return new URL('./', self.registration.scope).pathname;
@@ -76,7 +76,7 @@ if (typeof window === 'undefined') {
 			return withIsolationHeaders(response);
 		} catch {
 			clearTimeout(timer);
-			const cached = await cache.match(request);
+			const cached = await cache.match(request, { ignoreSearch: true });
 			if (cached) return withIsolationHeaders(cached);
 			return offlineFallbackResponse();
 		}

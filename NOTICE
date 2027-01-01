@@ -48,7 +48,9 @@ Hugging Face using pinned commit revisions and SHA-256 verification:
 - `MODNet` (`Xenova/modnet`, quantized portrait matting export of
   `ZHKKKe/MODNet`) — Apache-2.0 License.
 - `BiRefNet_lite` (`wonfy/BiRefNet_lite-ONNX-webgpu`, WebGPU-rewritten
-  FP16 export of `ZhengPeng7/BiRefNet_lite`) — MIT License.
+  1024px FP16 export of `ZhengPeng7/BiRefNet_lite`, desktop) — MIT License.
+- `BiRefNet_lite` (`dayfolie/birefnet-lite-512-webgpu`, WebGPU-rewritten
+  512px FP16 export of `ZhengPeng7/BiRefNet_lite`, mobile) — MIT License.
 
 All prior AGPL-3.0 runtime code (`@imgly/background-removal`) and unused
 `@huggingface/transformers` (which pulled in `onnxruntime-node`) have been

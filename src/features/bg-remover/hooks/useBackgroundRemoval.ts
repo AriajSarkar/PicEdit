@@ -33,7 +33,7 @@ import {
 	terminateInferenceWorker,
 	WebGpuRuntimeError,
 } from '@/features/bg-remover/lib/inferenceClient';
-import type { ModelExecutionProvider } from '@/features/bg-remover/lib/modelRegistry';
+import { getModelSpec, type ModelExecutionProvider } from '@/features/bg-remover/lib/modelRegistry';
 import { computeWorkingDimensions } from '@/features/bg-remover/lib/ortTensor';
 import {
 	dataUrlToImageData,
@@ -96,10 +96,22 @@ export interface ProcessImageOptions {
 	forceRetryGpu?: boolean;
 }
 
-function toPostV2Options(refinement: RefinementConfig, isLocalZeroMb: boolean) {
+function toPostV2Options(
+	refinement: RefinementConfig,
+	isLocalZeroMb: boolean,
+	resolvedMode?: RemovalMode,
+) {
+	// High-res mattes (`birefnet_lite`, `modnet`) and Tier-0 cutouts already have crisp edges;
+	// applying a wide guided filter (e.g. legacy saved r=8) smears white halos across low-contrast boundaries.
+	const needsCoarseSnap = resolvedMode === 'u2netp';
+	const guideRadius = refinement.hardEdgeLogo
+		? 2
+		: !isLocalZeroMb && needsCoarseSnap
+			? Math.min(refinement.guideRadius > 0 ? refinement.guideRadius : 3, 3)
+			: 0;
 	return {
 		enabled: true,
-		guideRadius: isLocalZeroMb ? (refinement.hardEdgeLogo ? 2 : 0) : refinement.guideRadius,
+		guideRadius,
 		guideEps: refinement.guideEps,
 		featherRadius: refinement.featherRadius,
 		chokePx: refinement.chokePx,
@@ -277,6 +289,7 @@ export function useBackgroundRemoval() {
 			const cacheHydrated = cacheStatusHydratedRef.current;
 			const alreadyCached = cacheHydrated && cachedModesRef.current[model];
 			const meta = MODEL_INFO[model];
+			const spec = getModelSpec(model);
 			const webGpuAvailable =
 				device === 'gpu' && !webGpuRuntimeFailedRef.current
 					? await resolveWebGpuAvailable(forceRetryGpu)
@@ -293,9 +306,9 @@ export function useBackgroundRemoval() {
 				updateProgress({
 					stage: 'downloading',
 					progress: 0,
-					message: `Preparing ${meta.name} (${meta.size})...`,
+					message: `Preparing ${meta.name} (${spec.sizeLabel})...`,
 					bytesLoaded: 0,
-					bytesTotal: meta.sizeBytes,
+					bytesTotal: spec.sizeBytes,
 					elapsed: 0,
 				});
 			} else {
@@ -669,7 +682,7 @@ export function useBackgroundRemoval() {
 					baseMask,
 					originalRgba,
 					lockMask,
-					toPostV2Options(refinementCfg, false),
+					toPostV2Options(refinementCfg, false, effectiveMode),
 				);
 				if (cancelledRef.current || myRunId !== runIdRef.current) return null;
 
@@ -749,7 +762,7 @@ export function useBackgroundRemoval() {
 						baseMask,
 						originalRgba,
 						lockMask,
-						toPostV2Options(refinement, isLocalZeroMb),
+						toPostV2Options(refinement, isLocalZeroMb, mode),
 					)
 				: baseMask;
 			const blob = await imageDataToBlob(refined.data, refined.width, refined.height);

@@ -18,6 +18,7 @@ import {
 	computeModelInputDims,
 	getModelCacheKey,
 	getModelSpec,
+	isMobileModelTarget,
 	type ModelExecutionProvider,
 	type ModelRegistryEntry,
 } from './modelRegistry';
@@ -259,10 +260,7 @@ export function formatOrtError(
 }
 
 function getDefaultWorkingSide(): number {
-	if (typeof navigator !== 'undefined' && /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent)) {
-		return MAX_WORKING_SIDE_MOBILE;
-	}
-	return MAX_WORKING_SIDE_DESKTOP;
+	return isMobileModelTarget() ? MAX_WORKING_SIDE_MOBILE : MAX_WORKING_SIDE_DESKTOP;
 }
 
 function checkAborted(signal?: AbortSignal): void {
@@ -479,9 +477,11 @@ async function getOrCreateWebGpuDevice(
 
 	const requiredLimits = buildRequiredWebGpuLimits(adapter.limits);
 	const baseFeatures = probe.hasShaderF16 ? ['shader-f16'] : [];
-	const withSubgroups = adapter.features?.has?.('subgroups')
-		? [...baseFeatures, 'subgroups']
-		: baseFeatures;
+	// Skip `subgroups` on mobile GPUs (Android Xclipse/Adreno/Mali drivers hit shader faults).
+	const withSubgroups =
+		!isMobileModelTarget() && adapter.features?.has?.('subgroups')
+			? [...baseFeatures, 'subgroups']
+			: baseFeatures;
 
 	const attempts: Array<{
 		requiredFeatures?: string[];
@@ -570,7 +570,8 @@ async function getOrCreateSession(
 		executionProviders = [
 			{
 				name: 'webgpu',
-				storageBufferCacheMode: 'simple',
+				// Release intermediate GPU buffers at end of each run on mobile (safe for Queue.Submit; `'disabled'` destroys live buffers in ORT 1.31.1).
+				storageBufferCacheMode: isMobileModelTarget() ? 'lazyRelease' : 'simple',
 				...(customDevice
 					? {
 							device: customDevice as unknown as NonNullable<
@@ -749,6 +750,10 @@ export async function runOrtBackgroundRemoval(
 				working.height,
 			);
 			const rgba = applyAlphaMaskToRgba(workingRgba, alphaMask);
+			if (provider === 'webgpu' && spec.webGpuRecommended && isMobileModelTarget()) {
+				// Release heavy 1024px WebGPU allocations immediately on mobile so tabs avoid OOM eviction.
+				await releaseOrtSessions();
+			}
 
 			return {
 				rgba,

@@ -31,7 +31,7 @@ export interface PostRefinementWasmV3Module extends PostRefinementWasmModule {
 
 export interface PostProcessingConfig {
 	enabled: boolean;
-	/** Guided filter window radius (default 8) */
+	/** Guided filter window radius (default 0 to preserve high-res neural matte edges) */
 	guideRadius: number;
 	/** Guided filter regularization epsilon (default 0.01) */
 	guideEps: number;
@@ -81,7 +81,7 @@ export interface SoftAlphaBgParams {
 
 export const DEFAULT_POST_PROCESSING_CONFIG: PostProcessingConfig = {
 	enabled: true,
-	guideRadius: 8,
+	guideRadius: 0,
 	guideEps: 0.0005,
 	edgeThreshold: 12,
 	featherRadius: 0,

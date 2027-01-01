@@ -4,6 +4,7 @@ import { pickAutoAiModel } from '../bgRemoverUtils';
 import {
 	computeModelInputDims,
 	getModelCacheKey,
+	getModelSpec,
 	isPermissiveLicense,
 	MODEL_REGISTRY,
 } from '../modelRegistry';
@@ -40,10 +41,28 @@ describe('MODEL_REGISTRY integrity & licensing', () => {
 			expect(entry.sizeLabel).toBe(info.size);
 			expect(isPermissiveLicense(entry.license)).toBe(true);
 			expect(entry.license).toBe(info.license);
-			expect(getModelCacheKey(id)).toBe(
+			expect(getModelCacheKey(id, false)).toBe(
 				`hf:${entry.repo}@${entry.revision}:${entry.filePath}`,
 			);
 		}
+	});
+
+	test('resolves birefnet_lite to the pinned 512px MIT mobile variant on mobile targets', () => {
+		const desktop = getModelSpec('birefnet_lite', false);
+		const mobile = getModelSpec('birefnet_lite', true);
+		expect(desktop.input.width).toBe(1024);
+		expect(mobile.input.width).toBe(512);
+		expect(mobile.input.height).toBe(512);
+		expect(SHA1_RE.test(mobile.revision)).toBe(true);
+		expect(SHA256_RE.test(mobile.sha256)).toBe(true);
+		expect(mobile.url).toBe(
+			`https://huggingface.co/${mobile.repo}/resolve/${mobile.revision}/${mobile.filePath}`,
+		);
+		expect(mobile.sizeBytes).toBe(98_580_996);
+		expect(isPermissiveLicense(mobile.license)).toBe(true);
+		expect(getModelCacheKey('birefnet_lite', true)).not.toBe(
+			getModelCacheKey('birefnet_lite', false),
+		);
 	});
 
 	test('excludes CC BY-NC / AGPL repos', () => {

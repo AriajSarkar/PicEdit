@@ -88,8 +88,8 @@ export const DEFAULT_SOFT_ALPHA_CONFIG: SoftAlphaConfig = {
 };
 
 export const DEFAULT_REFINEMENT_CONFIG: RefinementConfig = {
-	/** Adaptive guided-filter radius (scales down with min(w,h); subsample=1 when eff_radius < 4). */
-	guideRadius: 8,
+	/** Guided-filter radius (0 by default so sharp BiRefNet/MODNet mattes never get halo-smeared). */
+	guideRadius: 0,
 	/** Tight regularization keeps crisp hair/product edges without smearing across color boundaries. */
 	guideEps: 0.0005,
 	/** Zero default blur avoids softening sharp edges; users can dial up feathering when desired. */

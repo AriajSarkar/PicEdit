@@ -106,7 +106,7 @@ describe('MODEL_INFO & MODE_INFO honest sizes and licenses', () => {
 
 describe('config defaults, sanitizers, and legacy migration', () => {
 	test('uses sharp guided-filter and zero-feather defaults', () => {
-		expect(DEFAULT_REFINEMENT_CONFIG.guideRadius).toBe(8);
+		expect(DEFAULT_REFINEMENT_CONFIG.guideRadius).toBe(0);
 		expect(DEFAULT_REFINEMENT_CONFIG.guideEps).toBe(0.0005);
 		expect(DEFAULT_REFINEMENT_CONFIG.featherRadius).toBe(0);
 		expect(DEFAULT_REFINEMENT_CONFIG.decontamStrength).toBe(0.9);

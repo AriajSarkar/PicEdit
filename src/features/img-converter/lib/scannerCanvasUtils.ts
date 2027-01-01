@@ -20,15 +20,6 @@ export interface RgbaFrame {
 	height: number;
 }
 
-export function isLiveCameraSupported(): boolean {
-	return (
-		typeof window !== 'undefined' &&
-		window.isSecureContext &&
-		typeof navigator !== 'undefined' &&
-		Boolean(navigator.mediaDevices?.getUserMedia)
-	);
-}
-
 function resetCanvas(canvas: HTMLCanvasElement | null): void {
 	if (canvas) {
 		canvas.width = 0;
@@ -57,56 +48,6 @@ function fitWithinMaxEdge(w: number, h: number, maxEdge: number): { w: number; h
 		w: Math.max(1, Math.round(w * scale)),
 		h: Math.max(1, Math.round(h * scale)),
 	};
-}
-
-/** Downscale the current `<video>` frame onto a reused canvas using intrinsic video dims. */
-export function downscaleVideoFrameToRgba(
-	video: HTMLVideoElement,
-	maxEdge: number,
-	canvas: HTMLCanvasElement,
-): RgbaFrame | null {
-	const vw = video.videoWidth;
-	const vh = video.videoHeight;
-	if (vw < 8 || vh < 8) return null;
-
-	const { w, h } = fitWithinMaxEdge(vw, vh, maxEdge);
-	if (canvas.width !== w || canvas.height !== h) {
-		canvas.width = w;
-		canvas.height = h;
-	}
-	const ctx = canvas.getContext('2d', { willReadFrequently: true });
-	if (!ctx) return null;
-	ctx.drawImage(video, 0, 0, w, h);
-	const data = ctx.getImageData(0, 0, w, h);
-	return {
-		rgba: new Uint8Array(data.data.buffer),
-		width: w,
-		height: h,
-	};
-}
-
-/** Freeze the current `<video>` frame to a bounded JPEG Blob so no raw RGBA stays in RAM. */
-export async function captureVideoFrameBlob(
-	video: HTMLVideoElement,
-	maxEdge = 2800,
-): Promise<BoundedImage> {
-	const vw = video.videoWidth;
-	const vh = video.videoHeight;
-	if (vw < 8 || vh < 8) throw new Error('Camera frame not ready yet.');
-
-	const { w, h } = fitWithinMaxEdge(vw, vh, maxEdge);
-	const canvas = document.createElement('canvas');
-	try {
-		canvas.width = w;
-		canvas.height = h;
-		const ctx = canvas.getContext('2d');
-		if (!ctx) throw new Error('Canvas 2D context unavailable');
-		ctx.drawImage(video, 0, 0, w, h);
-		const blob = await canvasToJpegBlob(canvas, 0.92);
-		return { blob, width: w, height: h };
-	} finally {
-		resetCanvas(canvas);
-	}
 }
 
 /** Decode an uploaded/captured File into a bounded JPEG Blob (protects mobile RAM on 50 MP shots). */

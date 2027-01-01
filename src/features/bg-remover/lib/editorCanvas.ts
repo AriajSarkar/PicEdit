@@ -10,11 +10,15 @@ export async function applyEdits(
 	const processed = await loadImage(processedImage);
 	const original = await loadImage(originalImage);
 
-	// Apply crop first
-	const cropW = state.cropWidth || processed.width;
-	const cropH = state.cropHeight || processed.height;
+	// Crop coordinates live in `original` pixel space; `processed` may be downscaled (mobile 2K / desktop 4K).
+	const origW = original.width || processed.width;
+	const origH = original.height || processed.height;
+	const cropW = state.cropWidth || origW;
+	const cropH = state.cropHeight || origH;
 	const cropX = state.cropX || 0;
 	const cropY = state.cropY || 0;
+	const procScaleX = origW > 0 ? processed.width / origW : 1;
+	const procScaleY = origH > 0 ? processed.height / origH : 1;
 
 	// Calculate final dimensions with compression scale
 	let finalW = state.width || cropW;
@@ -67,8 +71,18 @@ export async function applyEdits(
 	const scaleY = state.flipV ? -1 : 1;
 	ctx.scale(scaleX, scaleY);
 
-	// Draw processed image centered
-	ctx.drawImage(processed, cropX, cropY, cropW, cropH, -finalW / 2, -finalH / 2, finalW, finalH);
+	// Draw processed image centered using scaled source crop coords so downscaled mobile/4K cutouts fill the frame
+	ctx.drawImage(
+		processed,
+		cropX * procScaleX,
+		cropY * procScaleY,
+		cropW * procScaleX,
+		cropH * procScaleY,
+		-finalW / 2,
+		-finalH / 2,
+		finalW,
+		finalH,
+	);
 
 	ctx.restore();
 
