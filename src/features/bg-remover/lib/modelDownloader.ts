@@ -19,6 +19,7 @@ export async function robustDownload(
 	input: RequestInfo | URL,
 	init?: RequestInit,
 	onProgress?: (deltaBytes: number) => void,
+	expectedBytes?: number,
 ): Promise<ArrayBuffer> {
 	let lastError: Error | null = null;
 
@@ -45,7 +46,13 @@ export async function robustDownload(
 			let data: ArrayBuffer;
 			if (response.body && typeof response.body.getReader === 'function') {
 				const reader = response.body.getReader();
-				const chunks: Uint8Array[] = [];
+				let preallocated: Uint8Array<ArrayBuffer> | null =
+					typeof expectedBytes === 'number' &&
+					Number.isFinite(expectedBytes) &&
+					expectedBytes > 0
+						? new Uint8Array(Math.trunc(expectedBytes))
+						: null;
+				let chunks: Uint8Array[] | null = preallocated ? null : [];
 				let totalBytes = 0;
 
 				try {
@@ -57,7 +64,20 @@ export async function robustDownload(
 						const { done, value } = await reader.read();
 						if (done) break;
 						if (value && value.byteLength > 0) {
-							chunks.push(value);
+							if (preallocated && chunks === null) {
+								if (totalBytes + value.byteLength <= preallocated.byteLength) {
+									preallocated.set(value, totalBytes);
+								} else {
+									// Server sent more bytes than expected; spill to chunk list without losing data.
+									chunks =
+										totalBytes > 0
+											? [preallocated.slice(0, totalBytes), value]
+											: [value];
+									preallocated = null;
+								}
+							} else {
+								chunks?.push(value);
+							}
 							totalBytes += value.byteLength;
 							attemptBytes += value.byteLength;
 							onProgress?.(value.byteLength);
@@ -67,23 +87,31 @@ export async function robustDownload(
 					reader.releaseLock();
 				}
 
-				const firstChunk = chunks[0];
-				if (
-					chunks.length === 1 &&
-					firstChunk &&
-					firstChunk.byteOffset === 0 &&
-					firstChunk.byteLength === firstChunk.buffer.byteLength &&
-					firstChunk.buffer instanceof ArrayBuffer
-				) {
-					data = firstChunk.buffer;
+				if (preallocated && chunks === null) {
+					data =
+						totalBytes === preallocated.byteLength
+							? preallocated.buffer
+							: preallocated.slice(0, totalBytes).buffer;
 				} else {
-					const merged = new Uint8Array(totalBytes);
-					let offset = 0;
-					for (const chunk of chunks) {
-						merged.set(chunk, offset);
-						offset += chunk.byteLength;
+					const chunkList = chunks ?? [];
+					const firstChunk = chunkList[0];
+					if (
+						chunkList.length === 1 &&
+						firstChunk &&
+						firstChunk.byteOffset === 0 &&
+						firstChunk.byteLength === firstChunk.buffer.byteLength &&
+						firstChunk.buffer instanceof ArrayBuffer
+					) {
+						data = firstChunk.buffer;
+					} else {
+						const merged = new Uint8Array(totalBytes);
+						let offset = 0;
+						for (const chunk of chunkList) {
+							merged.set(chunk, offset);
+							offset += chunk.byteLength;
+						}
+						data = merged.buffer;
 					}
-					data = merged.buffer;
 				}
 			} else {
 				data = await response.arrayBuffer();

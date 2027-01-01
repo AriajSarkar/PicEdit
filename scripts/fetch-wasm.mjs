@@ -35,6 +35,16 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const publicWasmDir = resolve(ROOT_DIR, 'public', 'wasm');
 const hashStampPath = resolve(publicWasmDir, '.wasm-hash');
 const ALLOWED_EXTENSIONS = ['.wasm', '.js', '.d.ts'];
+const CI_WAIT_ATTEMPTS = 12;
+const CI_WAIT_INTERVAL_MS = 10_000;
+
+function isCiEnv() {
+	return process.env.CI === 'true' || process.env.CI === '1' || process.env.VERCEL === '1';
+}
+
+function sleep(ms) {
+	return new Promise((resolvePromise) => setTimeout(resolvePromise, ms));
+}
 
 function isAllowedRuntimeFile(filename) {
 	return ALLOWED_EXTENSIONS.some((ext) => filename.endsWith(ext));
@@ -183,7 +193,7 @@ function extractVerifiedArchive(tarPath, expectedHash) {
 }
 
 function runLocalBuildFallback(reason) {
-	const isCI = process.env.CI === 'true';
+	const isCI = isCiEnv();
 	const allowCiFallback = process.env.PICEDIT_ALLOW_BUILD_FALLBACK === '1';
 	const noBuild = process.env.PICEDIT_WASM_NO_BUILD === '1';
 
@@ -242,7 +252,9 @@ async function fetchRelease(repo, tag, hash) {
 
 async function main() {
 	const { hash, tag } = computeWasmHash();
-	const isCI = process.env.CI === 'true';
+	const isCI = isCiEnv();
+	const allowCiFallback = process.env.PICEDIT_ALLOW_BUILD_FALLBACK === '1';
+	const noBuild = process.env.PICEDIT_WASM_NO_BUILD === '1';
 	const force = process.argv.includes('--force') || process.env.PICEDIT_FORCE_FETCH_WASM === '1';
 	const repo =
 		process.env.PICEDIT_WASM_REPO || process.env.GITHUB_REPOSITORY || 'AriajSarkar/PicEdit';
@@ -270,6 +282,21 @@ async function main() {
 	} catch (err) {
 		console.error(`[fetch-wasm] ✗ ${err instanceof Error ? err.message : String(err)}`);
 		process.exit(1);
+	}
+
+	if (!result.found && (noBuild || (isCI && !allowCiFallback))) {
+		for (let wait = 1; wait <= CI_WAIT_ATTEMPTS && !result.found; wait++) {
+			console.log(
+				`[fetch-wasm] ${tag} not published yet (HTTP ${result.status}); waiting ${CI_WAIT_INTERVAL_MS / 1000}s (${wait}/${CI_WAIT_ATTEMPTS})...`,
+			);
+			await sleep(CI_WAIT_INTERVAL_MS);
+			try {
+				result = await fetchRelease(repo, tag, hash);
+			} catch (err) {
+				console.error(`[fetch-wasm] ✗ ${err instanceof Error ? err.message : String(err)}`);
+				process.exit(1);
+			}
+		}
 	}
 
 	if (!result.found) {

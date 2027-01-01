@@ -129,4 +129,33 @@ describe('robustDownload streaming progress', () => {
 		expect(midAbortErr instanceof DOMException).toBe(true);
 		expect((midAbortErr as DOMException).name).toBe('AbortError');
 	});
+
+	test('streams into a single preallocated buffer when expectedBytes matches and spills safely on overflow', async () => {
+		const exactFetch = (async () =>
+			makeStreamResponse([new Uint8Array([10, 20]), new Uint8Array([30, 40, 50])], {
+				'Content-Length': '5',
+			})) as unknown as typeof fetch;
+		const exactBuf = await robustDownload(
+			exactFetch,
+			'https://example.com/exact.bin',
+			undefined,
+			undefined,
+			5,
+		);
+		expect(Array.from(new Uint8Array(exactBuf))).toEqual([10, 20, 30, 40, 50]);
+
+		const overflowFetch = (async () =>
+			makeStreamResponse(
+				[new Uint8Array([1, 2]), new Uint8Array([3, 4, 5]), new Uint8Array([6])],
+				{ 'Content-Length': '6' },
+			)) as unknown as typeof fetch;
+		const overflowBuf = await robustDownload(
+			overflowFetch,
+			'https://example.com/overflow.bin',
+			undefined,
+			undefined,
+			3,
+		);
+		expect(Array.from(new Uint8Array(overflowBuf))).toEqual([1, 2, 3, 4, 5, 6]);
+	});
 });

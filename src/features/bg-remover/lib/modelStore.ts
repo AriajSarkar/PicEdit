@@ -193,10 +193,16 @@ export async function ensureModel(
 	};
 
 	const init: RequestInit = signal ? { signal } : {};
-	const buffer = await robustDownload(activeFetch, spec.url, init, (delta) => {
-		bytesLoaded = Math.max(0, bytesLoaded + delta);
-		emitProgress(false);
-	});
+	const buffer = await robustDownload(
+		activeFetch,
+		spec.url,
+		init,
+		(delta) => {
+			bytesLoaded = Math.max(0, bytesLoaded + delta);
+			emitProgress(false);
+		},
+		spec.sizeBytes,
+	);
 
 	if (buffer.byteLength !== spec.sizeBytes) {
 		throw new Error(

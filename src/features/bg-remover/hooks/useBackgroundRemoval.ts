@@ -677,6 +677,11 @@ export function useBackgroundRemoval() {
 					executionProvider = primary.executionProvider;
 					webGpuFallbackReason = primary.webGpuFallbackReason;
 
+					// Terminate the primary worker before reading/parsing BEN2 so WebAssembly linear
+					// memory and WebGPU allocations from BiRefNet-lite return to the OS immediately
+					// (prevents Android LOW_MEMORY "Aw, Snap!" kills on 8 GB unified-RAM phones).
+					terminateInferenceWorker();
+
 					try {
 						const secondary = await runAiInference(
 							inputForAi,
@@ -690,6 +695,7 @@ export function useBackgroundRemoval() {
 								inferenceStarted = true;
 							},
 						);
+						terminateInferenceWorker();
 						if (cancelledRef.current || myRunId !== runIdRef.current) return null;
 						const alignedSecondary =
 							secondary.maskRgba.width === primary.maskRgba.width &&
